@@ -17,8 +17,75 @@ class _FakeAtlasChannel extends ProactiveChannel {
   final bool shizukuReady;
   final bool shizukuRunning;
   final List<Map<String, Object?>?> liveCoreCalls = [];
+  final List<Map<String, Object?>?> v6Calls = [];
   final List<Map<String, Object?>> autoLiveCalls = [];
+  final List<Map<String, Object?>> launchLiveCalls = [];
   final List<String> openCapCalls = [];
+  bool notifPermEnabled = true;
+
+  @override
+  Future<Map<String, dynamic>?> v6LiveSignals() async {
+    if (offline) return null;
+    return {
+      'liveOnline': true,
+      'voiceLiveActive': true,
+      'audioInComm': true,
+      'micRecording': true,
+      'micSourceName': 'VOICE_COMM',
+      'geminiNotifActive': true,
+      'notifListenerEnabled': notifPermEnabled,
+      'screenShareActive': false,
+      'cameraLiveActive': false,
+    };
+  }
+
+  @override
+  Future<bool> launchGeminiLive({
+    bool requestScreenShare = false,
+    bool requestCamera = false,
+    String topic = '',
+  }) async {
+    launchLiveCalls.add({
+      'requestScreenShare': requestScreenShare,
+      'requestCamera': requestCamera,
+      'topic': topic,
+    });
+    return true;
+  }
+
+  @override
+  Future<bool> tickNow() async => true;
+
+  @override
+  Future<Map<String, dynamic>?> v6Op([Map<String, Object?>? body]) async {
+    v6Calls.add(body);
+    if (offline) return null;
+    final action = body?['action'] ?? 'status';
+    final preset = action == 'set_modality_preset' ? '${body?['preset'] ?? 'plan_live_strict'}' : 'plan_live_strict';
+    return {
+      'ok': true,
+      'presetLabel': preset == 'rest_l0' ? '🟢 休息' : '🔴 计划×Live长连',
+      'framework': const {'energyTier': 'L2', 'modalityPreset': 'plan_live_strict'},
+      'cadence': const {'active': true, 'round': 1, 'target': '判断推理 15 题'},
+      'unifiedMode': {
+        'preset': preset,
+        'presetLabel': preset == 'rest_l0' ? '🟢 休息' : '🔴 计划×Live长连',
+        'planActive': true,
+        'planTitle': '行测资料分析 45m',
+        'liveOnline': true,
+        'liveDroppedToText': false,
+        'liveRequiredNow': preset == 'plan_live_strict',
+        'liveContinuousMin': 12,
+        'liveLongestMinToday': 18,
+        'liveDropCountToday': 1,
+        'liveAccompanyReady': true,
+        'liveAccompanyVerifyMin': 10,
+        'lockPriority': 'P2',
+        'lockLabel': 'P2 · Live 护航',
+        'interactionSummary': '今日计划推进中，连续 Live 已达 12 分钟可直接免写文字验收。',
+      },
+    };
+  }
 
   @override
   Future<bool> openCapability(String kind) async {
@@ -527,5 +594,80 @@ void main() {
     await settlePhone(tester);
     expect(sharedName, '2026-11-25_1800_72h实证诊断包.md');
     expect(sharedBody, contains('72h 实证诊断包'));
+  });
+
+  testWidgets('全链路三档模态直切卡片与 Live 陪跑一键验收', (tester) async {
+    final ch = _FakeAtlasChannel();
+    await pumpPhone(tester, LiveCoreAtlasPage(channel: ch));
+    await settlePhone(tester);
+
+    expect(find.byKey(const ValueKey('atlas-unified-mode-card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('atlas-preset-bar')), findsOneWidget);
+    expect(find.text('🟢 休息'), findsOneWidget);
+
+    await tester.tap(find.text('🟢 休息'));
+    await settlePhone(tester);
+    expect(
+      ch.v6Calls.any((c) => c?['action'] == 'set_modality_preset' && c?['preset'] == 'rest_l0'),
+      isTrue,
+    );
+
+    final verifyLiveBtn = find.byKey(const ValueKey('atlas-cadence-verify-by-live-btn'));
+    await tester.scrollUntilVisible(
+      verifyLiveBtn,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(verifyLiveBtn);
+    await settlePhone(tester);
+    expect(
+      ch.v6Calls.any((c) => c?['action'] == 'cadence_verify_by_live'),
+      isTrue,
+    );
+  });
+
+  testWidgets('检查模式切换、4维传感器灯、通知权限引导与录屏/开摄直拉按钮', (tester) async {
+    final ch = _FakeAtlasChannel()..notifPermEnabled = false;
+    await pumpPhone(tester, LiveCoreAtlasPage(channel: ch));
+    await settlePhone(tester);
+
+    expect(find.byKey(const ValueKey('atlas-check-mode-bar')), findsOneWidget);
+    expect(find.text('🔔 Gemini实名通知'), findsOneWidget);
+    expect(find.text('🎙️ 麦(VOICE_COMM)'), findsOneWidget);
+
+    await tester.tap(find.text('🖥️ 必录屏'));
+    await settlePhone(tester);
+    expect(
+      ch.liveCoreCalls.any(
+        (c) => c?['action'] == 'set_config' && c?['liveCheckMode'] == 'screen_share_required' && c?['wantScreenShare'] == true,
+      ),
+      isTrue,
+    );
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('atlas-open-notif-access-btn')),
+      220,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const ValueKey('atlas-open-notif-access-btn')));
+    await settlePhone(tester);
+    expect(ch.openCapCalls, contains('notificationListener'));
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('atlas-launch-share-btn')),
+      220,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const ValueKey('atlas-launch-share-btn')));
+    await tester.tap(find.byKey(const ValueKey('atlas-launch-camera-btn')));
+    await settlePhone(tester);
+    expect(
+      ch.launchLiveCalls.any((c) => c['requestScreenShare'] == true && c['requestCamera'] == false),
+      isTrue,
+    );
+    expect(
+      ch.launchLiveCalls.any((c) => c['requestCamera'] == true && c['requestScreenShare'] == false),
+      isTrue,
+    );
   });
 }

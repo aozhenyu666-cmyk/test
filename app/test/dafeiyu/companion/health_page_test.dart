@@ -28,6 +28,19 @@ class _Health extends ProactiveChannel {
   Future<Map<String, dynamic>?> healthStatus() async => health;
 
   @override
+  Future<Map<String, dynamic>?> runAutoSelfCheck({
+    bool heal = true,
+    bool forceEngine = false,
+    String source = 'flutter',
+  }) async {
+    calls.add({'op': 'selfCheck', 'heal': heal, 'forceEngine': forceEngine, 'source': source});
+    return {
+      'ok': true,
+      'healed': ['已拉起引擎'],
+    };
+  }
+
+  @override
   Future<bool> openCapability(String kind) async {
     calls.add('open:$kind');
     return true;
@@ -72,5 +85,42 @@ void main() {
     await settlePhone(tester);
     expect(find.text('引擎没应答'), findsOneWidget);
     expect(find.textContaining('看通知栏有没有引擎常驻通知'), findsOneWidget);
+  });
+
+  testWidgets('一键自动体检并修复触发强拉自检', (tester) async {
+    final ch = _Health();
+    await pumpPhone(tester, HealthPage(channel: ch));
+    await settlePhone(tester);
+    await tester.tap(find.byKey(const ValueKey('health-auto-heal-btn')));
+    await settlePhone(tester);
+    expect(
+      ch.calls.any(
+        (c) => c is Map && c['op'] == 'selfCheck' && c['heal'] == true && c['forceEngine'] == true && c['source'] == 'health_page',
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets('通知使用权体检项点击跳转到 notificationListener 设置', (tester) async {
+    final ch = _Health()
+      ..health = {
+        'ok': true,
+        'summary': {'ok': 5, 'warn': 1, 'error': 0, 'line': '⚠ 未开通知使用权；✓ 5 项正常'},
+        'items': [
+          {
+            'id': 'notif-listener',
+            'group': 'Live',
+            'label': '未开「通知使用权」，无法实名锁定 Gemini Live 通知',
+            'level': 'warn',
+            'detail': '开启后可实名抓死通话与录屏通知',
+            'fix': 'notificationListener',
+          },
+        ],
+      };
+    await pumpPhone(tester, HealthPage(channel: ch));
+    await settlePhone(tester);
+    await tester.tap(find.byKey(const ValueKey('health-notif-listener')));
+    await settlePhone(tester);
+    expect(ch.calls, contains('open:notificationListener'));
   });
 }

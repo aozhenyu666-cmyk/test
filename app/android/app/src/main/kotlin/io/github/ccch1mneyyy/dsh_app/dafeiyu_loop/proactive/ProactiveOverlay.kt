@@ -60,6 +60,102 @@ data class SuperSparkCardSpec(
     val anchorSource: String = "",
 )
 
+/** 纯 JVM 可测：双鱼浮层与六骰思考框 0-Token 机械防敷衍硬闸门。 */
+object ReplyGatePolicy {
+    data class GateVerdict(
+        val ok: Boolean,
+        val code: String = "ok",
+        val reason: String = "",
+        val hint: String = "",
+    )
+
+    private val PERFUNCTORY_RE = Regex(
+        """^(?:[嗯啊哦额呃呵哈哼行好成中对的呀呢吧嘛咯啦哇噢]+|对对对+|好好好+|是的+|行吧|好吧|知道了?|明白[了啦]?|收到[了啦]?|了解[了啦]?|可以[的吧]?|还行吧?|随便[吧啦]?|无所谓|没问题|有道理|很有道理|挺好的|不错|ok+|yes+|no+)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val KEYBOARD_SMASH_RE = Regex("""(qwerty|asdfg|zxcvb|qaz|wsx|edc|12345|67890|abcdef)""", RegexOption.IGNORE_CASE)
+    private val CONSONANT_RUN_RE = Regex("""[bcdfghjklmnpqrstvwxyz]{5,}""", RegexOption.IGNORE_CASE)
+    private val ZH_WORD_RE = Regex("""[\u4e00-\u9fa5]{2,}""")
+    private val ZH_CHAR_RE = Regex("""[\u4e00-\u9fa5]""")
+    private val ASCII_WORD_RE = Regex("""[a-zA-Z]{2,}""")
+    private val PUNCT_SPACE_RE = Regex("""[\s\p{P}\p{S}]""")
+    private val STRICT_ABSTRACT_ONLY = setOf("问题", "事情", "东西", "情况", "方面", "过程", "方法", "差不多", "无所谓")
+
+    private fun bigramOverlap(a: String, b: String): Double {
+        fun grams(s: String): Set<String> {
+            val t = s.replace(Regex("""\s+"""), "")
+            if (t.length < 2) return emptySet()
+            val out = HashSet<String>(t.length)
+            for (i in 0 until t.length - 1) out.add(t.substring(i, i + 2))
+            return out
+        }
+        val ga = grams(a)
+        val gb = grams(b)
+        if (ga.isEmpty() || gb.isEmpty()) return 0.0
+        var hit = 0
+        for (g in ga) if (g in gb) hit++
+        return hit.toDouble() / (ga.size + gb.size - hit).toDouble()
+    }
+
+    fun check(
+        rawText: String,
+        strict: Boolean = false,
+        prompt: String = "",
+        allowL0Short: Boolean = false,
+    ): GateVerdict {
+        val raw = rawText.trim()
+        if (raw.isEmpty()) {
+            return GateVerdict(false, "empty", "内容不能为空", "写出真实想法再提交")
+        }
+        val compact = raw.replace(Regex("""\s+"""), "")
+        val noPunct = raw.replace(PUNCT_SPACE_RE, "")
+        val hasZh = ZH_CHAR_RE.containsMatchIn(noPunct)
+        val hasAsciiWord = ASCII_WORD_RE.containsMatchIn(noPunct)
+
+        if (!hasZh && !hasAsciiWord) {
+            return GateVerdict(false, "gibberish", "不能只发纯数字或标点符号", "用汉字说清你在做什么或你的判断")
+        }
+        if (noPunct.isNotEmpty() && PERFUNCTORY_RE.matches(noPunct)) {
+            return GateVerdict(false, "perfunctory_phrase", "拒收「嗯/对对对/知道啦」类敷衍应付词", "说出具体哪一件事或卡在哪里")
+        }
+        if (compact.length >= 3) {
+            val counts = HashMap<Char, Int>()
+            var maxCount = 0
+            for (ch in compact) {
+                val n = (counts[ch] ?: 0) + 1
+                counts[ch] = n
+                if (n > maxCount) maxCount = n
+            }
+            if (maxCount.toDouble() / compact.length >= 0.65 || (compact.length >= 4 && counts.size < 3)) {
+                return GateVerdict(false, "gibberish", "检测到重复字符刷屏或低信息输入", "别敲重复字，写一句具体句子")
+            }
+        }
+        if (!hasZh && noPunct.matches(Regex("""[a-zA-Z0-9]+""")) && noPunct.length >= 5) {
+            if (KEYBOARD_SMASH_RE.containsMatchIn(noPunct) || CONSONANT_RUN_RE.containsMatchIn(noPunct)) {
+                return GateVerdict(false, "gibberish", "疑似无意义键盘乱码", "请用真实中文说清你的判断")
+            }
+        }
+        if (!strict && allowL0Short) {
+            return GateVerdict(true)
+        }
+        val minChars = if (strict) 8 else 4
+        if (compact.length < minChars) {
+            return GateVerdict(false, "too_short", "内容过短（至少 $minChars 字，当前 ${compact.length} 字）", "补全具体对象或结论再发")
+        }
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.replace(Regex("""\s+"""), "").length >= 10 && bigramOverlap(raw, cleanPrompt) >= 0.72) {
+            return GateVerdict(false, "prompt_copy", "不能直接照抄题干凑字数，请用自己的话作答", "换个说法写出你自己的判断或卡点")
+        }
+        if (strict) {
+            val zhWords = ZH_WORD_RE.findAll(raw).map { it.value }.filter { it !in STRICT_ABSTRACT_ONLY }.toList()
+            if (zhWords.isEmpty() && !hasAsciiWord) {
+                return GateVerdict(false, "missing_substance", "缺少具体对象或判断词，不能只写虚词", "点出具体题目、事件或原因")
+            }
+        }
+        return GateVerdict(true)
+    }
+}
+
 /** 强制计划模态中的单个草案时间块。 */
 data class PlanDraftBlock(
     val id: String = "",
@@ -91,6 +187,108 @@ data class WakeQuizSpec(
     val activePoolCount: Int = 0,
     val antiMashMs: Int = 320,
 )
+
+/** 固执申报悬浮拦问：推荐知识海锚点与弹窗规格。 */
+data class StubbornAnchorSpec(
+    val id: String,
+    val claim: String,
+    val source: String = "quiz",
+)
+
+data class StubbornGateSpec(
+    val required: Boolean,
+    val reason: String = "",
+    val cooldownMin: Int = 20,
+    val suggestedAnchors: List<StubbornAnchorSpec> = emptyList(),
+)
+
+/** 纯 JVM 可测：调度器固执拦问的解析、冷却互斥与防糊弄校验策略。 */
+object StubbornGatePolicy {
+    val CATEGORIES = listOf("刷题", "错题复盘", "看课笔记", "申论输出", "现实杂事", "休息回血")
+    private val VAGUE_TASKS = setOf(
+        "刷题", "学习", "复习", "看书", "写题", "做题", "干活",
+        "休息", "摸鱼", "玩", "ok", "done", "test", "随便", "不知道", "待定", "看看", "搞一下",
+    )
+
+    fun parseSpec(raw: Any?): StubbornGateSpec? {
+        val m = raw as? Map<*, *> ?: return null
+        if (m["required"] != true) return null
+        val anchors = (m["suggestedAnchors"] as? List<*>).orEmpty().mapNotNull { item ->
+            val a = item as? Map<*, *> ?: return@mapNotNull null
+            val claim = (a["claim"] as? String)?.trim().orEmpty()
+            if (claim.isEmpty()) return@mapNotNull null
+            StubbornAnchorSpec(
+                id = (a["id"] as? String)?.trim().orEmpty(),
+                claim = claim,
+                source = (a["source"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "quiz",
+            )
+        }.take(3)
+        return StubbornGateSpec(
+            required = true,
+            reason = (m["reason"] as? String)?.trim().orEmpty(),
+            cooldownMin = ((m["cooldownMin"] as? Number)?.toInt() ?: 20).coerceIn(5, 180),
+            suggestedAnchors = anchors,
+        )
+    }
+
+    fun shouldShow(
+        spec: StubbornGateSpec?,
+        lastShownAtMs: Long,
+        nowMs: Long,
+        interceptHeld: Boolean,
+        planModalShowing: Boolean,
+        wakeQuizShowing: Boolean,
+        alreadyShowing: Boolean,
+        chattingActive: Boolean,
+        autoPulledNow: Boolean,
+        liveOnline: Boolean,
+    ): Boolean {
+        if (spec == null || !spec.required) return false
+        if (interceptHeld || planModalShowing || wakeQuizShowing || alreadyShowing || chattingActive || autoPulledNow || liveOnline) {
+            return false
+        }
+        val minGapMs = (spec.cooldownMin.coerceIn(5, 180) * 60_000L).coerceAtLeast(120_000L)
+        if (lastShownAtMs > 0L && nowMs - lastShownAtMs < minGapMs) return false
+        return true
+    }
+
+    fun isTaskValid(category: String, rawTask: String): Boolean {
+        if (category == "休息回血") return true
+        val clean = rawTask.replace(Regex("\\s+"), " ").trim()
+        if (clean.length < 4) return false
+        return clean.lowercase() !in VAGUE_TASKS
+    }
+}
+
+/** 退出 Gemini Live 停在普通文字页时的即时警报卡规格。 */
+data class LiveDropGuardSpec(
+    val droppedToText: Boolean = true,
+    val planTitle: String = "",
+    val continuousMin: Int = 0,
+    val why: String = "文字页不算 Gemini Live 真通话在线，请立刻点回 Live 保持长连。",
+)
+
+/** 纯 JVM 可测：退出 Gemini Live（文字页假在线）强守卫弹窗防重与让路策略。 */
+object LiveDropGuardPolicy {
+    const val MIN_SHOW_INTERVAL_MS = 30_000L
+
+    fun shouldShow(
+        droppedToText: Boolean,
+        planLiveRequired: Boolean,
+        liveOnline: Boolean,
+        inTextGrace: Boolean,
+        interceptHeld: Boolean,
+        emergencyActive: Boolean,
+        lastShownAtMs: Long,
+        nowMs: Long,
+        alreadyShowing: Boolean,
+    ): Boolean {
+        if (!droppedToText || !planLiveRequired || liveOnline || inTextGrace) return false
+        if (interceptHeld || emergencyActive || alreadyShowing) return false
+        if (lastShownAtMs > 0L && nowMs - lastShownAtMs < MIN_SHOW_INTERVAL_MS) return false
+        return true
+    }
+}
 
 /** 纯 JVM 可测：超级大肥鱼战术浮窗解析、去重互斥与 A/B 反向阻力按钮动作策略。 */
 object SuperSparkOverlayPolicy {
@@ -280,6 +478,8 @@ object ProactiveOverlay {
     private var livePlanModal: PlanModalCard? = null
     private var livePostRelay: PostLiveRelayCard? = null
     private var liveWakeQuiz: WakeQuizCard? = null
+    private var liveStubbornCard: StubbornDeclareCard? = null
+    private var liveDropGuard: LiveDropGuardCard? = null
 
     fun install(context: Context) {
         app = context.applicationContext
@@ -288,6 +488,12 @@ object ProactiveOverlay {
     fun hasActiveChat(): Boolean = live.values.any { it.chatting() }
 
     fun isPlanModalShowing(): Boolean = livePlanModal != null
+
+    fun isWakeQuizShowing(): Boolean = liveWakeQuiz != null
+
+    fun isStubbornDeclareShowing(): Boolean = liveStubbornCard != null
+
+    fun isLiveDropGuardShowing(): Boolean = liveDropGuard != null
 
     /** Adds the window; false means "no host" and the caller should fall back to the Activity. */
     fun show(
@@ -368,6 +574,9 @@ object ProactiveOverlay {
         dismissDice()
         dismissPlanModal()
         dismissPostLiveRelay()
+        dismissWakeMicroQuiz()
+        dismissStubbornDeclare()
+        dismissLiveDropGuard()
     }
 
     fun showPostLiveRelay(
@@ -481,6 +690,8 @@ object ProactiveOverlay {
         dismissDice()
         dismissPlanModal()
         dismissPostLiveRelay()
+        dismissStubbornDeclare()
+        dismissLiveDropGuard()
     }
 
     /** The accessibility service's own window context when it is on; else the overlay permission. */
@@ -890,6 +1101,18 @@ object ProactiveOverlay {
             val box = input ?: return
             val text = box.text?.toString()?.trim().orEmpty()
             if (text.isEmpty() || waiting) return
+            val verdict = ReplyGatePolicy.check(
+                rawText = text,
+                strict = false,
+                prompt = currentSpark?.ask ?: lastWhy.orEmpty(),
+            )
+            if (!verdict.ok) {
+                statusView?.setTextColor(Color.parseColor("#E05347"))
+                setStatus("⚠️ ${verdict.reason}${if (verdict.hint.isNotBlank()) "（${verdict.hint}）" else ""}")
+                if (!typing) setTyping(true)
+                return
+            }
+            statusView?.setTextColor(palette.muted)
             box.setText("")
             append(AppStrings.get(app, R.string.proactive_overlay_you, text))
             talked = true
@@ -1098,7 +1321,25 @@ object ProactiveOverlay {
         private var escapeStage = 0
         private var typing = false
         private var busy = false
+        private var countdownSec = 60
         private val idleTimeout = Runnable { close() }
+        private val countdownTick = object : Runnable {
+            override fun run() {
+                if (root == null || busy) return
+                if (countdownSec > 0) {
+                    countdownSec -= 1
+                    val curTxt = statusView?.text?.toString().orEmpty()
+                    if (statusView?.visibility != View.VISIBLE || curTxt.startsWith("⏱️")) {
+                        statusView?.setTextColor(palette.accent)
+                        setStatus("⏱️ 限时思考倒计时：${countdownSec}s（拒收敷衍词/乱码/照抄）")
+                    }
+                    main.postDelayed(this, 1_000L)
+                } else {
+                    statusView?.setTextColor(Color.parseColor("#E05347"))
+                    setStatus("⏱️ 60s 倒计时已到！请写出 ≥8 字具体思考或点进 Live 语音")
+                }
+            }
+        }
 
         fun attach() {
             val view = buildView()
@@ -1127,6 +1368,8 @@ object ProactiveOverlay {
             params = p
             wm!!.addView(view, p)
             main.postDelayed(idleTimeout, DICE_IDLE_TIMEOUT_MS)
+            countdownSec = 60
+            main.post(countdownTick)
         }
 
         private fun buildView(): View {
@@ -1324,12 +1567,20 @@ object ProactiveOverlay {
         private fun submitThought() {
             if (busy) return
             val text = input?.text?.toString()?.trim().orEmpty()
-            if (text.isEmpty()) {
-                setStatus("先写几个字，哪怕一句大白话也算思考过")
+            val verdict = ReplyGatePolicy.check(
+                rawText = text,
+                strict = true,
+                prompt = "$ask $anchor",
+            )
+            if (!verdict.ok) {
+                statusView?.setTextColor(Color.parseColor("#E05347"))
+                setStatus("⚠️ ${verdict.reason}${if (verdict.hint.isNotBlank()) "（${verdict.hint}）" else ""}")
                 if (!typing) setTyping(true)
                 return
             }
+            statusView?.setTextColor(palette.accent)
             busy = true
+            main.removeCallbacks(countdownTick)
             submitBtn?.alpha = 0.5f
             setStatus("正在记入记忆库与 Obsidian 碎记…")
             onSubmitThought(text) { ok, err ->
@@ -1342,7 +1593,8 @@ object ProactiveOverlay {
                         setStatus("✓ 已记录思考并同步给两姐妹")
                         main.postDelayed({ close() }, 1_100L)
                     } else {
-                        setStatus("写入失败：${err ?: "未知错误"}")
+                        statusView?.setTextColor(Color.parseColor("#E05347"))
+                        setStatus("⚠️ ${err ?: "提交被退回，请补全具体思考"}")
                     }
                 }
             }
@@ -1379,6 +1631,7 @@ object ProactiveOverlay {
 
         fun destroy() {
             main.removeCallbacks(idleTimeout)
+            main.removeCallbacks(countdownTick)
             root?.let { runCatching { wm?.removeView(it) } }
             root = null
             if (liveDice === this) liveDice = null
@@ -2053,6 +2306,59 @@ object ProactiveOverlay {
         liveWakeQuiz = null
     }
 
+    /** 弹出调度器固执拦问悬浮窗：要求先声明此刻在做什么才纳入体系与双鱼记忆。 */
+    fun showStubbornDeclare(
+        spec: StubbornGateSpec,
+        onSubmit: (category: String, task: String, bindCadence: Boolean, feedback: (Boolean, String) -> Unit) -> Unit,
+        onSnooze: () -> Unit,
+    ): Boolean {
+        val context = app ?: return false
+        dismissStubbornDeclare()
+        val host = host(context) ?: return false
+        val card = StubbornDeclareCard(context, host.first, host.second, spec, onSubmit, onSnooze)
+        return try {
+            card.attach()
+            liveStubbornCard = card
+            true
+        } catch (e: Exception) {
+            android.util.Log.i(TAG, "stubborn declare overlay add failed: ${e.javaClass.simpleName}")
+            card.destroy()
+            false
+        }
+    }
+
+    fun dismissStubbornDeclare() {
+        liveStubbornCard?.destroy()
+        liveStubbornCard = null
+    }
+
+    /** 弹出「已退出 Gemini Live（停在文字页）」强守卫弹窗：一键直回 Live / 切 15m 文本 / 切 L0 休息。 */
+    fun showLiveDropGuard(
+        spec: LiveDropGuardSpec,
+        onReturnLive: () -> Unit,
+        onSwitchText15m: () -> Unit,
+        onRestL0: () -> Unit,
+    ): Boolean {
+        val context = app ?: return false
+        dismissLiveDropGuard()
+        val host = host(context) ?: return false
+        val card = LiveDropGuardCard(context, host.first, host.second, spec, onReturnLive, onSwitchText15m, onRestL0)
+        return try {
+            card.attach()
+            liveDropGuard = card
+            true
+        } catch (e: Exception) {
+            android.util.Log.i(TAG, "live drop guard add failed: ${e.javaClass.simpleName}")
+            card.destroy()
+            false
+        }
+    }
+
+    fun dismissLiveDropGuard() {
+        liveDropGuard?.destroy()
+        liveDropGuard = null
+    }
+
     private class WakeQuizCard(
         private val context: Context,
         private val windowType: Int,
@@ -2201,6 +2507,387 @@ object ProactiveOverlay {
             root = null
             runCatching { wm?.removeView(v) }
             if (liveWakeQuiz === this) liveWakeQuiz = null
+        }
+    }
+
+    private class StubbornDeclareCard(
+        private val app: Context,
+        private val context: Context,
+        private val type: Int,
+        private val spec: StubbornGateSpec,
+        private val onSubmit: (category: String, task: String, bindCadence: Boolean, feedback: (Boolean, String) -> Unit) -> Unit,
+        private val onSnooze: () -> Unit,
+    ) {
+        private val wm = context.getSystemService(WindowManager::class.java)
+        private var root: View? = null
+        private var selectedCat = StubbornGatePolicy.CATEGORIES.first()
+        private var bindCadence = true
+        private var busy = false
+        private lateinit var input: EditText
+        private lateinit var statusView: TextView
+        private val catButtons = LinkedHashMap<String, TextView>()
+
+        fun attach() {
+            val v = buildView()
+            val maxW = minOf((context.resources.displayMetrics.widthPixels * 0.94f).toInt(), context.dp(420f))
+            val p = WindowManager.LayoutParams(
+                maxW,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.CENTER
+                title = "大肥鱼固执申报窗"
+                @Suppress("DEPRECATION")
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                if (Build.VERSION.SDK_INT >= 28) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            root = v
+            wm?.addView(v, p)
+            ProactiveHaptics.vibrateSuperSpark(app)
+        }
+
+        private fun refreshCategoryStyles() {
+            val gold = Color.parseColor("#E5A962")
+            val bgDark = Color.parseColor("#24211D")
+            val bgSel = Color.parseColor("#3BE5A962")
+            val ink = Color.parseColor("#FFF2D6")
+            val muted = Color.parseColor("#B3AA9B")
+            for ((cat, tv) in catButtons) {
+                val active = cat == selectedCat
+                tv.setTextColor(if (active) ink else muted)
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = context.dp(8f).toFloat()
+                    setColor(if (active) bgSel else bgDark)
+                    setStroke(context.dp(1f).coerceAtLeast(1), if (active) gold else Color.parseColor("#33F6F2EA"))
+                }
+            }
+        }
+
+        private fun buildView(): View {
+            val bg = Color.parseColor("#F2161412")
+            val cardRaised = Color.parseColor("#221F1B")
+            val gold = Color.parseColor("#E5A962")
+            val goldBright = Color.parseColor("#FFF2D6")
+            val ink = Color.parseColor("#F6F2EA")
+            val muted = Color.parseColor("#B3AA9B")
+
+            val container = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                val pad = context.dp(16f)
+                setPadding(pad, context.dp(14f), pad, context.dp(14f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(18f).toFloat()
+                    setColor(bg)
+                    setStroke(context.dp(1.4f).coerceAtLeast(1), gold)
+                }
+            }
+
+            container.addView(TextView(context).apply {
+                text = "🧭 调度器固执拦问 · 先报备再纳管"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(goldBright)
+            })
+            container.addView(TextView(context).apply {
+                text = "写清当下具体动作（拒收“刷题/学习/随便”），直接同步双鱼记忆并可启动 5m 知识节拍。"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(muted)
+                setPadding(0, context.dp(4f), 0, context.dp(10f))
+            })
+
+            // Two rows of 3 category chips
+            for (rowCats in StubbornGatePolicy.CATEGORIES.chunked(3)) {
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 0, 0, context.dp(6f))
+                }
+                rowCats.forEachIndexed { idx, c ->
+                    val pill = TextView(context).apply {
+                        text = c
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        setTypeface(typeface, Typeface.BOLD)
+                        setPadding(context.dp(6f), context.dp(7f), context.dp(6f), context.dp(7f))
+                        isClickable = true
+                        setOnClickListener {
+                            selectedCat = c
+                            if (c == "休息回血") bindCadence = false
+                            refreshCategoryStyles()
+                        }
+                    }
+                    catButtons[c] = pill
+                    row.addView(
+                        pill,
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (idx < rowCats.lastIndex) marginEnd = context.dp(6f)
+                        },
+                    )
+                }
+                container.addView(row)
+            }
+            refreshCategoryStyles()
+
+            if (spec.suggestedAnchors.isNotEmpty()) {
+                val quickWrap = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, context.dp(4f), 0, context.dp(6f))
+                }
+                for (anchor in spec.suggestedAnchors.take(2)) {
+                    val shortClaim = if (anchor.claim.length > 26) "${anchor.claim.take(26)}…" else anchor.claim
+                    quickWrap.addView(TextView(context).apply {
+                        text = "⚡ 一键填入：$shortClaim"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                        setTextColor(gold)
+                        setPadding(context.dp(10f), context.dp(6f), context.dp(10f), context.dp(6f))
+                        background = GradientDrawable().apply {
+                            cornerRadius = context.dp(8f).toFloat()
+                            setColor(cardRaised)
+                            setStroke(1, Color.parseColor("#44E5A962"))
+                        }
+                        isClickable = true
+                        setOnClickListener {
+                            input.setText(anchor.claim)
+                            input.setSelection(input.text?.length ?: 0)
+                        }
+                    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = context.dp(4f)
+                    })
+                }
+                container.addView(quickWrap)
+            }
+
+            input = EditText(context).apply {
+                hint = "例：粉笔判断推理削弱论证15题（卡在另有他因）"
+                setHintTextColor(Color.parseColor("#77B3AA9B"))
+                setTextColor(ink)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setPadding(context.dp(12f), context.dp(10f), context.dp(12f), context.dp(10f))
+                minLines = 2
+                maxLines = 3
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(10f).toFloat()
+                    setColor(Color.parseColor("#11100E"))
+                    setStroke(1, Color.parseColor("#55F6F2EA"))
+                }
+            }
+            container.addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dp(4f)
+                bottomMargin = context.dp(8f)
+            })
+
+            val bindToggle = TextView(context).apply {
+                text = "☑ 同步启动知识绑定 5 分钟节拍"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(goldBright)
+                setPadding(0, context.dp(2f), 0, context.dp(8f))
+                isClickable = true
+                setOnClickListener {
+                    bindCadence = !bindCadence
+                    text = if (bindCadence) "☑ 同步启动知识绑定 5 分钟节拍" else "☐ 仅申报留档（不启 5m 节拍）"
+                }
+            }
+            container.addView(bindToggle)
+
+            statusView = TextView(context).apply {
+                visibility = View.GONE
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(0, 0, 0, context.dp(8f))
+            }
+            container.addView(statusView)
+
+            val btnRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val snoozeBtn = TextView(context).apply {
+                text = "稍后报备"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(muted)
+                setPadding(context.dp(10f), context.dp(11f), context.dp(10f), context.dp(11f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(10f).toFloat()
+                    setColor(cardRaised)
+                }
+                isClickable = true
+                setOnClickListener {
+                    if (busy) return@setOnClickListener
+                    onSnooze()
+                    destroy()
+                }
+            }
+            val submitBtn = TextView(context).apply {
+                text = "纳入体系"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.parseColor("#141311"))
+                setPadding(context.dp(12f), context.dp(11f), context.dp(12f), context.dp(11f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(10f).toFloat()
+                    setColor(gold)
+                }
+                isClickable = true
+                setOnClickListener {
+                    if (busy) return@setOnClickListener
+                    val task = input.text?.toString()?.trim().orEmpty()
+                    if (!StubbornGatePolicy.isTaskValid(selectedCat, task)) {
+                        statusView.visibility = View.VISIBLE
+                        statusView.setTextColor(Color.parseColor("#FF8A80"))
+                        statusView.text = "拒绝空泛词：请写明具体科目/题型/卡点（至少 4 字）"
+                        return@setOnClickListener
+                    }
+                    busy = true
+                    statusView.visibility = View.VISIBLE
+                    statusView.setTextColor(goldBright)
+                    statusView.text = "正在写入大肥鱼与双鱼记忆…"
+                    onSubmit(selectedCat, task, bindCadence) { ok, msg ->
+                        main.post {
+                            busy = false
+                            statusView.visibility = View.VISIBLE
+                            statusView.setTextColor(if (ok) Color.parseColor("#81C784") else Color.parseColor("#FF8A80"))
+                            statusView.text = msg
+                            if (ok) {
+                                main.postDelayed({ destroy() }, 450L)
+                            }
+                        }
+                    }
+                }
+            }
+            btnRow.addView(snoozeBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = context.dp(8f)
+            })
+            btnRow.addView(submitBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.8f))
+            container.addView(btnRow)
+            return container
+        }
+
+        fun destroy() {
+            val v = root ?: return
+            root = null
+            runCatching { wm?.removeView(v) }
+            if (liveStubbornCard === this) liveStubbornCard = null
+        }
+    }
+
+    private class LiveDropGuardCard(
+        private val app: Context,
+        private val context: Context,
+        private val type: Int,
+        private val spec: LiveDropGuardSpec,
+        private val onReturnLive: () -> Unit,
+        private val onSwitchText15m: () -> Unit,
+        private val onRestL0: () -> Unit,
+    ) {
+        private val wm = context.getSystemService(WindowManager::class.java)
+        private var root: View? = null
+
+        fun attach() {
+            val v = buildView()
+            val maxW = minOf((context.resources.displayMetrics.widthPixels * 0.92f).toInt(), context.dp(400f))
+            val p = WindowManager.LayoutParams(
+                maxW,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.CENTER
+                title = "大肥鱼Live防退警报"
+                if (Build.VERSION.SDK_INT >= 28) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            root = v
+            wm?.addView(v, p)
+            ProactiveHaptics.vibrateSuperSpark(app)
+        }
+
+        private fun buildView(): View {
+            val bg = Color.parseColor("#F5171412")
+            val cardRaised = Color.parseColor("#24201C")
+            val gold = Color.parseColor("#E5A962")
+            val goldBright = Color.parseColor("#FFF2D6")
+            val warnRed = Color.parseColor("#E06C5A")
+            val muted = Color.parseColor("#B3AA9B")
+
+            val container = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                val pad = context.dp(16f)
+                setPadding(pad, context.dp(14f), pad, context.dp(14f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(18f).toFloat()
+                    setColor(bg)
+                    setStroke(context.dp(1.5f).coerceAtLeast(1), warnRed)
+                }
+            }
+
+            container.addView(TextView(context).apply {
+                text = "⚠️ 已退出 Gemini Live（文字页不算在线）"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(goldBright)
+            })
+            val bodyText = buildString {
+                if (spec.planTitle.isNotBlank()) {
+                    append("当前计划/节拍：「${spec.planTitle}」\n")
+                }
+                append(spec.why)
+            }
+            container.addView(TextView(context).apply {
+                text = bodyText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setLineSpacing(context.dp(2f).toFloat(), 1f)
+                setTextColor(muted)
+                setPadding(0, context.dp(6f), 0, context.dp(12f))
+            })
+
+            fun actionChip(label: String, primary: Boolean, onTap: () -> Unit): TextView = TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, primary.let { if (it) 14f else 12.5f })
+                setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (primary) Color.parseColor("#141311") else goldBright)
+                setPadding(context.dp(12f), context.dp(11f), context.dp(12f), context.dp(11f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(10f).toFloat()
+                    setColor(if (primary) gold else cardRaised)
+                    if (!primary) setStroke(1, Color.parseColor("#44F6F2EA"))
+                }
+                isClickable = true
+                setOnClickListener {
+                    destroy()
+                    onTap()
+                }
+            }
+
+            container.addView(
+                actionChip("🎙️ 立刻直回 Gemini Live", primary = true, onTap = onReturnLive),
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = context.dp(8f)
+                },
+            )
+            val subRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            subRow.addView(
+                actionChip("💬 切 15m 文本沉淀窗", primary = false, onTap = onSwitchText15m),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = context.dp(8f)
+                },
+            )
+            subRow.addView(
+                actionChip("🟢 切 L0 休息", primary = false, onTap = onRestL0),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f),
+            )
+            container.addView(subRow)
+            return container
+        }
+
+        fun destroy() {
+            val v = root ?: return
+            root = null
+            runCatching { wm?.removeView(v) }
+            if (liveDropGuard === this) liveDropGuard = null
         }
     }
 }

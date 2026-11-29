@@ -6,30 +6,46 @@ import {
   buildFlawChallenge,
   buildInterrogationPrompt,
   buildNineGrid,
+  buildPlanModalitySpec,
+  buildUnifiedModeSummary,
+  compileUnifiedSchedule,
+  completeRoutine,
   computePoolTelemetry,
   declareCurrentActivity,
   DEFAULT_FRAMEWORK,
   defaultV6State,
+  deleteRoutine,
+  deleteSchedulerRule,
   deleteStagingEntry,
   deleteStele,
+  drawStudyCard,
+  evaluateSchedulerRules,
   evaluateStubbornGate,
   evaluateWindowMode,
   harvestKnowledgeSources,
   ingestClipboardOrText,
+  ingestStudyMaterial,
   normalizeFramework,
   parseContractBlock,
   promoteStagingEntry,
   recordMicroQuizAnswer,
+  resolveModalityPresetPatch,
   rollNineGridTrigger,
   sampleKnowledgeItems,
   startCadence,
   stopCadence,
   submitCadenceDelivery,
+  submitStudyCardAnswer,
   sweepForgetting,
   tickCadence,
+  toggleRoutine,
+  toggleSchedulerRule,
+  upsertRoutine,
+  upsertSchedulerRule,
   upsertStele,
   verifyFlawAnswer,
 } from '../lib/v6_engine.js'
+import { mechanicalPerfunctoryGate } from '../lib/reply.js'
 import { cleanPhone } from '../lib/phone.js'
 
 test('动态时间与严格度框架：标准化及双时段窗口判定', () => {
@@ -427,4 +443,344 @@ test('固执申报校验 + 5m 节拍绑定知识锚点 + 临时库流转 + 万�
   }, now)
   assert.equal(stele.ok, true)
   assert.deepEqual(stele.item.links, [st.steles[0].id])
+})
+
+test('主题加权抽知识锚点 + 验收回写卡片冷却 + 9宫格L0/L1/keepTileId手术刀轮换', () => {
+  const now = 1_700_400_000_000
+  const day = '2026-11-28'
+  const st = defaultV6State(now)
+
+  // Topic-preferred sampling statistically boosts 资料分析 cards over baseline draws
+  let hitsWithBoost = 0
+  let hitsBaseline = 0
+  for (let s = 1; s <= 24; s += 1) {
+    const a = sampleKnowledgeItems(st.pool, st.framework, {
+      count: 1,
+      now,
+      seed: s * 17,
+      preferredTerms: ['资料分析', '基期'],
+    })[0]
+    const b = sampleKnowledgeItems(st.pool, st.framework, {
+      count: 1,
+      now,
+      seed: s * 17,
+    })[0]
+    if (/资料分析|基期|比重|增长率/.test(a.claim + a.tags.join(','))) hitsWithBoost += 1
+    if (/资料分析|基期|比重|增长率/.test(b.claim + b.tags.join(','))) hitsBaseline += 1
+  }
+  assert.ok(hitsWithBoost > hitsBaseline, `expected boosted hits (${hitsWithBoost}) > baseline (${hitsBaseline})`)
+
+  // Start cadence with target matching that card, then submit -> updatedPool records lastShownAt & seenCount
+  const cad = startCadence(st.cadence, st.framework, {
+    category: '刷题',
+    target: '资料分析基期量估算 15 题',
+    knowledgeAnchor: { id: 'k-seed-02', claim: st.pool[1].claim, question: '请举例', source: 'quiz' },
+    pool: st.pool,
+    now,
+    day,
+  })
+  const sub = submitCadenceDelivery(cad, st.steles, st.framework, {
+    submission: '已完成15题并整理截位速算误差边界',
+    pool: st.pool,
+    now: now + 300_000,
+    day,
+  })
+  assert.equal(sub.ok, true)
+  const cooledCard = sub.updatedPool.find((c) => c.id === 'k-seed-02')
+  assert.equal(cooledCard.lastShownAt, now + 300_000)
+  assert.equal(cooledCard.seenCount, 1)
+
+  // L0 drops high-pressure bout tiles, L1 prefers flaw_spot, keepTileId preserves tile while swapping dice/scalpel
+  const l0Roll = rollNineGridTrigger({
+    pool: st.pool,
+    stelesCount: st.steles.length,
+    energyTier: 'L0',
+    recentTileIds: ['grid-k-0'],
+    now,
+  })
+  assert.notEqual(l0Roll.tile.kind, 'bout')
+  assert.equal(l0Roll.recommendedAction, 'live_dice')
+  assert.ok(l0Roll.scalpel?.name)
+
+  const l1Roll = rollNineGridTrigger({
+    pool: st.pool,
+    stelesCount: st.steles.length,
+    energyTier: 'L1',
+    keepTileId: 'grid-data',
+    excludeDiceFace: 4,
+    now: now + 1000,
+  })
+  assert.equal(l1Roll.tile.id, 'grid-data')
+  assert.notEqual(l1Roll.diceFace, 4)
+  assert.ok(l1Roll.scalpel?.rule)
+})
+
+test('resolveModalityPresetPatch 与 buildUnifiedModeSummary 收束三档模态与 Live 陪跑摘要', () => {
+  const rest = resolveModalityPresetPatch('rest_l0')
+  assert.equal(rest.preset, 'rest_l0')
+  assert.equal(rest.liveCorePatch.energyTier, 'L0')
+  assert.equal(rest.liveCorePatch.alwaysOnLive, false)
+
+  const pv = resolveModalityPresetPatch('plan_verify')
+  assert.equal(pv.preset, 'plan_verify')
+  assert.equal(pv.frameworkPatch.planLiveRequireStrict, false)
+
+  const strict = resolveModalityPresetPatch('plan_live_strict')
+  assert.equal(strict.preset, 'plan_live_strict')
+  assert.equal(strict.frameworkPatch.planLiveRequireStrict, true)
+  assert.equal(strict.liveCorePatch.alwaysOnLive, true)
+  assert.equal(strict.liveCorePatch.keeperStrict, true)
+
+  const summaryDropped = buildUnifiedModeSummary({
+    framework: normalizeFramework({ modalityPreset: 'plan_live_strict', planLiveRequireStrict: true, liveAccompanyVerifyMin: 10 }),
+    liveCore: { alwaysOnLive: true, keeperStrict: true, liveContinuousSec: 120, liveLongestSecToday: 660, liveDropCountToday: 1 },
+    lockArbiter: { active: true, priority: 'P2', code: 'GEMINI_LIVE_CELL', reason: 'live_dropped_to_text', lockLabel: 'P2 · Live 防退' },
+    planActive: true,
+    planTitle: '判断推理 40m',
+    planVerifyOverdue: false,
+    cadence: { active: true, round: 2, target: '判断推理 40m' },
+    activeDeclaration: { task: '判断推理削弱题 15 题' },
+    liveOnline: false,
+    liveDroppedToText: true,
+    liveRequiredNow: true,
+    now: 1_700_500_000_000,
+  })
+  assert.equal(summaryDropped.preset, 'plan_live_strict')
+  assert.equal(summaryDropped.liveDroppedToText, true)
+  assert.equal(summaryDropped.liveRequiredNow, true)
+  assert.ok(summaryDropped.interactionSummary.length > 0)
+  assert.equal(summaryDropped.primaryAction, 'return_live')
+})
+
+test('mechanicalPerfunctoryGate 与 submitCadenceDelivery 拦截敷衍/乱码/照抄', () => {
+  assert.equal(mechanicalPerfunctoryGate('').code, 'empty')
+  assert.equal(mechanicalPerfunctoryGate('111111').code, 'gibberish')
+  assert.equal(mechanicalPerfunctoryGate('qwertyuiop').code, 'gibberish')
+  assert.equal(mechanicalPerfunctoryGate('对对对').code, 'perfunctory_phrase')
+  assert.equal(mechanicalPerfunctoryGate('知道了', { mode: 'delivery' }).code, 'perfunctory_phrase')
+  assert.equal(mechanicalPerfunctoryGate('在吗', { mode: 'chat', energyTier: 'L2' }).code, 'too_short')
+  assert.equal(mechanicalPerfunctoryGate('嗯点一下', { mode: 'chat', energyTier: 'L0' }).ok, true)
+
+  const stem = '申论大作文总论点必须紧扣材料核心对策与问题本质'
+  assert.equal(mechanicalPerfunctoryGate(stem, { mode: 'recall', prompt: stem }).code, 'prompt_copy')
+  assert.equal(
+    mechanicalPerfunctoryGate('这个问题我觉得还可以吧没啥特别的', { mode: 'recall', requireSlot: true }).code,
+    'missing_substance',
+  )
+  assert.equal(
+    mechanicalPerfunctoryGate('因为前两段材料都指向基层治理缺位，所以总论点应落在机制问责上', {
+      mode: 'recall',
+      prompt: stem,
+      requireSlot: true,
+    }).ok,
+    true,
+  )
+
+  const fw = normalizeFramework()
+  const cad = startCadence(null, fw, { target: '行测资料分析 5 题', now: 1_700_600_000_000 })
+  const bad = submitCadenceDelivery(cad, [], fw, { submission: '对对对', now: 1_700_600_120_000 })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.rejected, true)
+  assert.equal(bad.code, 'perfunctory_phrase')
+
+  const good = submitCadenceDelivery(cad, [], fw, {
+    submission: '错在把基期量当成现期量计算导致增长率偏大三个百分点',
+    now: 1_700_600_180_000,
+  })
+  assert.equal(good.ok, true)
+})
+
+test('原资料切片 -> 按精力抽卡 -> 防敷衍拦截记误区 -> 过关推进间隔与产记忆增量', () => {
+  const t0 = 1_700_700_000_000
+  const rawMaterial = [
+    '混合增长率一定介于各部分增长率之间，且更偏向基期量更大的一方。',
+    '加强论证中搭桥选项必须同时包含前提核心词与论点新增概念。',
+    '法律逻辑里必要条件假言命题否前则必否后，肯定后件不能推出必然前件。',
+  ].join('\n')
+
+  const ing = ingestStudyMaterial([], [], rawMaterial, { title: '行测高频三法则', source: 'obsidian', now: t0 })
+  assert.equal(ing.ok, true)
+  assert.equal(ing.addedCount, 3)
+  assert.ok(ing.poolAddedCount >= 1)
+
+  const dup = ingestStudyMaterial(ing.studyQueue, ing.pool, rawMaterial, { title: '行测高频三法则', now: t0 + 1000 })
+  assert.equal(dup.ok, false)
+  assert.equal(dup.addedCount, 0)
+
+  const l1Draw = drawStudyCard(ing.studyQueue, { energyTier: 'L1', now: t0 + 2000 })
+  assert.equal(l1Draw.ok, true)
+  assert.equal(l1Draw.card.cardKind, 'first_guess')
+
+  const l2Draw = drawStudyCard(ing.studyQueue, { energyTier: 'L2', now: t0 + 2000 })
+  assert.equal(l2Draw.ok, true)
+  assert.notEqual(l2Draw.card.cardKind, 'first_guess')
+
+  const fail = submitStudyCardAnswer(ing.studyQueue, [], {
+    cardId: l2Draw.card.id,
+    answer: 'asdfgh',
+    elapsedSec: 5,
+    now: t0 + 5000,
+  })
+  assert.equal(fail.ok, false)
+  assert.equal(fail.rejected, true)
+  assert.equal(fail.misconceptions.length, 1)
+  assert.equal(fail.card.failCount, 1)
+
+  const pass = submitStudyCardAnswer(fail.studyQueue, fail.misconceptions, {
+    cardId: l2Draw.card.id,
+    answer: '因为结论多出了新概念，所以如果把搭桥句删掉，前提就推不出结论',
+    elapsedSec: 22,
+    now: t0 + 22000,
+  })
+  assert.equal(pass.ok, true)
+  assert.equal(pass.passed, true)
+  assert.equal(pass.rejected, false)
+  assert.ok(pass.memoryIncrement.includes('【记忆增量'))
+  assert.equal(pass.stagingEntry.kind, 'study_recall')
+  assert.equal(pass.card.attempts, 1)
+  assert.ok(pass.card.nextReviewAt > t0 + 22000)
+})
+
+test('调度核积木(长/日/内务)分步打卡、停用删除与JSON Logic白名单规则校验', () => {
+  const t0 = 1_700_800_000_000
+  const st = defaultV6State(t0)
+  assert.ok(st.routines.length >= 6)
+  assert.ok(st.rules.length >= 4)
+
+  const add = upsertRoutine(st.routines, {
+    title: '晨起烧水与错题本摆桌',
+    tier: 'micro',
+    category: '内务',
+    durationMin: 4,
+    energyMin: 'L0',
+    steps: ['烧一壶热水', '翻开今日错题页'],
+    pluginAction: { type: 'checklist' },
+  }, t0)
+  assert.equal(add.ok, true)
+  const rid = add.routine.id
+
+  const step1 = completeRoutine(add.routines, rid, { stepIndex: 0, day: '2026-11-28', now: t0 + 1000 })
+  assert.equal(step1.ok, true)
+  assert.equal(step1.completedToday, false)
+  assert.deepEqual(step1.routine.doneSteps, [0])
+
+  const step2 = completeRoutine(step1.routines, rid, { stepIndex: 1, day: '2026-11-28', now: t0 + 2000 })
+  assert.equal(step2.ok, true)
+  assert.equal(step2.completedToday, true)
+  assert.equal(step2.routine.streak, 1)
+  assert.equal(step2.stagingEntry?.kind, 'routine_done')
+
+  const toggled = toggleRoutine(step2.routines, rid, false)
+  assert.equal(toggled.ok, true)
+  assert.equal(toggled.routine.enabled, false)
+
+  const badOp = upsertSchedulerRule(st.rules, {
+    name: '非法运算符测试',
+    condition: { eval: ['1+1'] },
+    action: { type: 'start_cadence', label: 'x' },
+  }, t0)
+  assert.equal(badOp.ok, false)
+
+  const badVar = upsertSchedulerRule(st.rules, {
+    name: '越权读取聊天原文',
+    condition: { '==': [{ var: 'rawChatText' }, 'abc'] },
+    action: { type: 'start_cadence', label: 'x' },
+  }, t0)
+  assert.equal(badVar.ok, false)
+
+  const goodRule = upsertSchedulerRule(st.rules, {
+    action: 'rule_upsert',
+    name: '题库到期超过 3 题优先打开刷题',
+    trigger: 'tick',
+    condition: { '>=': [{ var: 'dueBankReview' }, 3] },
+    ruleAction: { type: 'open_quiz', label: '去刷题清债' },
+    priority: 95,
+  }, t0)
+  assert.equal(goodRule.ok, true)
+  assert.equal(goodRule.rule.action.type, 'open_quiz')
+  assert.equal(goodRule.rule.action.label, '去刷题清债')
+
+  const evalRes = evaluateSchedulerRules(goodRule.rules, { dueBankReview: 5, energyTier: 'L2', windowMode: 'general' }, { now: t0 })
+  assert.equal(evalRes.matched[0]?.id, goodRule.rule.id)
+
+  const ruleOff = toggleSchedulerRule(goodRule.rules, goodRule.rule.id, false)
+  assert.equal(ruleOff.rule.enabled, false)
+  const ruleDel = deleteSchedulerRule(ruleOff.rules, goodRule.rule.id)
+  assert.equal(ruleDel.ok, true)
+  const rtDel = deleteRoutine(toggled.routines, rid)
+  assert.equal(rtDel.ok, true)
+})
+
+test('compileUnifiedSchedule 融合长线战役、今日块、内务积木与 5 大内置能力并推导出唯一此刻指令', () => {
+  const t0 = 1_700_800_000_000
+  const st = defaultV6State(t0)
+  const horizons = {
+    long: [{ id: 'h-long-1', title: '省考上岸', horizon: 'long', due: '2026-12-20', doneSteps: 3, targetSteps: 10, nodes: [] }],
+    medium: [{
+      id: 'h-med-1',
+      title: '资料分析 200 题',
+      horizon: 'medium',
+      due: '2026-12-05',
+      nodes: [{ id: 'n1', title: '速算专项', status: 'active', targetDate: '2026-11-20', budgetMinutes: 90, spentMinutes: 60 }],
+    }],
+  }
+
+  // P3 逾期严锁压倒一切规则
+  const p3Sched = compileUnifiedSchedule({
+    v6State: st,
+    horizons,
+    todayTasks: [{ id: 't1', title: '行测判断推理 30 题', minutes: 45 }],
+    lockArbiter: { active: true, priority: 'P3', label: '验收锁 · 契约逾期严锁' },
+    wallet: { availableMin: 20 },
+    bankStats: { questionCount: 50, dueReviewCount: 2 },
+    liveCore: { energyTier: 'L2', alwaysOnLive: true },
+    liveOnline: true,
+    minuteOfDay: 10 * 60,
+    day: '2026-11-28',
+    now: t0,
+  })
+  assert.equal(p3Sched.nextAction.source, 'enforcement')
+  assert.equal(p3Sched.nextAction.actionType, 'verify_now')
+  assert.equal(p3Sched.plugins.length, 5)
+  assert.equal(p3Sched.horizons.alertsCount, 1)
+  assert.ok(p3Sched.dailyBlocks.length >= 2)
+
+  // L0 低精力自动触发轻量内务保护规则
+  const l0Sched = compileUnifiedSchedule({
+    v6State: st,
+    horizons,
+    lockArbiter: { active: false, priority: 'P6', label: '自主自治' },
+    liveCore: { energyTier: 'L0' },
+    minuteOfDay: 15 * 60,
+    day: '2026-11-28',
+    now: t0,
+  })
+  assert.equal(l0Sched.nextAction.source, 'rule')
+  assert.equal(l0Sched.nextAction.ruleId, 'rule-l0-protect')
+  assert.equal(l0Sched.nextAction.actionType, 'run_routine')
+})
+
+test('计划模态默认 plan_live_strict 与 buildPlanModalitySpec 输出四项硬设定及三级探针元数据', () => {
+  assert.equal(DEFAULT_FRAMEWORK.modalityPreset, 'plan_live_strict')
+  assert.equal(DEFAULT_FRAMEWORK.planGraceSec, 60)
+  assert.equal(DEFAULT_FRAMEWORK.planDefaultVerifyType, 'causal_text')
+
+  const spec = buildPlanModalitySpec({
+    framework: { liveDropGraceSec: 20, planDefaultVerifyType: 'quiz_10' },
+    liveCore: { liveCheckMode: 'screen_share_required' },
+    custodyPolicy: { autoKickoffEnabled: true, adaptiveSplitEnabled: true },
+    liveSignals: {
+      probeTier: 'kernel_shizuku',
+      shizukuKernelAvailable: true,
+      kernelScreenRunning: true,
+      liveMutedOrIdleSuspect: false,
+    },
+  })
+  assert.equal(spec.preset, 'plan_live_strict')
+  assert.equal(spec.liveCheckMode, 'screen_share_required')
+  assert.equal(spec.defaultVerifyType, 'quiz_10')
+  assert.equal(spec.supervision.probeTier, 'kernel_shizuku')
+  assert.equal(spec.supervision.kernelScreenRunning, true)
+  assert.equal(spec.rulesSummary.length, 4)
+  assert.ok(spec.rulesSummary.some((s) => s.includes('60s')))
 })

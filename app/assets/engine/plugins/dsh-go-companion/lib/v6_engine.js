@@ -9,10 +9,17 @@
  * 5. 《万世铭》长周期碑铭持久化存储
  */
 
+import { mechanicalPerfunctoryGate } from './reply.js'
+import { test as jlTest, validate as jlValidate } from './jsonlogic.js'
+
 const DAY_MS = 86_400_000
 const HOUR_MS = 3_600_000
 
 export const DEFAULT_FRAMEWORK = Object.freeze({
+  modalityPreset: 'plan_live_strict',
+  liveCheckMode: 'any_live',
+  planLiveRequireStrict: true,
+  liveAccompanyVerifyMin: 10,
   wakeQuizEnabled: true,
   wakeQuizCooldownMin: 10,
   wakeQuizAntiMashMs: 320,
@@ -20,6 +27,12 @@ export const DEFAULT_FRAMEWORK = Object.freeze({
   liveDropGraceSec: 15,
   fiveMinBoutSec: 300,
   strictLockGraceSec: 45,
+  planGraceSec: 60,
+  planDefaultVerifyType: 'causal_text',
+  planAutoKickoffEnabled: true,
+  planAdaptiveSplitEnabled: true,
+  planLunchFreeWindow: '12:00-14:00',
+  planSleepCurfewWindow: '23:00-07:00',
   dailyAppealLimit: 3,
   dailyPhysioRestLimit: 1,
   physioRestMin: 15,
@@ -32,6 +45,13 @@ export const DEFAULT_FRAMEWORK = Object.freeze({
   fragmentedWindows: Object.freeze(['11:30-13:30', '17:30-19:30']),
   deskMoatWindows: Object.freeze(['09:00-11:30', '14:30-17:30', '20:00-22:00']),
 })
+
+export const PLAN_VERIFY_TYPES = Object.freeze([
+  'causal_text',
+  'quiz_10',
+  'study_recall',
+  'live_accompany',
+])
 
 export const STUBBORN_CATEGORIES = Object.freeze([
   '刷题',
@@ -266,7 +286,29 @@ function cleanWindows(list, fallback) {
 
 export function normalizeFramework(raw = {}) {
   const s = raw && typeof raw === 'object' ? raw : {}
+  const presetRaw = String(s.modalityPreset || '').trim()
+  const modalityPreset = ['rest_l0', 'plan_verify', 'plan_live_strict'].includes(presetRaw)
+    ? presetRaw
+    : DEFAULT_FRAMEWORK.modalityPreset
+  const checkRaw = String(s.liveCheckMode || '').trim().toLowerCase()
+  const liveCheckMode = ['any_live', 'visual_live', 'screen_share_required', 'camera_required'].includes(checkRaw)
+    ? checkRaw
+    : DEFAULT_FRAMEWORK.liveCheckMode
+  const verifyRaw = String(s.planDefaultVerifyType || '').trim()
+  const planDefaultVerifyType = PLAN_VERIFY_TYPES.includes(verifyRaw)
+    ? verifyRaw
+    : DEFAULT_FRAMEWORK.planDefaultVerifyType
+  const normSingleWin = (val, fb) => {
+    const str = String(val || '').trim()
+    return /^\d{1,2}:\d{2}\s*[-~–]\s*\d{1,2}:\d{2}$/.test(str)
+      ? str.replace(/\s*[~–]\s*/, '-').replace(/\s+/g, '')
+      : fb
+  }
   return {
+    modalityPreset,
+    liveCheckMode,
+    planLiveRequireStrict: s.planLiveRequireStrict !== undefined ? Boolean(s.planLiveRequireStrict) : (modalityPreset === 'plan_live_strict'),
+    liveAccompanyVerifyMin: clampInt(s.liveAccompanyVerifyMin, 3, 60, DEFAULT_FRAMEWORK.liveAccompanyVerifyMin),
     wakeQuizEnabled: s.wakeQuizEnabled !== undefined ? Boolean(s.wakeQuizEnabled) : DEFAULT_FRAMEWORK.wakeQuizEnabled,
     wakeQuizCooldownMin: clampInt(s.wakeQuizCooldownMin, 1, 180, DEFAULT_FRAMEWORK.wakeQuizCooldownMin),
     wakeQuizAntiMashMs: clampInt(s.wakeQuizAntiMashMs, 150, 2000, DEFAULT_FRAMEWORK.wakeQuizAntiMashMs),
@@ -274,6 +316,12 @@ export function normalizeFramework(raw = {}) {
     liveDropGraceSec: clampInt(s.liveDropGraceSec, 15, 600, DEFAULT_FRAMEWORK.liveDropGraceSec),
     fiveMinBoutSec: clampInt(s.fiveMinBoutSec, 60, 1800, DEFAULT_FRAMEWORK.fiveMinBoutSec),
     strictLockGraceSec: clampInt(s.strictLockGraceSec, 10, 300, DEFAULT_FRAMEWORK.strictLockGraceSec),
+    planGraceSec: clampInt(s.planGraceSec, 15, 300, DEFAULT_FRAMEWORK.planGraceSec),
+    planDefaultVerifyType,
+    planAutoKickoffEnabled: s.planAutoKickoffEnabled !== undefined ? Boolean(s.planAutoKickoffEnabled) : DEFAULT_FRAMEWORK.planAutoKickoffEnabled,
+    planAdaptiveSplitEnabled: s.planAdaptiveSplitEnabled !== undefined ? Boolean(s.planAdaptiveSplitEnabled) : DEFAULT_FRAMEWORK.planAdaptiveSplitEnabled,
+    planLunchFreeWindow: normSingleWin(s.planLunchFreeWindow, DEFAULT_FRAMEWORK.planLunchFreeWindow),
+    planSleepCurfewWindow: normSingleWin(s.planSleepCurfewWindow, DEFAULT_FRAMEWORK.planSleepCurfewWindow),
     dailyAppealLimit: clampInt(s.dailyAppealLimit, 0, 12, DEFAULT_FRAMEWORK.dailyAppealLimit),
     dailyPhysioRestLimit: clampInt(s.dailyPhysioRestLimit, 0, 4, DEFAULT_FRAMEWORK.dailyPhysioRestLimit),
     physioRestMin: clampInt(s.physioRestMin, 5, 60, DEFAULT_FRAMEWORK.physioRestMin),
@@ -536,12 +584,26 @@ export function ingestClipboardOrText(pool = [], rawText = '', { source = 'gemin
   }
 }
 
-export function sampleKnowledgeItems(pool = [], frameworkRaw = {}, { count = 1, now = Date.now(), markShown = false, seed = null } = {}) {
+function extractTopicTerms(...rawParts) {
+  const joined = rawParts.map((x) => String(x || '')).join(' ').toLowerCase()
+  const out = new Set(joined.split(/[\s,，。！？!?:：/|、；;()[\]{}]+/).filter((t) => t.length >= 2))
+  const cjk = joined.replace(/[^\u4e00-\u9fff]/g, '')
+  for (let i = 0; i < cjk.length - 1 && out.size < 20; i += 1) {
+    out.add(cjk.slice(i, i + 2))
+  }
+  return [...out]
+}
+
+export function sampleKnowledgeItems(pool = [], frameworkRaw = {}, { count = 1, now = Date.now(), markShown = false, seed = null, preferredTerms = [] } = {}) {
   const fw = normalizeFramework(frameworkRaw)
   const cooldownMs = fw.poolCooldownHours * HOUR_MS
   const active = (Array.isArray(pool) ? pool : []).filter((c) => c && c.status !== 'archived' && c.status !== 'graduated')
   let eligible = active.filter((c) => !c.lastShownAt || (now - Number(c.lastShownAt)) >= cooldownMs)
   if (!eligible.length) eligible = active
+
+  const topicTerms = Array.isArray(preferredTerms)
+    ? preferredTerms.map((t) => String(t || '').trim().toLowerCase()).filter((t) => t.length >= 2)
+    : []
 
   // Weighted stochastic pick (supports deterministic seed for prompt caching / tests)
   const remaining = [...eligible]
@@ -558,7 +620,17 @@ export function sampleKnowledgeItems(pool = [], frameworkRaw = {}, { count = 1, 
     let totalW = 0
     const weights = remaining.map((c) => {
       const freshBonus = Number(c.seenCount || 0) === 0 ? 1.5 : 1.0
-      const w = Math.max(0.2, (Number(c.weight) || 1.0) * freshBonus)
+      let topicBoost = 1.0
+      if (topicTerms.length) {
+        const hay = `${c.claim || ''} ${(Array.isArray(c.tags) ? c.tags.join(' ') : '')} ${c.source || ''}`.toLowerCase()
+        let hits = 0
+        for (const term of topicTerms) {
+          if (hay.includes(term)) hits += 1
+        }
+        if (hits >= 2) topicBoost = 3.2
+        else if (hits === 1) topicBoost = 2.5
+      }
+      const w = Math.max(0.2, (Number(c.weight) || 1.0) * freshBonus * topicBoost)
       totalW += w
       return w
     })
@@ -948,6 +1020,16 @@ export function buildNineGrid({ pool = [], stelesCount = 0, now = Date.now() } =
   return [...row1, ...row2, ...row3]
 }
 
+const ROLL_SCALPELS = Object.freeze([
+  { id: 'compress', name: '① 精简压缩', rule: '把眼前材料砍掉例子修饰，压成「对象 + 核心因果 + 边界」（≤25 字）' },
+  { id: 'predict', name: '② 前向预判', rule: '看答案前先猜下一步趋势、出题人埋坑点或对手二阶反制' },
+  { id: 'perturb', name: '③ 变更要素预测结果', rule: '锁死其余条件只改 1 个关键要素，逼推结果如何偏移及中间传导步' },
+  { id: 'analogy', name: '④ 同构联想', rule: '挂钩已有模型或生活经历，同时答出「1 个相同机制 + 1 个失效边界」' },
+  { id: 'premise', name: '⑤ 破前提提问', rule: '揪出未定义模糊词、缺失分母或暗中搭桥的脆弱假设' },
+  { id: 'tree', name: '⑥ 知识体系挂树', rule: '写成 IF [具体触发特征] -> THEN [优先动作]，指明替换哪条旧分支' },
+  { id: 'feynman', name: '⑦ 闭卷费曼讲解', rule: '遮住原文 30 秒口述骨架，用 3 句大白话讲清（术语堆砌=重讲）' },
+])
+
 export function rollNineGridTrigger({
   pool = [],
   stelesCount = 0,
@@ -955,51 +1037,93 @@ export function rollNineGridTrigger({
   cadence = null,
   excludeTileId = '',
   excludeDiceFace = 0,
+  energyTier = 'L2',
+  recentTileIds = [],
+  keepTileId = '',
+  activeDeclaration = null,
   now = Date.now(),
 } = {}) {
   const tiles = buildNineGrid({ pool, stelesCount, now })
   const mode = String(windowMode?.mode || 'general')
+  const tier = ['L0', 'L1', 'L2', 'L3'].includes(String(energyTier || '').toUpperCase())
+    ? String(energyTier).toUpperCase()
+    : 'L2'
+  const recentSet = new Set([excludeTileId, ...(Array.isArray(recentTileIds) ? recentTileIds.slice(-3) : [])].filter(Boolean))
+  const keepTarget = String(keepTileId || '').trim()
+  const lockedTile = keepTarget ? tiles.find((t) => t.id === keepTarget) : null
 
-  const candidates = tiles
-    .filter((t) => {
-      if (t.id === excludeTileId) return false
+  let chosen = lockedTile
+  if (!chosen) {
+    const baseFilter = (t, useRecentSet) => {
+      if (useRecentSet ? recentSet.has(t.id) : (t.id === excludeTileId)) return false
+      if (tier === 'L0') {
+        return t.kind === 'grocery' || t.kind === 'knowledge'
+      }
       if (mode === 'desk_moat') {
         return t.kind === 'knowledge' || t.kind === 'bout'
       }
       return t.kind !== 'wanshiming'
-    })
-    .map((t) => {
+    }
+
+    let rawCandidates = tiles.filter((t) => baseFilter(t, true))
+    if (!rawCandidates.length) rawCandidates = tiles.filter((t) => baseFilter(t, false))
+    if (!rawCandidates.length) rawCandidates = tiles.filter((t) => t.kind !== 'wanshiming')
+
+    const decTerms = activeDeclaration?.task
+      ? extractTopicTerms(activeDeclaration.category, activeDeclaration.task)
+      : []
+
+    const poolList = rawCandidates.map((t) => {
       let w = 1.0
-      if (mode === 'desk_moat') {
+      if (tier === 'L0') {
+        w = t.kind === 'grocery' ? 1.8 : 1.0
+      } else if (tier === 'L1') {
+        w = (t.actionKind === 'flaw_spot' || t.kind === 'knowledge') ? 1.9 : 0.85
+      } else if (mode === 'desk_moat') {
         w = t.kind === 'bout' ? 1.8 : 1.4
       } else if (mode === 'fragmented_digest') {
         if (t.id === 'grid-essay' || t.kind === 'grocery') w = 1.7
         else if (t.kind === 'knowledge') w = 1.3
         else w = 0.7
       }
+      if (decTerms.length) {
+        const hay = `${t.title || ''} ${t.recommendedTarget || ''} ${t.badge || ''}`.toLowerCase()
+        if (decTerms.some((term) => hay.includes(term))) w *= 1.5
+      }
       return { tile: t, weight: w }
     })
 
-  const poolList = candidates.length ? candidates : tiles.slice(0, 6).map((tile) => ({ tile, weight: 1 }))
-  let sum = poolList.reduce((acc, x) => acc + x.weight, 0)
-  let roll = Math.random() * sum
-  let chosen = poolList[0].tile
-  for (const entry of poolList) {
-    roll -= entry.weight
-    if (roll <= 0) {
-      chosen = entry.tile
-      break
+    const sum = poolList.reduce((acc, x) => acc + x.weight, 0)
+    let roll = Math.random() * sum
+    chosen = poolList[0].tile
+    for (const entry of poolList) {
+      roll -= entry.weight
+      if (roll <= 0) {
+        chosen = entry.tile
+        break
+      }
     }
   }
 
   let diceFace = Number(chosen.diceFace) || 1
-  if (diceFace === Number(excludeDiceFace)) {
+  if (lockedTile) {
+    const prevFace = Number(excludeDiceFace) || diceFace
+    diceFace = (prevFace % 6) + 1
+  } else if (diceFace === Number(excludeDiceFace)) {
     diceFace = (diceFace % 6) + 1
   }
   const diceMeta = SIX_DICE_MINI[diceFace] || SIX_DICE_MINI[1]
+  const scalpelIdx = lockedTile
+    ? Math.abs(Math.floor(now / 7) + diceFace) % ROLL_SCALPELS.length
+    : ((diceFace - 1 + Math.floor(now / 60_000)) % ROLL_SCALPELS.length)
+  const scalpel = ROLL_SCALPELS[scalpelIdx] || ROLL_SCALPELS[0]
 
   let recommendedAction = 'cadence_5m'
-  if (mode === 'desk_moat') {
+  if (tier === 'L0') {
+    recommendedAction = 'live_dice'
+  } else if (tier === 'L1') {
+    recommendedAction = chosen.actionKind === 'live_dice' ? 'live_dice' : 'flaw_spot'
+  } else if (mode === 'desk_moat') {
     recommendedAction = chosen.actionKind === 'flaw_spot' || (now % 4 === 0) ? 'flaw_spot' : 'cadence_5m'
   } else if (mode === 'fragmented_digest') {
     recommendedAction = chosen.actionKind === 'live_dice' || chosen.kind === 'knowledge' ? 'live_dice' : 'cadence_5m'
@@ -1012,9 +1136,9 @@ export function rollNineGridTrigger({
     120,
   )
   const brief = [
-    `【九宫格×六骰随机落子 · ${mode === 'desk_moat' ? '桌前护城河' : (mode === 'fragmented_digest' ? '零碎清口窗' : '随时破冰')}】`,
+    `【九宫格×六骰随机落子 · ${mode === 'desk_moat' ? '桌前护城河' : (mode === 'fragmented_digest' ? '零碎清口窗' : '随时破冰')} · ${tier}】`,
     `靶子格：${chosen.title}（${chosen.badge}）`,
-    `思维手术刀：骰${diceFace}·${diceMeta.name} — ${diceMeta.ask}`,
+    `思维手术刀：${scalpel.name}（${scalpel.rule}）｜骰${diceFace}·${diceMeta.name} — ${diceMeta.ask}`,
     `执行动作：${target}`,
   ].join('\n')
 
@@ -1023,6 +1147,8 @@ export function rollNineGridTrigger({
     diceFace,
     diceName: diceMeta.name,
     diceAsk: diceMeta.ask,
+    scalpel,
+    energyTier: tier,
     recommendedAction,
     target,
     brief,
@@ -1214,8 +1340,9 @@ export function normalizeCadence(raw = {}) {
   }
 }
 
-function buildKnowledgeAnchorFromPool(pool = [], frameworkRaw = {}, now = Date.now()) {
-  const picked = sampleKnowledgeItems(pool, frameworkRaw, { count: 1, now, markShown: false })[0]
+function buildKnowledgeAnchorFromPool(pool = [], frameworkRaw = {}, now = Date.now(), { category = '', target = '' } = {}) {
+  const preferredTerms = extractTopicTerms(category, target)
+  const picked = sampleKnowledgeItems(pool, frameworkRaw, { count: 1, now, markShown: false, preferredTerms })[0]
   if (!picked) return null
   const diceFaces = Object.values(SIX_DICE_MINI)
   const qPick = diceFaces[Math.abs(Math.floor(now / 1000)) % diceFaces.length]
@@ -1234,8 +1361,12 @@ export function startCadence(cadenceRaw = {}, frameworkRaw = {}, opts = {}) {
   const cur = normalizeCadence(cadenceRaw)
   const intervalSec = clampInt(opts.intervalSec ?? fw.fiveMinBoutSec, 60, 1800, fw.fiveMinBoutSec)
   const sameDay = cur.day === day
+  const resolvedCat = cleanStr(opts.category ?? cur.category, 24)
+  const resolvedTargetHint = cleanStr(opts.target, 140) || cur.target
   const knowledgeAnchor = normalizeKnowledgeAnchor(opts.knowledgeAnchor) ||
-    (Array.isArray(opts.pool) && opts.pool.length ? buildKnowledgeAnchorFromPool(opts.pool, fw, now) : cur.knowledgeAnchor)
+    (Array.isArray(opts.pool) && opts.pool.length
+      ? buildKnowledgeAnchorFromPool(opts.pool, fw, now, { category: resolvedCat, target: resolvedTargetHint })
+      : cur.knowledgeAnchor)
   const target = cleanStr(opts.target, 140) || cur.target || (knowledgeAnchor ? `咬定切片：${knowledgeAnchor.claim.slice(0, 60)}` : '5分钟严格切片：咬住眼前这一题或这一句话产出')
   const allowApps = Array.isArray(opts.allowApps)
     ? opts.allowApps.map((x) => cleanStr(x, 80)).filter(Boolean).slice(0, 12)
@@ -1320,11 +1451,22 @@ export function tickCadence(cadenceRaw = {}, now = Date.now(), day = '') {
   }
 }
 
-function isPerfunctoryDelivery(text) {
-  if (!text || text.length < 6) return true
-  if (PERFUNCTORY_SUBMISSION_RE.test(text)) return true
-  const uniqueChars = new Set(text.replace(/\s+/g, '').split(''))
-  return uniqueChars.size < 4
+function checkCadenceDeliveryGate(text, prompt = '') {
+  const gate = mechanicalPerfunctoryGate(text, { mode: 'delivery', prompt, minChars: 6 })
+  if (!gate.ok) return gate
+  if (PERFUNCTORY_SUBMISSION_RE.test(text)) {
+    return {
+      ok: false,
+      code: 'perfunctory_phrase',
+      why: '拒收「已看/差不多/摸了」等敷衍交代',
+      hint: '写出推进了哪道题或哪一步具体结论',
+    }
+  }
+  return { ok: true, code: 'ok', why: '', hint: '' }
+}
+
+function isPerfunctoryDelivery(text, prompt = '') {
+  return !checkCadenceDeliveryGate(text, prompt).ok
 }
 
 export function submitCadenceDelivery(cadenceRaw = {}, steles = [], frameworkRaw = {}, opts = {}) {
@@ -1335,10 +1477,16 @@ export function submitCadenceDelivery(cadenceRaw = {}, steles = [], frameworkRaw
   const quizPassed = Boolean(opts.quizPassed)
   const text = cleanStr(opts.submission, 500)
 
-  if (!quizPassed && isPerfunctoryDelivery(text)) {
+  const gate = quizPassed
+    ? { ok: true, code: 'ok', why: '', hint: '' }
+    : checkCadenceDeliveryGate(text, cur.target || cur.knowledgeAnchor?.question || '')
+  if (!quizPassed && !gate.ok) {
     return {
       ok: false,
-      error: '交付过短或疑似敷衍：请写清你具体推进了哪一题/得出哪条真实结论（至少 6 字且有效信息 >= 4 字符），或连续答对 3 题解锁。',
+      rejected: true,
+      code: gate.code,
+      error: gate.why || '交付过短或疑似敷衍：请写清你具体推进了哪一题/得出哪条真实结论（至少 6 字且有效信息 >= 4 字符），或连续答对 3 题解锁。',
+      hint: gate.hint || '补全你具体推进的动作或结论后再提交',
       cadence: cur,
       steles: Array.isArray(steles) ? steles : [],
       autoStele: null,
@@ -1385,8 +1533,16 @@ export function submitCadenceDelivery(cadenceRaw = {}, steles = [], frameworkRaw
   const continueNext = opts.continueNext !== false
   const intervalSec = clampInt(cur.intervalSec || fw.fiveMinBoutSec, 60, 1800, fw.fiveMinBoutSec)
   const nextTarget = cleanStr(opts.nextTarget, 140) || cur.target || '继续下一个 5 分钟核心切片'
-  const nextAnchor = continueNext && Array.isArray(opts.pool) && opts.pool.length
-    ? buildKnowledgeAnchorFromPool(opts.pool, fw, now + 1000)
+  let updatedPool = Array.isArray(opts.pool) ? opts.pool : null
+  if (updatedPool && cur.knowledgeAnchor?.id) {
+    updatedPool = updatedPool.map((c) => (
+      c && c.id === cur.knowledgeAnchor.id
+        ? { ...c, lastShownAt: now, seenCount: (Number(c.seenCount) || 0) + 1 }
+        : c
+    ))
+  }
+  const nextAnchor = continueNext && Array.isArray(updatedPool) && updatedPool.length
+    ? buildKnowledgeAnchorFromPool(updatedPool, fw, now + 1000, { category: cur.category, target: nextTarget })
     : cur.knowledgeAnchor
   const nextCadence = continueNext
     ? {
@@ -1427,6 +1583,7 @@ export function submitCadenceDelivery(cadenceRaw = {}, steles = [], frameworkRaw
     steles: nextSteles,
     autoStele,
     stagingEntry,
+    ...(updatedPool ? { updatedPool } : {}),
     message: autoStele
       ? `验收通过（连胜 ${nextStreak} 轮）！已自动铭刻碑石「${autoStele.title}」，下一轮 ${Math.round(intervalSec / 60)} 分钟已开启。`
       : (continueNext
@@ -1632,6 +1789,13 @@ export function defaultV6State(now = Date.now()) {
     lastStubbornPromptAt: 0,
     lastMemoryExplain: null,
     recentMemoryDrawIds: [],
+    memoryDrawBucket: 0,
+    memoryDrawCurrentIds: [],
+    recentRolledTileIds: [],
+    studyQueue: [],
+    misconceptions: [],
+    routines: seedRoutines(now),
+    rules: seedSchedulerRules(now),
   }
 }
 
@@ -1654,5 +1818,1263 @@ export function loadV6State(readState, filePath, now = Date.now()) {
     lastStubbornPromptAt: Math.max(0, Number(raw.lastStubbornPromptAt) || 0),
     lastMemoryExplain: raw.lastMemoryExplain && typeof raw.lastMemoryExplain === 'object' ? raw.lastMemoryExplain : null,
     recentMemoryDrawIds: Array.isArray(raw.recentMemoryDrawIds) ? raw.recentMemoryDrawIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(-24) : [],
+    memoryDrawBucket: Math.max(0, Number(raw.memoryDrawBucket) || 0),
+    memoryDrawCurrentIds: Array.isArray(raw.memoryDrawCurrentIds) ? raw.memoryDrawCurrentIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(0, 8) : [],
+    recentRolledTileIds: Array.isArray(raw.recentRolledTileIds) ? raw.recentRolledTileIds.map((x) => cleanStr(x, 48)).filter(Boolean).slice(-6) : [],
+    studyQueue: Array.isArray(raw.studyQueue) ? raw.studyQueue.filter((x) => x && typeof x === 'object').slice(0, 240) : [],
+    misconceptions: Array.isArray(raw.misconceptions) ? raw.misconceptions.filter((x) => x && typeof x === 'object').slice(0, 60) : [],
+    routines: Array.isArray(raw.routines) ? raw.routines.map((r) => normalizeRoutine(r, now)).filter(Boolean).slice(0, 60) : seedRoutines(now),
+    rules: Array.isArray(raw.rules) ? raw.rules.map((r) => normalizeSchedulerRule(r, now)).filter(Boolean).slice(0, 40) : seedSchedulerRules(now),
+  }
+}
+
+export function resolveModalityPresetPatch(presetRaw = 'plan_live_strict') {
+  const p = String(presetRaw || '').trim()
+  if (p === 'rest_l0') {
+    return {
+      preset: 'rest_l0',
+      presetLabel: '🟢 休息自由',
+      frameworkPatch: {
+        modalityPreset: 'rest_l0',
+        planLiveRequireStrict: false,
+        stubbornGateEnabled: false,
+      },
+      liveCorePatch: {
+        energyTier: 'L0',
+        alwaysOnLive: false,
+        keeperStrict: false,
+      },
+    }
+  }
+  if (p === 'plan_verify') {
+    return {
+      preset: 'plan_verify',
+      presetLabel: '🟡 计划验收',
+      frameworkPatch: {
+        modalityPreset: 'plan_verify',
+        planLiveRequireStrict: false,
+        liveKeepAliveUnlock: true,
+        stubbornGateEnabled: true,
+      },
+      liveCorePatch: {
+        energyTier: 'L2',
+        alwaysOnLive: false,
+        keeperStrict: true,
+      },
+    }
+  }
+  return {
+    preset: 'plan_live_strict',
+    presetLabel: '🔴 计划×Live长连',
+    frameworkPatch: {
+      modalityPreset: 'plan_live_strict',
+      planLiveRequireStrict: true,
+      liveKeepAliveUnlock: true,
+      stubbornGateEnabled: true,
+    },
+    liveCorePatch: {
+      enabled: true,
+      alwaysOnLive: true,
+      keeperStrict: true,
+      headsetKeepalive: true,
+      preferredMode: 'live',
+      textGraceUntil: 0,
+      energyTier: 'L2',
+    },
+  }
+}
+
+const CHECK_MODE_LABELS = Object.freeze({
+  any_live: '语音即可',
+  visual_live: '录屏或摄像头二选一',
+  screen_share_required: '必须开共享屏/录屏',
+  camera_required: '必须开摄像头',
+})
+
+const VERIFY_TYPE_LABELS = Object.freeze({
+  causal_text: '防敷衍因果交付',
+  quiz_10: '锁屏真题连刷 10 题',
+  study_recall: '原资料 60s 主动回忆',
+  live_accompany: 'Live 真在线伴随+结论',
+})
+
+/**
+ * 将分散在框架/Live核/托管哨兵里的设定收束为一张清晰自洽的「计划模态硬设定总合同」。
+ */
+export function buildPlanModalitySpec({
+  framework = null,
+  liveCore = null,
+  custodyPolicy = null,
+  liveSignals = null,
+} = {}) {
+  const fw = normalizeFramework(framework || {})
+  const lc = liveCore && typeof liveCore === 'object' ? liveCore : {}
+  const cp = custodyPolicy && typeof custodyPolicy === 'object' ? custodyPolicy : {}
+  const sig = liveSignals && typeof liveSignals === 'object' ? liveSignals : {}
+
+  const preset = ['rest_l0', 'plan_verify', 'plan_live_strict'].includes(fw.modalityPreset)
+    ? fw.modalityPreset
+    : 'plan_live_strict'
+  const presetMeta = resolveModalityPresetPatch(preset)
+  const liveCheckMode = ['any_live', 'visual_live', 'screen_share_required', 'camera_required'].includes(String(lc.liveCheckMode || '').toLowerCase())
+    ? String(lc.liveCheckMode).toLowerCase()
+    : fw.liveCheckMode
+  const autoKickoffEnabled = cp.autoKickoffEnabled !== undefined ? Boolean(cp.autoKickoffEnabled) : fw.planAutoKickoffEnabled
+  const adaptiveSplitEnabled = cp.adaptiveSplitEnabled !== undefined ? Boolean(cp.adaptiveSplitEnabled) : fw.planAdaptiveSplitEnabled
+  const probeTier = String(
+    sig.probeTier || (sig.shizukuKernelAvailable ? 'kernel_shizuku' : ((sig.geminiFgsActive || sig.geminiNetActive) ? 'fgs_traffic' : 'hardware_notif')),
+  )
+  const probeTierLabel = probeTier === 'kernel_shizuku'
+    ? 'Shizuku 内核实名'
+    : (probeTier === 'fgs_traffic' ? 'FGS + 流量实名' : '硬件 + 通知兜底')
+
+  return {
+    preset,
+    presetLabel: presetMeta.presetLabel,
+    liveCheckMode,
+    liveCheckModeLabel: CHECK_MODE_LABELS[liveCheckMode] || '语音即可',
+    liveDropGraceSec: fw.liveDropGraceSec,
+    planGraceSec: fw.planGraceSec,
+    defaultVerifyType: fw.planDefaultVerifyType,
+    defaultVerifyLabel: VERIFY_TYPE_LABELS[fw.planDefaultVerifyType] || '防敷衍因果交付',
+    autoKickoffEnabled,
+    adaptiveSplitEnabled,
+    lunchFreeWindow: fw.planLunchFreeWindow,
+    sleepCurfewWindow: fw.planSleepCurfewWindow,
+    supervision: {
+      probeTier,
+      probeTierLabel,
+      shizukuKernelAvailable: Boolean(sig.shizukuKernelAvailable),
+      kernelMicRunning: Boolean(sig.kernelMicRunning),
+      kernelCameraRunning: Boolean(sig.kernelCameraRunning),
+      kernelScreenRunning: Boolean(sig.kernelScreenRunning),
+      geminiFgsActive: Boolean(sig.geminiFgsActive),
+      geminiNetActive: Boolean(sig.geminiNetActive),
+      geminiNetBytesDelta: Math.max(0, Number(sig.geminiNetBytesDelta) || 0),
+      liveMutedOrIdleSuspect: Boolean(sig.liveMutedOrIdleSuspect),
+    },
+    rulesSummary: [
+      `运行档位：${presetMeta.presetLabel}（Live 要求：${CHECK_MODE_LABELS[liveCheckMode] || '语音即可'}，掉线宽限 ${fw.liveDropGraceSec}s）`,
+      `逾期缓冲：${fw.planGraceSec}s 倒计时未交直转 P3 验收严锁（剔除娱乐/视频 App）`,
+      `过关标准：${VERIFY_TYPE_LABELS[fw.planDefaultVerifyType] || '防敷衍因果交付'}（全量过 0-token 防敷衍硬闸门）`,
+      `刚性护栏：${autoKickoffEnabled ? '09:15/14:45 未定计划自动建 25m 块；' : ''}${adaptiveSplitEnabled ? '逾期缩块 2×25m；' : ''}午休 ${fw.planLunchFreeWindow} 放风 · 深夜 ${fw.planSleepCurfewWindow} 睡锁`,
+    ],
+  }
+}
+
+export function buildUnifiedModeSummary({
+  framework = null,
+  liveCore = null,
+  lockArbiter = null,
+  planActive = false,
+  planTitle = '',
+  planVerifyOverdue = false,
+  cadence = null,
+  activeDeclaration = null,
+  liveOnline = false,
+  liveDroppedToText = false,
+  liveRequiredNow = false,
+  now = Date.now(),
+} = {}) {
+  const fw = normalizeFramework(framework || {})
+  const lc = liveCore && typeof liveCore === 'object' ? liveCore : {}
+  const energyTier = String(lc.energyTier || 'L2').toUpperCase()
+  const preset = energyTier === 'L0'
+    ? 'rest_l0'
+    : (['rest_l0', 'plan_verify', 'plan_live_strict'].includes(fw.modalityPreset)
+        ? fw.modalityPreset
+        : (lc.alwaysOnLive ? 'plan_live_strict' : 'plan_verify'))
+  const presetMeta = resolveModalityPresetPatch(preset)
+
+  const resolvedPlanActive = Boolean(planActive || cadence?.active || (activeDeclaration && Number(activeDeclaration.expiresAt) > now))
+  const resolvedPlanTitle = cleanStr(
+    planTitle || cadence?.target || activeDeclaration?.task || '',
+    80,
+  )
+  const continuousSec = Math.max(0, Math.round(Number(lc.liveContinuousSec) || 0))
+  const longestSec = Math.max(continuousSec, Math.round(Number(lc.liveLongestSecToday) || 0))
+  const dropCountToday = Math.max(0, Math.round(Number(lc.liveDropCountToday) || 0))
+  const accompanyMin = fw.liveAccompanyVerifyMin
+  const liveAccompanyReady = continuousSec >= Math.min(300, accompanyMin * 60) || longestSec >= accompanyMin * 60
+  const contMinLabel = Math.max(1, Math.floor(continuousSec / 60))
+
+  const lockPrio = String(lockArbiter?.priority || 'P6')
+  const lockLabel = cleanStr(lockArbiter?.label || '自由推进态', 40)
+  const lockActive = Boolean(lockArbiter?.active)
+
+  let interactionSummary = '计划护航待命：进入计划块或开启 5m 节拍后自动联动验收锁'
+  let primaryAction = 'start_plan'
+
+  if (preset === 'rest_l0') {
+    interactionSummary = 'L0 休息停战态：不强锁、不拉回，仅留深夜底线'
+    primaryAction = 'none'
+  } else if (liveOnline && (planVerifyOverdue || lockPrio === 'P3')) {
+    interactionSummary = `Live 真通话伴随中（已连 ${continuousSec >= 60 ? `${contMinLabel} 分钟` : `${continuousSec} 秒`}）：允许留在 Live 与工作工具冲刺，挂断 Live 立刻回 P3 严锁`
+    primaryAction = liveAccompanyReady ? 'verify_now' : 'none'
+  } else if (liveOnline) {
+    interactionSummary = `Live 真通话在线（已连 ${continuousSec >= 60 ? `${contMinLabel} 分钟` : `${continuousSec} 秒`}）：后台刷题/看笔记全程免分心锁`
+    primaryAction = (cadence?.active && cadence?.phase === 'awaiting_verify') ? 'verify_now' : 'none'
+  } else if (liveDroppedToText && liveRequiredNow) {
+    interactionSummary = '⚠️ 已退出 Gemini Live（停在文字页不算在线）：正在强制拉回 Live'
+    primaryAction = 'return_live'
+  } else if (liveRequiredNow && lockActive) {
+    interactionSummary = '⚠️ 计划×Live 长连要求保持语音/共享屏：已锁非相关应用，重连 Live 立即放行'
+    primaryAction = 'return_live'
+  } else if (planVerifyOverdue || lockPrio === 'P3') {
+    interactionSummary = 'P3 验收锁生效中：交出具体交付物即可解封，开 Live 可获伴随冲刺'
+    primaryAction = 'verify_now'
+  } else if (resolvedPlanActive) {
+    interactionSummary = `计划护航中（${resolvedPlanTitle || '当前块'}）：${fw.planLiveRequireStrict ? '要求 Live 伴随在线' : '按计划时段与验收锁联动'}`
+    primaryAction = fw.planLiveRequireStrict ? 'return_live' : 'verify_now'
+  }
+
+  return {
+    preset: presetMeta.preset,
+    presetLabel: presetMeta.presetLabel,
+    planActive: resolvedPlanActive,
+    planTitle: resolvedPlanTitle,
+    planVerifyOverdue: Boolean(planVerifyOverdue || lockPrio === 'P3'),
+    liveOnline: Boolean(liveOnline),
+    liveDroppedToText: Boolean(liveDroppedToText),
+    liveRequiredNow: Boolean(liveRequiredNow),
+    liveContinuousSec: continuousSec,
+    liveLongestSecToday: longestSec,
+    liveDropCountToday: dropCountToday,
+    liveAccompanyVerifyMin: accompanyMin,
+    liveAccompanyReady,
+    activeLockPriority: lockPrio,
+    activeLockLabel: lockLabel,
+    activeLockActive: lockActive,
+    interactionSummary,
+    primaryAction,
+  }
+}
+
+export const STUDY_CARD_KINDS = Object.freeze(['first_guess', 'perturb', 'feynman'])
+
+const STUDY_INTERVAL_DAYS = Object.freeze([1, 3, 7, 14])
+
+function computeStudyStats(queue = [], misconceptions = [], now = Date.now()) {
+  const list = Array.isArray(queue) ? queue : []
+  const total = list.length
+  const mastered = list.filter((c) => c && c.status === 'mastered').length
+  const due = list.filter((c) => c && c.status !== 'mastered' && (Number(c.nextReviewAt) || 0) <= now).length
+  const active = Math.max(0, total - mastered)
+  return {
+    total,
+    active,
+    due,
+    mastered,
+    misconceptionsCount: Array.isArray(misconceptions) ? misconceptions.length : 0,
+  }
+}
+
+function buildStudyCardPrompt(snippet, cardKind) {
+  const clean = cleanStr(snippet, 180)
+  if (cardKind === 'first_guess') {
+    const mid = Math.max(10, Math.floor(clean.length * 0.55))
+    const head = clean.slice(0, mid)
+    return {
+      clue: `${head}……（已遮蔽后半句）`,
+      prompt: '先猜后看：顺着前半句，它后面最可能推出什么结论或坑？',
+    }
+  }
+  if (cardKind === 'perturb') {
+    return {
+      clue: clean,
+      prompt: '变更要素：如果把里面 1 个关键条件改反或去掉，结果往哪偏？说明中间那 1 步。',
+    }
+  }
+  return {
+    clue: clean,
+    prompt: '3 句费曼+挑刺：不照抄原句，用大白话说清核心因果并点出 1 个暗含前提。',
+  }
+}
+
+/**
+ * 原资料切片入库（Incremental Reading）：将长原资料切分去重，轮换生成带同屏靶子的微考卡并同步喂入知识海。
+ */
+export function ingestStudyMaterial(queue = [], pool = [], rawText = '', { title = '', source = 'raw', now = Date.now() } = {}) {
+  const raw = String(rawText || '').trim()
+  const gate = mechanicalPerfunctoryGate(raw, { mode: 'chat', minChars: 8, energyTier: 'L2' })
+  if (!gate.ok) {
+    return {
+      ok: false,
+      error: gate.why || '原资料太短或无效，至少输入一句完整事实/题目材料',
+      addedCards: [],
+      skipped: 0,
+      studyQueue: Array.isArray(queue) ? queue : [],
+      pool: Array.isArray(pool) ? pool : [],
+      stats: computeStudyStats(queue, [], now),
+    }
+  }
+
+  const baseQueue = Array.isArray(queue) ? queue.filter((x) => x && typeof x === 'object') : []
+  const existingKeys = new Set(baseQueue.map((c) => cleanStr(c.rawSnippet, 80).toLowerCase()))
+
+  const chunks = raw
+    .split(/\r?\n|[。！？；;!?]+/)
+    .map((s) => s.replace(/^[\s\-*•\d.)、]+/, '').replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length >= 16 && s.length <= 220)
+
+  const candidates = chunks.length ? chunks : [raw.slice(0, 200)]
+  const cleanTitle = cleanStr(title, 40) || '原资料切片'
+  const addedCards = []
+  let skipped = 0
+
+  for (let i = 0; i < candidates.length && addedCards.length < 6; i += 1) {
+    const snippet = cleanStr(candidates[i], 180)
+    const key = snippet.slice(0, 80).toLowerCase()
+    if (!snippet || existingKeys.has(key)) {
+      skipped += 1
+      continue
+    }
+    const kind = STUDY_CARD_KINDS[(baseQueue.length + addedCards.length) % STUDY_CARD_KINDS.length]
+    const built = buildStudyCardPrompt(snippet, kind)
+    existingKeys.add(key)
+    addedCards.push({
+      id: `sc-${now.toString(36)}-${i}-${Math.random().toString(36).slice(2, 5)}`,
+      title: cleanTitle,
+      source: cleanStr(source, 24) || 'raw',
+      rawSnippet: snippet,
+      cardKind: kind,
+      clue: built.clue,
+      prompt: built.prompt,
+      energyLevel: kind === 'first_guess' ? 'L1' : 'L2',
+      timeLimitSec: kind === 'feynman' ? 75 : 60,
+      attempts: 0,
+      failCount: 0,
+      status: 'active',
+      createdAt: now,
+      nextReviewAt: now,
+      lastAnsweredAt: 0,
+      lastAnswer: '',
+    })
+  }
+
+  const nextQueue = [...addedCards, ...baseQueue].slice(0, 240)
+  const poolIngest = ingestClipboardOrText(pool, raw, { source: source === 'raw' ? 'gemini' : source, now })
+  const nextPool = Array.isArray(poolIngest?.pool) ? poolIngest.pool : (Array.isArray(pool) ? pool : [])
+
+  return {
+    ok: addedCards.length > 0,
+    error: addedCards.length > 0 ? '' : '这批切片已存在于学习队列中，请投喂新资料',
+    addedCards,
+    addedCount: addedCards.length,
+    skipped,
+    poolAddedCount: Array.isArray(poolIngest?.added) ? poolIngest.added.length : 0,
+    studyQueue: nextQueue,
+    pool: nextPool,
+    stats: computeStudyStats(nextQueue, [], now),
+  }
+}
+
+/**
+ * 按当前精力档位抽取 1 张微考卡（L0 轻保护 / L1 热脑先猜 / L2-L3 错卡与到期优先）。
+ */
+export function drawStudyCard(queue = [], { energyTier = 'L2', now = Date.now() } = {}) {
+  const tier = ['L0', 'L1', 'L2', 'L3'].includes(String(energyTier || '').toUpperCase())
+    ? String(energyTier).toUpperCase()
+    : 'L2'
+  const list = Array.isArray(queue) ? queue : []
+  const active = list.filter((c) => c && c.status !== 'mastered')
+  const stats = computeStudyStats(list, [], now)
+  if (!active.length) {
+    return {
+      ok: false,
+      card: null,
+      restRecommended: tier === 'L0',
+      stats,
+      error: '当前没有待学原资料切片，先投喂一段真题错因或原资料吧',
+    }
+  }
+
+  const due = active.filter((c) => (Number(c.nextReviewAt) || 0) <= now)
+  const candidates = due.length ? due : active
+  let sorted = [...candidates]
+
+  if (tier === 'L0' || tier === 'L1') {
+    sorted.sort((a, b) => {
+      const aGuess = a.cardKind === 'first_guess' ? 0 : 1
+      const bGuess = b.cardKind === 'first_guess' ? 0 : 1
+      if (aGuess !== bGuess) return aGuess - bGuess
+      return (a.rawSnippet?.length || 0) - (b.rawSnippet?.length || 0)
+    })
+  } else {
+    sorted.sort((a, b) => {
+      const aFail = Number(a.failCount) || 0
+      const bFail = Number(b.failCount) || 0
+      if (aFail !== bFail) return bFail - aFail
+      const aKind = a.cardKind === 'first_guess' ? 1 : 0
+      const bKind = b.cardKind === 'first_guess' ? 1 : 0
+      if (aKind !== bKind) return aKind - bKind
+      return (Number(a.nextReviewAt) || 0) - (Number(b.nextReviewAt) || 0)
+    })
+  }
+
+  return {
+    ok: true,
+    card: sorted[0],
+    restRecommended: tier === 'L0',
+    energyTier: tier,
+    stats,
+  }
+}
+
+/**
+ * 提交原资料微考卡回答：过 0-token 机械防敷衍硬闸门，失败记入误区账本，通过则推进 FSRS 间隔并产记忆增量。
+ */
+export function submitStudyCardAnswer(queue = [], misconceptions = [], { cardId = '', answer = '', elapsedSec = 0, now = Date.now() } = {}) {
+  const list = Array.isArray(queue) ? [...queue] : []
+  const misc = Array.isArray(misconceptions) ? [...misconceptions] : []
+  const idx = list.findIndex((c) => c && c.id === cardId)
+  if (idx < 0) {
+    return {
+      ok: false,
+      rejected: false,
+      error: '未找到对应的学习切片卡片',
+      studyQueue: list,
+      misconceptions: misc,
+      stats: computeStudyStats(list, misc, now),
+    }
+  }
+
+  const card = list[idx]
+  const cleanAns = cleanStr(answer, 600)
+  const gate = mechanicalPerfunctoryGate(cleanAns, {
+    mode: 'recall',
+    prompt: `${card.clue || ''} ${card.rawSnippet || ''} ${card.prompt || ''}`,
+    minChars: 8,
+    requireSlot: card.cardKind !== 'first_guess',
+  })
+
+  if (!gate.ok) {
+    const nextFail = (Number(card.failCount) || 0) + 1
+    const updatedCard = {
+      ...card,
+      failCount: nextFail,
+      lastAnsweredAt: now,
+    }
+    list[idx] = updatedCard
+    const nextMisc = [
+      {
+        id: `mc-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        cardId: card.id,
+        title: card.title || '原资料切片',
+        code: gate.code,
+        reason: gate.why,
+        answer: cleanAns.slice(0, 80),
+        at: now,
+      },
+      ...misc,
+    ].slice(0, 60)
+
+    return {
+      ok: false,
+      rejected: true,
+      code: gate.code,
+      error: gate.why,
+      hint: gate.hint,
+      card: updatedCard,
+      studyQueue: list,
+      misconceptions: nextMisc,
+      stats: computeStudyStats(list, nextMisc, now),
+    }
+  }
+
+  const nextAttempts = (Number(card.attempts) || 0) + 1
+  const mastered = nextAttempts >= 4
+  const intervalDays = STUDY_INTERVAL_DAYS[Math.min(STUDY_INTERVAL_DAYS.length - 1, nextAttempts - 1)]
+  const updatedCard = {
+    ...card,
+    attempts: nextAttempts,
+    status: mastered ? 'mastered' : 'active',
+    lastAnsweredAt: now,
+    lastAnswer: cleanAns.slice(0, 240),
+    elapsedSec: Math.max(0, Math.round(Number(elapsedSec) || 0)),
+    nextReviewAt: now + intervalDays * DAY_MS,
+  }
+  list[idx] = updatedCard
+
+  const kindLabel = card.cardKind === 'first_guess' ? '先猜后看' : (card.cardKind === 'perturb' ? '变更要素' : '费曼挑刺')
+  const memoryIncrement = `【记忆增量·${kindLabel}】${card.title || '原资料'} -> ${cleanAns.slice(0, 120)}`
+  const stagingEntry = {
+    id: `stg-study-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    at: now,
+    kind: 'study_recall',
+    category: '学习回忆',
+    text: memoryIncrement.slice(0, 180),
+    blocker: '',
+    promoted: false,
+    tags: ['原资料切片', kindLabel],
+  }
+
+  return {
+    ok: true,
+    passed: true,
+    rejected: false,
+    card: updatedCard,
+    memoryIncrement,
+    stagingEntry,
+    studyQueue: list,
+    misconceptions: misc,
+    stats: computeStudyStats(list, misc, now),
+    message: mastered
+      ? `🎉 连续过关 ${nextAttempts} 次！切片「${card.title}」已毕业掌握`
+      : `✓ 过关（已过 ${nextAttempts} 次，下次复习 +${intervalDays} 天）：${memoryIncrement}`,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 统一灵活调度核（V7 Scheduler Kernel：长线战役 + 每日时间块 + 短期内务积木 + TCA 规则引擎 + 能力坞）
+// ---------------------------------------------------------------------------
+
+export const ROUTINE_TIERS = Object.freeze(['long', 'daily', 'micro'])
+export const ROUTINE_ACTION_TYPES = Object.freeze([
+  'checklist',
+  'cadence',
+  'lock',
+  'quiz',
+  'study_recall',
+  'live',
+  'bout',
+])
+export const SCHEDULER_RULE_VARS = Object.freeze([
+  'hour',
+  'minuteOfDay',
+  'windowMode',
+  'energyTier',
+  'liveOnline',
+  'lockActive',
+  'lockPriority',
+  'dueStudyCards',
+  'dueBankReview',
+  'pendingDailyTasks',
+  'pendingMicroCount',
+  'completedMicroCount',
+  'runningBout',
+  'cadenceActive',
+  'cadenceOverdue',
+  'horizonAlertsCount',
+])
+
+const ENERGY_RANK = Object.freeze({ L0: 0, L1: 1, L2: 2, L3: 3 })
+
+function normalizePluginAction(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const type = ROUTINE_ACTION_TYPES.includes(String(src.type || '').trim())
+    ? String(src.type).trim()
+    : 'checklist'
+  const params = src.params && typeof src.params === 'object' && !Array.isArray(src.params)
+    ? { ...src.params }
+    : {}
+  return { type, params }
+}
+
+function normalizeStepsList(raw) {
+  const arr = Array.isArray(raw)
+    ? raw
+    : String(raw || '').split(/\r?\n/)
+  return arr
+    .map((s) => cleanStr(s, 90))
+    .filter(Boolean)
+    .slice(0, 8)
+}
+
+function normalizeRoutine(raw, now = Date.now()) {
+  if (!raw || typeof raw !== 'object') return null
+  const title = cleanStr(raw.title || '', 80)
+  if (!title) return null
+  const steps = normalizeStepsList(raw.steps)
+  const doneDay = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.doneDay || '').trim())
+    ? String(raw.doneDay).trim()
+    : ''
+  const doneSteps = Array.isArray(raw.doneSteps)
+    ? [...new Set(raw.doneSteps.map((x) => Math.round(Number(x))).filter((i) => Number.isInteger(i) && i >= 0 && i < steps.length))]
+    : []
+  const tier = ROUTINE_TIERS.includes(String(raw.tier || '').trim()) ? String(raw.tier).trim() : 'micro'
+  const energyMin = ['L0', 'L1', 'L2', 'L3'].includes(String(raw.energyMin || '').toUpperCase())
+    ? String(raw.energyMin).toUpperCase()
+    : 'L0'
+  return {
+    id: cleanStr(raw.id || `rt-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`, 48),
+    title,
+    tier,
+    category: cleanStr(raw.category || '内务', 24) || '内务',
+    durationMin: clampInt(raw.durationMin, 1, 240, 5),
+    windowHint: cleanStr(raw.windowHint || 'any', 24) || 'any',
+    energyMin,
+    steps,
+    pluginAction: normalizePluginAction(raw.pluginAction),
+    enabled: raw.enabled !== false,
+    doneDay,
+    doneSteps,
+    streak: Math.max(0, Math.round(Number(raw.streak) || 0)),
+    lastDoneAt: Math.max(0, Number(raw.lastDoneAt) || 0),
+    createdAt: Math.max(0, Number(raw.createdAt) || now),
+  }
+}
+
+export function seedRoutines(now = Date.now()) {
+  const list = [
+    {
+      id: 'rt-micro-desk-reset',
+      title: '桌前 3 分钟清场复位',
+      tier: 'micro',
+      category: '内务',
+      durationMin: 3,
+      windowHint: 'desk_moat',
+      energyMin: 'L0',
+      steps: ['清空桌面只留纸笔/题本', '手机放一臂外或开防分心锁', '倒一杯温水并写下本轮唯一切口'],
+      pluginAction: { type: 'checklist', params: {} },
+    },
+    {
+      id: 'rt-micro-quiz-warmup',
+      title: '题库 10 题热身挣余额',
+      tier: 'micro',
+      category: '刷题',
+      durationMin: 6,
+      windowHint: 'fragmented',
+      energyMin: 'L1',
+      steps: ['打开锁屏题库连刷 10 题挣 5m 余额', '错题立即标记不硬扛'],
+      pluginAction: { type: 'quiz', params: { count: 10 } },
+    },
+    {
+      id: 'rt-micro-study-recall',
+      title: '原资料 60 秒主动回忆',
+      tier: 'micro',
+      category: '复习',
+      durationMin: 2,
+      windowHint: 'fragmented',
+      energyMin: 'L1',
+      steps: ['抽 1 张原资料微考卡 60 秒作答', '写清因果链过防敷衍闸门'],
+      pluginAction: { type: 'study_recall', params: {} },
+    },
+    {
+      id: 'rt-daily-mainline-lock',
+      title: '今日主线白名单冲刺 60m',
+      tier: 'daily',
+      category: '备考',
+      durationMin: 60,
+      windowHint: 'desk_moat',
+      energyMin: 'L2',
+      steps: ['确认今日主航道交付物', '开启严格白名单锁冲刺 1 局', '结束回填 1 句真实进度'],
+      pluginAction: { type: 'lock', params: { minutes: 60, strict: true } },
+    },
+    {
+      id: 'rt-micro-night-housekeeping',
+      title: '睡前 5 分钟收桌与切片归档',
+      tier: 'micro',
+      category: '内务',
+      durationMin: 5,
+      windowHint: 'evening',
+      energyMin: 'L0',
+      steps: ['桌面书本与充电线归位', '把今日 1 条关键错因喂进原资料切片', '定下明早第 1 个 5 分钟切口'],
+      pluginAction: { type: 'checklist', params: {} },
+    },
+    {
+      id: 'rt-long-campaign-audit',
+      title: '长线战役周度核对与减枝',
+      tier: 'long',
+      category: '复盘',
+      durationMin: 15,
+      windowHint: 'weekly',
+      energyMin: 'L2',
+      steps: ['核对长期战役倒计时与预警节点', '砍掉 1 个低 ROI 杂事并更新本周里程碑'],
+      pluginAction: { type: 'checklist', params: {} },
+    },
+  ]
+  return list.map((item, idx) => normalizeRoutine({ ...item, createdAt: now - (6 - idx) * 60_000 }, now)).filter(Boolean)
+}
+
+const VALID_RULE_ACTIONS = Object.freeze([
+  'start_cadence',
+  'draw_study',
+  'run_routine',
+  'open_plan',
+  'open_quiz',
+  'open_lock',
+  'open_live',
+])
+
+function normalizeRuleAction(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  const type = VALID_RULE_ACTIONS.includes(String(src.type || '').trim())
+    ? String(src.type).trim()
+    : 'start_cadence'
+  return {
+    type,
+    label: cleanStr(src.label || '立即执行', 48) || '立即执行',
+    targetId: cleanStr(src.targetId || '', 48),
+    params: src.params && typeof src.params === 'object' && !Array.isArray(src.params) ? { ...src.params } : {},
+  }
+}
+
+function normalizeSchedulerRule(raw, now = Date.now()) {
+  if (!raw || typeof raw !== 'object') return null
+  const name = cleanStr(raw.name || '', 64)
+  if (!name) return null
+  let condition = raw.condition
+  if (typeof condition === 'string') {
+    try { condition = JSON.parse(condition) } catch { return null }
+  }
+  if (!condition || typeof condition !== 'object') return null
+  const val = jlValidate(condition, { vars: SCHEDULER_RULE_VARS })
+  if (!val.ok) return null
+  const actionRaw = raw.ruleAction && typeof raw.ruleAction === 'object'
+    ? raw.ruleAction
+    : (raw.action && typeof raw.action === 'object'
+        ? raw.action
+        : { type: raw.actionType, label: raw.actionLabel, targetId: raw.targetId })
+  return {
+    id: cleanStr(raw.id || `rule-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`, 48),
+    name,
+    trigger: cleanStr(raw.trigger || 'tick', 24) || 'tick',
+    condition,
+    action: normalizeRuleAction(actionRaw),
+    priority: clampInt(raw.priority, 1, 100, 60),
+    cooldownMin: clampInt(raw.cooldownMin, 0, 720, 15),
+    enabled: raw.enabled !== false,
+    lastTriggeredAt: Math.max(0, Number(raw.lastTriggeredAt) || 0),
+    createdAt: Math.max(0, Number(raw.createdAt) || now),
+  }
+}
+
+export function seedSchedulerRules(now = Date.now()) {
+  const list = [
+    {
+      id: 'rule-desk-idle-kick',
+      name: '桌前防空转 · 自动开 5m 节拍',
+      trigger: 'tick',
+      condition: {
+        and: [
+          { '==': [{ var: 'windowMode' }, 'desk_moat'] },
+          { '!': { var: 'runningBout' } },
+          { '!': { var: 'cadenceActive' } },
+          { '!=': [{ var: 'energyTier' }, 'L0'] },
+        ],
+      },
+      action: { type: 'start_cadence', label: '启动 5m 防空转节拍' },
+      priority: 80,
+      cooldownMin: 15,
+    },
+    {
+      id: 'rule-study-due-nudge',
+      name: '碎片时间 · 优先抽原资料回忆卡',
+      trigger: 'study_due',
+      condition: {
+        and: [
+          { '>=': [{ var: 'dueStudyCards' }, 1] },
+          { '!=': [{ var: 'energyTier' }, 'L0'] },
+          { in: [{ var: 'windowMode' }, ['fragmented_digest', 'general']] },
+        ],
+      },
+      action: { type: 'draw_study', label: '抽 1 张 60s 原资料微考卡' },
+      priority: 70,
+      cooldownMin: 20,
+    },
+    {
+      id: 'rule-l0-protect',
+      name: 'L0 低耗保护 · 只做 3m 轻量内务',
+      trigger: 'energy_change',
+      condition: { '==': [{ var: 'energyTier' }, 'L0'] },
+      action: { type: 'run_routine', targetId: 'rt-micro-desk-reset', label: 'L0 低耗保护 · 只做 3 分钟轻量内务' },
+      priority: 90,
+      cooldownMin: 30,
+    },
+    {
+      id: 'rule-horizon-alert',
+      name: '长线战役节点预警提醒',
+      trigger: 'tick',
+      condition: {
+        and: [
+          { '>': [{ var: 'horizonAlertsCount' }, 0] },
+          { '!=': [{ var: 'energyTier' }, 'L0'] },
+        ],
+      },
+      action: { type: 'open_plan', label: '处理长线战役预警节点' },
+      priority: 65,
+      cooldownMin: 60,
+    },
+  ]
+  return list.map((r, idx) => normalizeSchedulerRule({ ...r, createdAt: now - (4 - idx) * 60_000 }, now)).filter(Boolean)
+}
+
+export function upsertRoutine(routines = [], payload = {}, now = Date.now()) {
+  const list = (Array.isArray(routines) ? routines : []).map((r) => normalizeRoutine(r, now)).filter(Boolean)
+  const title = cleanStr(payload?.title || '', 80)
+  if (title.length < 2) {
+    return { ok: false, error: '积木名称至少 2 个字', routines: list }
+  }
+  const reqId = cleanStr(payload?.id || '', 48)
+  const existing = reqId ? list.find((r) => r.id === reqId) : null
+  const nextItem = normalizeRoutine({
+    ...(existing || {}),
+    ...payload,
+    id: existing ? existing.id : (reqId || `rt-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`),
+    title,
+    createdAt: existing ? existing.createdAt : now,
+  }, now)
+  if (!nextItem) {
+    return { ok: false, error: '积木格式无效', routines: list }
+  }
+  const nextList = existing
+    ? list.map((r) => (r.id === existing.id ? nextItem : r))
+    : [nextItem, ...list].slice(0, 60)
+  return { ok: true, routine: nextItem, routines: nextList }
+}
+
+export function toggleRoutine(routines = [], id = '', enabled) {
+  const list = Array.isArray(routines) ? [...routines] : []
+  const targetId = cleanStr(id, 48)
+  let updated = null
+  const next = list.map((r) => {
+    if (!r || r.id !== targetId) return r
+    const nextEnabled = typeof enabled === 'boolean' ? enabled : !r.enabled
+    updated = { ...r, enabled: nextEnabled }
+    return updated
+  })
+  return { ok: Boolean(updated), routine: updated, routines: next, error: updated ? '' : '未找到对应积木' }
+}
+
+export function deleteRoutine(routines = [], id = '') {
+  const targetId = cleanStr(id, 48)
+  const list = Array.isArray(routines) ? routines : []
+  const next = list.filter((r) => r && r.id !== targetId)
+  return { ok: next.length !== list.length, routines: next }
+}
+
+export function completeRoutine(routines = [], id = '', { stepIndex = null, day = '', now = Date.now() } = {}) {
+  const list = Array.isArray(routines) ? [...routines] : []
+  const targetId = cleanStr(id, 48)
+  const idx = list.findIndex((r) => r && r.id === targetId)
+  if (idx < 0) {
+    return { ok: false, error: '未找到对应执行积木', routines: list, completedToday: false }
+  }
+  const cur = list[idx]
+  const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(String(day || '').trim())
+    ? String(day).trim()
+    : new Date(now).toISOString().slice(0, 10)
+  const steps = Array.isArray(cur.steps) ? cur.steps : []
+  const sameDay = cur.doneDay === dayKey
+  let doneSteps = sameDay && Array.isArray(cur.doneSteps) ? [...cur.doneSteps] : []
+  const wasCompletedToday = sameDay && (steps.length === 0 ? true : doneSteps.length >= steps.length)
+
+  if (Number.isInteger(stepIndex) && stepIndex >= 0 && stepIndex < steps.length) {
+    if (doneSteps.includes(stepIndex)) {
+      doneSteps = doneSteps.filter((i) => i !== stepIndex)
+    } else {
+      doneSteps = [...doneSteps, stepIndex].sort((a, b) => a - b)
+    }
+  } else if (wasCompletedToday) {
+    doneSteps = []
+  } else {
+    doneSteps = steps.map((_, i) => i)
+  }
+
+  const completedToday = steps.length === 0
+    ? !wasCompletedToday
+    : doneSteps.length >= steps.length
+  const nextDoneDay = (completedToday || doneSteps.length > 0) ? dayKey : ''
+  const nextStreak = completedToday && !wasCompletedToday
+    ? (Number(cur.streak) || 0) + 1
+    : (Number(cur.streak) || 0)
+
+  const updated = {
+    ...cur,
+    doneDay: nextDoneDay,
+    doneSteps,
+    streak: nextStreak,
+    lastDoneAt: completedToday ? now : cur.lastDoneAt,
+  }
+  list[idx] = updated
+
+  const stagingEntry = completedToday && !wasCompletedToday
+    ? {
+        id: `stg-rt-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        at: now,
+        kind: 'routine_done',
+        category: cur.category || '内务执行',
+        text: `【${cur.tier === 'micro' ? '内务' : (cur.tier === 'daily' ? '日块' : '长线')}完成】${cur.title}（连续 ${nextStreak} 次）`.slice(0, 180),
+        blocker: '',
+        promoted: false,
+        tags: ['调度积木', cur.category || '内务'],
+      }
+    : null
+
+  return {
+    ok: true,
+    routine: updated,
+    routines: list,
+    completedToday,
+    stagingEntry,
+    message: completedToday
+      ? `✓ 已完成「${cur.title}」（连续 ${nextStreak} 次）`
+      : `已更新「${cur.title}」步骤（${doneSteps.length}/${steps.length}）`,
+  }
+}
+
+export function upsertSchedulerRule(rules = [], payload = {}, now = Date.now()) {
+  const list = (Array.isArray(rules) ? rules : []).map((r) => normalizeSchedulerRule(r, now)).filter(Boolean)
+  const name = cleanStr(payload?.name || '', 64)
+  if (name.length < 2) {
+    return { ok: false, error: '规则名称至少 2 个字', rules: list }
+  }
+  let condObj = payload?.condition
+  if (typeof condObj === 'string') {
+    try {
+      condObj = JSON.parse(condObj)
+    } catch {
+      return { ok: false, error: '条件 JSON 语法无效，请检查括号与引号', rules: list }
+    }
+  }
+  if (!condObj || typeof condObj !== 'object' || Array.isArray(condObj)) {
+    return { ok: false, error: '条件必须是 JSON Logic 对象（如 {"==":[{"var":"energyTier"},"L0"]}）', rules: list }
+  }
+  const val = jlValidate(condObj, { vars: SCHEDULER_RULE_VARS })
+  if (!val.ok) {
+    return {
+      ok: false,
+      error: val.errors.map((e) => e.message).join('；') || '条件表达式未通过白名单校验',
+      rules: list,
+    }
+  }
+  const reqId = cleanStr(payload?.id || '', 48)
+  const existing = reqId ? list.find((r) => r.id === reqId) : null
+  const nextRule = normalizeSchedulerRule({
+    ...(existing || {}),
+    ...payload,
+    id: existing ? existing.id : (reqId || `rule-${now.toString(36)}-${Math.random().toString(36).slice(2, 5)}`),
+    name,
+    condition: condObj,
+    createdAt: existing ? existing.createdAt : now,
+  }, now)
+  if (!nextRule) {
+    return { ok: false, error: '规则字段无效', rules: list }
+  }
+  const nextList = existing
+    ? list.map((r) => (r.id === existing.id ? nextRule : r))
+    : [nextRule, ...list].slice(0, 40)
+  return { ok: true, rule: nextRule, rules: nextList }
+}
+
+export function toggleSchedulerRule(rules = [], id = '', enabled) {
+  const list = Array.isArray(rules) ? [...rules] : []
+  const targetId = cleanStr(id, 48)
+  let updated = null
+  const next = list.map((r) => {
+    if (!r || r.id !== targetId) return r
+    const nextEnabled = typeof enabled === 'boolean' ? enabled : !r.enabled
+    updated = { ...r, enabled: nextEnabled }
+    return updated
+  })
+  return { ok: Boolean(updated), rule: updated, rules: next, error: updated ? '' : '未找到对应规则' }
+}
+
+export function deleteSchedulerRule(rules = [], id = '') {
+  const targetId = cleanStr(id, 48)
+  const list = Array.isArray(rules) ? rules : []
+  const next = list.filter((r) => r && r.id !== targetId)
+  return { ok: next.length !== list.length, rules: next }
+}
+
+export function evaluateSchedulerRules(rules = [], context = {}, { now = Date.now(), respectCooldown = false } = {}) {
+  const list = Array.isArray(rules) ? rules : []
+  const sorted = [...list].filter(Boolean).sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0))
+  const evaluations = []
+  const matched = []
+  for (const r of sorted) {
+    if (!r.enabled) {
+      evaluations.push({ ...r, matched: false, skippedReason: 'disabled' })
+      continue
+    }
+    const cdMs = (Number(r.cooldownMin) || 0) * 60_000
+    if (respectCooldown && cdMs > 0 && Number(r.lastTriggeredAt) > 0 && now - Number(r.lastTriggeredAt) < cdMs) {
+      evaluations.push({ ...r, matched: false, skippedReason: 'cooldown' })
+      continue
+    }
+    const res = jlTest(r.condition, context)
+    const hit = Boolean(res.ok && res.value)
+    const entry = { ...r, matched: hit, evalError: res.ok ? '' : (res.error || '') }
+    evaluations.push(entry)
+    if (hit) matched.push(entry)
+  }
+  return { matched, evaluations }
+}
+
+function daysBetweenYmd(todayYmd, dueYmd) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(todayYmd || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(dueYmd || ''))) {
+    return null
+  }
+  const t0 = Date.parse(`${todayYmd}T00:00:00Z`)
+  const t1 = Date.parse(`${dueYmd}T00:00:00Z`)
+  if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null
+  return Math.round((t1 - t0) / DAY_MS)
+}
+
+function summarizeHorizonItem(item, todayYmd) {
+  const nodes = Array.isArray(item?.nodes) ? item.nodes : []
+  let alertsCount = 0
+  for (const n of nodes) {
+    if (!n || n.status === 'passed') continue
+    if (n.targetDate && todayYmd && n.targetDate < todayYmd) alertsCount += 1
+    else if (Number(n.budgetMinutes) > 0 && Number(n.spentMinutes) >= Number(n.budgetMinutes) * 0.8) alertsCount += 1
+  }
+  return {
+    id: String(item?.id || ''),
+    title: cleanStr(item?.title || '', 60),
+    horizon: String(item?.horizon || 'long'),
+    due: String(item?.due || ''),
+    daysLeft: daysBetweenYmd(todayYmd, item?.due),
+    doneSteps: Number(item?.doneSteps) || 0,
+    targetSteps: Math.max(1, Number(item?.targetSteps) || 1),
+    alertsCount,
+  }
+}
+
+function decorateRoutineForDay(r, dayKey, energyTier) {
+  const steps = Array.isArray(r.steps) ? r.steps : []
+  const sameDay = r.doneDay === dayKey
+  const doneStepsToday = sameDay && Array.isArray(r.doneSteps) ? r.doneSteps : []
+  const doneToday = sameDay && (steps.length === 0 ? true : doneStepsToday.length >= steps.length)
+  const reqRank = ENERGY_RANK[r.energyMin] ?? 0
+  const curRank = ENERGY_RANK[energyTier] ?? 2
+  return {
+    ...r,
+    doneToday,
+    doneStepsToday,
+    energyMatch: curRank >= reqRank,
+  }
+}
+
+/**
+ * 编译全栈统一调度视图：长线战役 + 每日时间块 + 短期内务积木 + 5大内置能力 + JSON Logic 规则裁决 -> 唯一此刻指令。
+ */
+export function compileUnifiedSchedule({
+  v6State = null,
+  horizons = null,
+  todayTasks = [],
+  seals = null,
+  contract = null,
+  lockArbiter = null,
+  wallet = null,
+  bankStats = null,
+  liveCore = null,
+  liveOnline = false,
+  clockTasks = [],
+  minuteOfDay = 0,
+  day = '',
+  now = Date.now(),
+} = {}) {
+  const st = v6State && typeof v6State === 'object' ? v6State : defaultV6State(now)
+  const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(String(day || '').trim())
+    ? String(day).trim()
+    : new Date(now).toISOString().slice(0, 10)
+  const mod = clampInt(minuteOfDay, 0, 1439, 0)
+  const windowMode = evaluateWindowMode(st.framework, mod)
+  const energyTier = ['L0', 'L1', 'L2', 'L3'].includes(String(liveCore?.energyTier || '').toUpperCase())
+    ? String(liveCore.energyTier).toUpperCase()
+    : 'L2'
+
+  const longItems = (Array.isArray(horizons?.long) ? horizons.long : []).filter((h) => h && h.status !== 'archived').map((h) => summarizeHorizonItem(h, dayKey))
+  const mediumItems = (Array.isArray(horizons?.medium) ? horizons.medium : []).filter((h) => h && h.status !== 'archived').map((h) => summarizeHorizonItem(h, dayKey))
+  const horizonAlertsCount = [...longItems, ...mediumItems].reduce((s, x) => s + (x.alertsCount || 0), 0)
+
+  const routinesRaw = Array.isArray(st.routines) && st.routines.length ? st.routines : seedRoutines(now)
+  const routines = routinesRaw.map((r) => decorateRoutineForDay(r, dayKey, energyTier))
+  const microRoutines = routines.filter((r) => r.tier === 'micro')
+  const dailyRoutines = routines.filter((r) => r.tier === 'daily')
+  const longRoutines = routines.filter((r) => r.tier === 'long')
+
+  const sealItems = Array.isArray(seals?.items) ? seals.items.filter((x) => x && x.day === dayKey) : []
+  const dailyBlocks = [
+    ...(Array.isArray(todayTasks) ? todayTasks : []).map((t, idx) => ({
+      id: String(t?.id || `task-${idx}`),
+      source: 'today_task',
+      title: cleanStr(t?.title || t?.protocolId || '今日任务', 80),
+      minutes: clampInt(t?.budget ?? t?.minutes, 5, 240, 45),
+      done: Boolean(t?.done || t?.status === 'done' || t?.status === 'passed'),
+    })),
+    ...sealItems.map((s, idx) => ({
+      id: String(s?.id || `seal-${idx}`),
+      source: 'seal',
+      title: cleanStr(s?.title || '时间轴验收点', 80),
+      minutes: Math.max(5, Math.round((Number(s?.dueMinute || 0) - Number(s?.startMinute || 0)) || 30)),
+      done: s?.status === 'floor' || s?.status === 'stretch',
+    })),
+    ...dailyRoutines.filter((r) => r.enabled).map((r) => ({
+      id: r.id,
+      source: 'routine',
+      title: r.title,
+      minutes: r.durationMin,
+      done: r.doneToday,
+    })),
+  ]
+
+  const studyList = Array.isArray(st.studyQueue) ? st.studyQueue : []
+  const dueStudyCards = studyList.filter((c) => c && c.status !== 'mastered' && (Number(c.nextReviewAt) || 0) <= now).length
+  const studyActive = studyList.filter((c) => c && c.status !== 'mastered').length
+  const studyMastered = studyList.filter((c) => c && c.status === 'mastered').length
+
+  const pendingDailyTasks = dailyBlocks.filter((b) => !b.done).length
+  const completedMicroCount = microRoutines.filter((r) => r.enabled && r.doneToday).length
+  const pendingMicroCount = microRoutines.filter((r) => r.enabled && !r.doneToday).length
+
+  const cadenceActive = Boolean(st.cadence?.active)
+  const cadenceOverdue = Boolean(cadenceActive && st.cadence?.phase === 'awaiting_verify')
+  const runningBout = Boolean(contract?.active || (st.activeDeclaration && Number(st.activeDeclaration.expiresAt) > now))
+
+  const dueBankReview = Math.max(0, Number(bankStats?.dueReviewCount ?? bankStats?.due ?? 0) || 0)
+  const bankTotal = Math.max(0, Number(bankStats?.questionCount ?? bankStats?.total ?? 0) || 0)
+  const lockPriority = String(lockArbiter?.priority || 'P6')
+  const lockActive = Boolean(lockArbiter?.active)
+
+  const context = {
+    hour: Math.floor(mod / 60),
+    minuteOfDay: mod,
+    windowMode: windowMode.mode,
+    energyTier,
+    liveOnline: Boolean(liveOnline),
+    lockActive,
+    lockPriority,
+    dueStudyCards,
+    dueBankReview,
+    pendingDailyTasks,
+    pendingMicroCount,
+    completedMicroCount,
+    runningBout,
+    cadenceActive,
+    cadenceOverdue,
+    horizonAlertsCount,
+  }
+
+  const rulesRaw = Array.isArray(st.rules) && st.rules.length ? st.rules : seedSchedulerRules(now)
+  const { matched: matchedRules, evaluations: ruleEvaluations } = evaluateSchedulerRules(rulesRaw, context, { now })
+
+  const availMin = wallet?.availableMin != null ? `${Math.round(Number(wallet.availableMin))}m` : '--'
+  const plugins = [
+    {
+      id: 'lock',
+      title: '锁与余额',
+      badge: lockPriority,
+      statusText: `${cleanStr(lockArbiter?.label || '自主自治', 24)} · 余额 ${availMin}`,
+      active: lockActive,
+    },
+    {
+      id: 'quiz',
+      title: '题库刷题',
+      badge: dueBankReview > 0 ? `复习 ${dueBankReview}` : '10题5分',
+      statusText: bankTotal > 0 ? `题库 ${bankTotal} 题` : '随时刷题挣余额',
+      active: dueBankReview > 0,
+    },
+    {
+      id: 'study',
+      title: '原资料复习',
+      badge: `待学 ${dueStudyCards}`,
+      statusText: `在学 ${studyActive} · 掌握 ${studyMastered}`,
+      active: dueStudyCards > 0,
+    },
+    {
+      id: 'live',
+      title: 'Live 护航',
+      badge: liveOnline ? '在线' : '待命',
+      statusText: liveCore?.alwaysOnLive ? `常驻 ${liveCore?.liveCheckMode || 'any_live'}` : '按需接入语音/看屏',
+      active: Boolean(liveOnline),
+    },
+    {
+      id: 'plan',
+      title: '三态计划',
+      badge: `今日 ${dailyBlocks.length} 块`,
+      statusText: `长线 ${longItems.length + mediumItems.length} · 预警 ${horizonAlertsCount}`,
+      active: runningBout || pendingDailyTasks > 0,
+    },
+  ]
+
+  let nextAction
+  if (lockPriority === 'P3' || cadenceOverdue) {
+    nextAction = {
+      source: 'enforcement',
+      title: '先过当前验收点',
+      reason: cadenceOverdue ? '5 分钟节拍已到点等待交付过关' : '存在 P3 验收严锁，交付真内容立即解封',
+      actionType: 'verify_now',
+      actionLabel: '立刻验收',
+      targetId: '',
+    }
+  } else if (matchedRules.length > 0) {
+    const topRule = matchedRules[0]
+    nextAction = {
+      source: 'rule',
+      ruleId: topRule.id,
+      title: topRule.name,
+      reason: `命中规则「${topRule.name}」（优先级 ${topRule.priority}）`,
+      actionType: topRule.action?.type || 'start_cadence',
+      actionLabel: topRule.action?.label || '立刻执行',
+      targetId: topRule.action?.targetId || '',
+    }
+  } else if (dueStudyCards > 0 && energyTier !== 'L0') {
+    nextAction = {
+      source: 'study',
+      title: `有 ${dueStudyCards} 张原资料微考卡到期`,
+      reason: '趁现在先用 60 秒抽 1 张防遗忘',
+      actionType: 'draw_study',
+      actionLabel: '抽 1 张微考卡',
+      targetId: '',
+    }
+  } else {
+    const nextMicro = microRoutines.find((r) => r.enabled && !r.doneToday && r.energyMatch)
+      || microRoutines.find((r) => r.enabled && !r.doneToday)
+    const nextDaily = dailyBlocks.find((b) => !b.done)
+    if (nextMicro) {
+      nextAction = {
+        source: 'micro_routine',
+        title: nextMicro.title,
+        reason: `待完成内务/微积木（预计 ${nextMicro.durationMin}m · 最低精力 ${nextMicro.energyMin}）`,
+        actionType: 'run_routine',
+        actionLabel: `执行（${nextMicro.durationMin}m）`,
+        targetId: nextMicro.id,
+      }
+    } else if (nextDaily) {
+      nextAction = {
+        source: 'daily_block',
+        title: nextDaily.title,
+        reason: `今日主线尚余 ${pendingDailyTasks} 块待推进`,
+        actionType: nextDaily.source === 'routine' ? 'run_routine' : 'open_plan',
+        actionLabel: nextDaily.source === 'routine' ? '执行今日积木' : '打开三态计划',
+        targetId: nextDaily.id,
+      }
+    } else {
+      nextAction = {
+        source: 'cadence',
+        title: '开一轮 5 分钟推进切片',
+        reason: '当前无积压强制项，随时用 5 分钟节拍进入心流',
+        actionType: 'start_cadence',
+        actionLabel: '启动 5m 节拍',
+        targetId: '',
+      }
+    }
+  }
+
+  return {
+    day: dayKey,
+    now,
+    context,
+    windowMode,
+    energyTier,
+    nextAction,
+    horizons: {
+      longCount: longItems.length,
+      mediumCount: mediumItems.length,
+      alertsCount: horizonAlertsCount,
+      long: longItems,
+      medium: mediumItems,
+    },
+    dailyBlocks,
+    microRoutines,
+    longRoutines,
+    routines,
+    rules: ruleEvaluations,
+    matchedRules,
+    plugins,
+    clockCount: Array.isArray(clockTasks) ? clockTasks.length : 0,
   }
 }

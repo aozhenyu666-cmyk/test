@@ -211,7 +211,7 @@ class GeminiUiAutomatorPolicyTest {
         )
         assertEquals(GeminiAutoState.CLICK_LIVE_BUTTON, replying.nextState)
 
-        // Round 5: clicks Live button -> DONE
+        // Round 5: clicks Live button -> VERIFY_LIVE_ONLINE
         val clickedLive = GeminiAutoStepPolicy.decide(
             GeminiStepInput(
                 state = replying.nextState,
@@ -226,10 +226,30 @@ class GeminiUiAutomatorPolicyTest {
                 nodes = listOf(inputNode(text = ""), liveNode()),
             ),
         )
-        assertEquals(GeminiAutoState.DONE, clickedLive.nextState)
+        assertEquals(GeminiAutoState.VERIFY_LIVE_ONLINE, clickedLive.nextState)
         val liveAct = clickedLive.action as? GeminiAutoAction.ClickLive
         assertNotNull(liveAct)
         assertEquals(3, liveAct?.node?.id)
+
+        // Round 6: verified live signal online -> DONE
+        val verified = GeminiAutoStepPolicy.decide(
+            GeminiStepInput(
+                state = clickedLive.nextState,
+                round = 6,
+                elapsedMs = 3_600L,
+                frontPackage = geminiPkg,
+                emergencyActive = false,
+                brief = brief,
+                briefWritten = true,
+                sendClicked = true,
+                sawGeminiWindow = true,
+                liveClicked = true,
+                liveClickAttempts = 1,
+                liveSignalOnline = true,
+            ),
+        )
+        assertEquals(GeminiAutoState.DONE, verified.nextState)
+        assertEquals(GeminiAutoAction.Finish("verified_live_online"), verified.action)
     }
 
     @Test
@@ -365,9 +385,28 @@ class GeminiUiAutomatorPolicyTest {
                 nodes = listOf(liveNode()),
             ),
         )
-        assertEquals(GeminiAutoState.CLICK_SCREEN_SHARE, clickLiveNextShare.nextState)
+        assertEquals(GeminiAutoState.VERIFY_LIVE_ONLINE, clickLiveNextShare.nextState)
         assertTrue(clickLiveNextShare.action is GeminiAutoAction.ClickLive)
         assertTrue(clickLiveNextShare.liveClicked)
+
+        val verifiedThenShare = GeminiAutoStepPolicy.decide(
+            GeminiStepInput(
+                state = GeminiAutoState.VERIFY_LIVE_ONLINE,
+                round = 6,
+                elapsedMs = 3_400L,
+                frontPackage = geminiPkg,
+                emergencyActive = false,
+                brief = "brief",
+                briefWritten = true,
+                sendClicked = true,
+                sawGeminiWindow = true,
+                requestScreenShare = true,
+                liveClicked = true,
+                liveClickAttempts = 1,
+                liveSignalOnline = true,
+            ),
+        )
+        assertEquals(GeminiAutoState.CLICK_SCREEN_SHARE, verifiedThenShare.nextState)
 
         val clickShare = GeminiAutoStepPolicy.decide(
             GeminiStepInput(
@@ -463,5 +502,96 @@ class GeminiUiAutomatorPolicyTest {
         )
         assertEquals(GeminiAutoState.CLICK_LIVE_BUTTON, step.nextState)
         assertTrue(step.sawGeminiWindow)
+    }
+
+    @Test
+    fun verifyLiveOnlineRetriesClickOnceAndFallsBackAfterMaxVerifyRounds() {
+        val retryClick = GeminiAutoStepPolicy.decide(
+            GeminiStepInput(
+                state = GeminiAutoState.VERIFY_LIVE_ONLINE,
+                round = 7,
+                elapsedMs = 4_000L,
+                frontPackage = geminiPkg,
+                emergencyActive = false,
+                brief = "brief",
+                sawGeminiWindow = true,
+                liveClicked = true,
+                liveVerifyRounds = 2,
+                liveClickAttempts = 1,
+                liveSignalOnline = false,
+                nodes = listOf(liveNode()),
+            ),
+        )
+        assertEquals(GeminiAutoState.VERIFY_LIVE_ONLINE, retryClick.nextState)
+        assertTrue(retryClick.action is GeminiAutoAction.ClickLive)
+        assertEquals(2, retryClick.liveClickAttempts)
+
+        val unverifiedFallback = GeminiAutoStepPolicy.decide(
+            GeminiStepInput(
+                state = GeminiAutoState.VERIFY_LIVE_ONLINE,
+                round = 9,
+                elapsedMs = 5_000L,
+                frontPackage = geminiPkg,
+                emergencyActive = false,
+                brief = "brief",
+                sawGeminiWindow = true,
+                liveClicked = true,
+                liveVerifyRounds = 2,
+                liveClickAttempts = 2,
+                liveSignalOnline = false,
+                nodes = listOf(liveNode()),
+            ),
+        )
+        assertEquals(GeminiAutoState.DONE, unverifiedFallback.nextState)
+        assertEquals(GeminiAutoAction.Finish("clicked_live_unverified"), unverifiedFallback.action)
+    }
+
+    @Test
+    fun cameraButtonMatchesAndRoutesAfterLiveWhenRequested() {
+        val camBtn = UiNodeSnapshot(
+            id = 21,
+            packageName = geminiPkg,
+            contentDescription = "开启摄像头",
+            isClickable = true,
+        )
+        val flipBtn = UiNodeSnapshot(
+            id = 22,
+            packageName = geminiPkg,
+            contentDescription = "切换摄像头",
+            isClickable = true,
+        )
+        assertEquals(camBtn.id, GeminiNodeMatcher.findCameraButton(listOf(flipBtn, camBtn))?.id)
+
+        val routeToCam = GeminiAutoStepPolicy.decide(
+            GeminiStepInput(
+                state = GeminiAutoState.CLICK_LIVE_BUTTON,
+                round = 2,
+                elapsedMs = 900L,
+                frontPackage = geminiPkg,
+                emergencyActive = false,
+                brief = "",
+                sawGeminiWindow = true,
+                liveSignalOnline = true,
+                requestCamera = true,
+            ),
+        )
+        assertEquals(GeminiAutoState.CLICK_CAMERA, routeToCam.nextState)
+
+        val clickCam = GeminiAutoStepPolicy.decide(
+            GeminiStepInput(
+                state = GeminiAutoState.CLICK_CAMERA,
+                round = 3,
+                elapsedMs = 1_300L,
+                frontPackage = geminiPkg,
+                emergencyActive = false,
+                brief = "",
+                sawGeminiWindow = true,
+                liveClicked = true,
+                requestCamera = true,
+                nodes = listOf(flipBtn, camBtn),
+            ),
+        )
+        assertEquals(GeminiAutoState.DONE, clickCam.nextState)
+        assertTrue(clickCam.action is GeminiAutoAction.ClickCamera)
     }
 }

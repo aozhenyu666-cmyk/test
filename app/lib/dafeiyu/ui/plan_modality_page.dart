@@ -77,6 +77,9 @@ class _PlanModalityPageState extends State<PlanModalityPage> {
   Map<String, dynamic>? _custody;
   Map<String, dynamic>? _custodyPolicy;
   Map<String, dynamic>? _planModal;
+  Map<String, dynamic> _unifiedMode = const {};
+  Map<String, dynamic> _planModalitySpec = const {};
+  Map<String, dynamic> _liveSignals = const {};
   String _planConfirmedDay = '';
   String _serverDay = '';
   int? _localArmedVerifyCount;
@@ -190,6 +193,21 @@ class _PlanModalityPageState extends State<PlanModalityPage> {
       final rawOv = ov['locksOverview'] is Map ? Map<String, dynamic>.from(ov['locksOverview'] as Map) : Map<String, dynamic>.from(ov);
       if (rawOv.isEmpty) return;
       setState(() => _locksOverview = rawOv);
+    }).catchError((_) {}));
+    unawaited(_channel.v6Op(const {'action': 'status'}).then((v6) {
+      if (!mounted || v6 == null) return;
+      final um = v6['unifiedMode'];
+      final spec = v6['planModalitySpec'];
+      final sig = v6['liveSignals'];
+      setState(() {
+        if (um is Map) _unifiedMode = Map<String, dynamic>.from(um);
+        if (spec is Map) _planModalitySpec = Map<String, dynamic>.from(spec);
+        if (sig is Map) _liveSignals = Map<String, dynamic>.from(sig);
+      });
+    }).catchError((_) {}));
+    unawaited(_channel.v6LiveSignals().then((sig) {
+      if (!mounted || sig == null || sig.isEmpty) return;
+      setState(() => _liveSignals = Map<String, dynamic>.from(sig));
     }).catchError((_) {}));
 
     final res = await _channel.planContractOp();
@@ -578,6 +596,59 @@ class _PlanModalityPageState extends State<PlanModalityPage> {
       final vCount = blocks.where((b) => b['isBreak'] != true && '${b['lockMode'] ?? ''}' == 'verify').length;
       if (vCount > 0) _localArmedVerifyCount = vCount;
     }
+  }
+
+  Future<void> _setModalityPreset(String preset) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final res = await _channel
+        .v6Op({'action': 'set_modality_preset', 'preset': preset})
+        .catchError((_) => null);
+    if (!mounted) return;
+    final ok = res != null && res['ok'] != false;
+    final um = res?['unifiedMode'];
+    if (ok && um is Map) {
+      setState(() => _unifiedMode = Map<String, dynamic>.from(um));
+    }
+    unawaited(_channel.tickNow().catchError((_) => false));
+    await _refresh(silent: true);
+    if (!mounted) return;
+    final msg = ok
+        ? '✓ 已切换模式：${res['presetLabel'] ?? preset}'
+        : '切换模式失败：${res?['error'] ?? '引擎暂未就绪'}';
+    setState(() {
+      _busy = false;
+      _banner = msg;
+    });
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _savePlanModalitySpec(Map<String, Object?> patch) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final res = await _channel
+        .v6Op({'action': 'save_plan_modality_spec', ...patch})
+        .catchError((_) => null);
+    if (!mounted) return;
+    final ok = res != null && res['ok'] != false;
+    setState(() {
+      _busy = false;
+      if (ok) {
+        if (res['planModalitySpec'] is Map) {
+          _planModalitySpec = Map<String, dynamic>.from(res['planModalitySpec'] as Map);
+        }
+        if (res['unifiedMode'] is Map) {
+          _unifiedMode = Map<String, dynamic>.from(res['unifiedMode'] as Map);
+        }
+        if (res['custodyPolicy'] is Map) {
+          _custodyPolicy = Map<String, dynamic>.from(res['custodyPolicy'] as Map);
+        }
+        _banner = '✓ ${res['toast'] ?? '计划模态总设定已同步'}';
+      } else {
+        _banner = '同步总设定失败：${res?['error'] ?? '引擎暂未就绪'}';
+      }
+    });
+    if (ok) unawaited(_refresh(silent: true));
   }
 
   Future<void> _confirmPlanModalLock() async {

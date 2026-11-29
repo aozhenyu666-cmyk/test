@@ -80,6 +80,7 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
   ProactiveStatus? _proactiveStatus;
   Map<String, dynamic> _bridgeStatus = const {};
   Map<String, dynamic> _v6State = const {};
+  Map<String, dynamic> _unifiedMode = const {};
   Map<String, dynamic> _liveSignals = const {};
   Timer? _cadenceTimer;
 
@@ -211,6 +212,8 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
       final v6 = results[0];
       if (v6 is Map && v6['ok'] == true) {
         _v6State = _asMap(v6);
+        final um = _asMap(_v6State['unifiedMode']);
+        if (um.isNotEmpty) _unifiedMode = um;
       }
       final sig = results[1];
       if (sig is Map) {
@@ -236,6 +239,8 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
       final lc = results[0];
       if (lc is Map<String, dynamic>) {
         _applyLiveCoreResponse(lc);
+        final um = _asMap(lc['unifiedMode']);
+        if (um.isNotEmpty) _unifiedMode = um;
       }
       final st = results[1];
       if (st is ProactiveStatus) {
@@ -299,61 +304,100 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
   Future<void> _verifyFiveMinCadence() async {
     if (_busy) return;
     final ctrl = TextEditingController();
-    bool continueNext = true;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('✅ 5 分钟严验收 · 交出真实产出'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: ctrl,
-                maxLines: 3,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: '具体推进结果/结论（>=6字，拒绝敷衍词）',
-                  hintText: '例：做完第4组基期比较，发现忘减增长量分母陷阱',
-                  border: OutlineInputBorder(),
-                ),
+    var continueNext = true;
+    var submitting = false;
+    String? inlineError;
+    Map<String, dynamic>? passedRes;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: const Text('✅ 5 分钟严验收 · 交出真实产出'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    key: const ValueKey('atlas-cadence-verify-input'),
+                    controller: ctrl,
+                    maxLines: 3,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: '具体推进结果/结论（>=6字，拒绝敷衍词/乱码/照抄）',
+                      hintText: '例：做完第4组基期比较，发现忘减增长量分母陷阱',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (inlineError != null && inlineError!.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '⚠️ $inlineError',
+                      style: TextStyle(
+                        color: Theme.of(ctx).colorScheme.error,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    value: continueNext,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('过关后自动续下一轮 5 分钟（满 3 轮自动刻入万世铭）', style: TextStyle(fontSize: 12.5)),
+                    onChanged: submitting ? null : (v) => setDlg(() => continueNext = v == true),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                value: continueNext,
-                contentPadding: EdgeInsets.zero,
-                title: const Text('过关后自动续下一轮 5 分钟（满 3 轮自动刻入万世铭）', style: TextStyle(fontSize: 12.5)),
-                onChanged: (v) => setDlg(() => continueNext = v == true),
+            ),
+            actions: [
+              TextButton(
+                onPressed: submitting ? null : () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                key: const ValueKey('atlas-cadence-verify-submit'),
+                onPressed: submitting
+                    ? null
+                    : () async {
+                        final sub = ctrl.text.trim();
+                        setDlg(() {
+                          submitting = true;
+                          inlineError = null;
+                        });
+                        final res = await _channel.v6Op({
+                          'action': 'cadence_verify',
+                          'submission': sub,
+                          'continueNext': continueNext,
+                        });
+                        if (!ctx.mounted) return;
+                        if (res?['ok'] == true) {
+                          passedRes = res;
+                          Navigator.of(ctx).pop(true);
+                        } else {
+                          final err = '${res?['error'] ?? '提交被退回，请写出更具体的推进结论'}';
+                          final hint = '${res?['hint'] ?? ''}'.trim();
+                          setDlg(() {
+                            submitting = false;
+                            inlineError = hint.isNotEmpty ? '$err（$hint）' : err;
+                          });
+                        }
+                      },
+                child: Text(submitting ? '校验中…' : '提交过关'),
               ),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('提交过关')),
-          ],
         ),
-      ),
-    );
-    final sub = ctrl.text.trim();
-    ctrl.dispose();
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      final res = await _channel.v6Op({
-        'action': 'cadence_verify',
-        'submission': sub,
-        'continueNext': continueNext,
-      });
+      );
+      if (confirmed != true || !mounted) return;
       await _refresh();
       if (!mounted) return;
       setState(() {
-        _banner = res?['ok'] == true
-            ? '${res?['message'] ?? '验收通过'}'
-            : '⚠️ ${res?['error'] ?? '提交被退回，请填写更具体的结论'}';
+        _banner = '${passedRes?['message'] ?? '验收通过'}';
       });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      ctrl.dispose();
     }
   }
 
@@ -901,6 +945,47 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
     }
   }
 
+  Future<void> _setModalityPreset(String preset) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.v6Op({'action': 'set_modality_preset', 'preset': preset});
+      if (!mounted) return;
+      final lc = _asMap(res?['liveCore']);
+      final um = _asMap(res?['unifiedMode']);
+      final fw = _asMap(res?['framework']);
+      setState(() {
+        if (lc.isNotEmpty) _liveCore = lc;
+        if (um.isNotEmpty) _unifiedMode = um;
+        if (fw.isNotEmpty) {
+          _v6State = {..._v6State, 'framework': fw, if (um.isNotEmpty) 'unifiedMode': um};
+        }
+        _banner = '${res?['toast'] ?? '已切换联动模态'}';
+      });
+      unawaited(_channel.tickNow().catchError((_) => false));
+      unawaited(_refresh());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _verifyCadenceByLiveAccompany() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.v6Op({'action': 'cadence_verify_by_live'});
+      await _refresh();
+      if (!mounted) return;
+      setState(() {
+        _banner = res?['ok'] == true
+            ? '${res?['message'] ?? '✓ Live 伴随验收过关'}'
+            : '⚠️ ${res?['error'] ?? 'Live 连麦时长暂未达标'}';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _updateConfig(Map<String, Object?> patch) async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -1093,13 +1178,27 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
     final dualLong = '${dualTrack['longTitle'] ?? ''}'.trim();
     final dualMicro = '${dualTrack['microTask'] ?? ''}'.trim();
     final liveSignals = _liveSignals.isNotEmpty ? _liveSignals : _asMap(_liveCore['liveSignals']);
+    final checkMode = '${_liveCore['liveCheckMode'] ?? liveSignals['liveCheckMode'] ?? 'any_live'}';
     final sigOnline = liveSignals['liveOnline'] == true || '${_liveCore['phase'] ?? ''}' == 'live_active';
-    final sigComm = liveSignals['audioInComm'] == true &&
-        (liveSignals['micRecording'] == true || liveSignals['voicePlayback'] == true);
-    final sigVoiceMic = liveSignals['voiceCommMic'] == true;
-    final sigCamera = liveSignals['cameraInUse'] == true;
-    final sigDisplay = liveSignals['virtualDisplayActive'] == true;
-    final sigShareOrUi = liveSignals['screenShareText'] == true || liveSignals['uiLiveActive'] == true;
+    final sigVoiceLive = liveSignals['voiceLiveActive'] == true || sigOnline;
+    final sigMissingVisual = liveSignals['voiceOnlyMissingVisual'] == true;
+    final sigNotif = liveSignals['geminiNotifActive'] == true;
+    final sigNotifPerm = liveSignals['notifListenerEnabled'] != false;
+    final sigMic = liveSignals['micRecording'] == true || liveSignals['voiceCommMic'] == true;
+    final sigMicSrc = '${liveSignals['micSourceName'] ?? ''}'.trim();
+    final sigCamera = liveSignals['cameraLiveActive'] == true || liveSignals['cameraInUse'] == true;
+    final sigScreenShare = liveSignals['screenShareActive'] == true ||
+        liveSignals['virtualDisplayActive'] == true ||
+        liveSignals['screenCastNotifActive'] == true ||
+        liveSignals['screenShareText'] == true;
+    final sigModeKind = '${liveSignals['liveModeKind'] ?? ''}';
+    final onlineModeDesc = switch (sigModeKind) {
+      'screen_and_camera' => '录屏+摄像头在线',
+      'screen_share' => '录屏共享中',
+      'camera' => '摄像头在线',
+      'voice' => '语音在麦',
+      _ => 'Live 在线',
+    };
     final cadence = _asMap(_v6State['cadence']);
     final cadAnchor = _asMap(cadence['knowledgeAnchor']);
     final activeDec = _asMap(_v6State['activeDeclaration']);
@@ -1120,7 +1219,104 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
     final v6Win = _asMap(_v6State['windowMode']);
     final v6WinLabel = '${v6Win['label'] ?? '动态调度窗就绪'}';
 
+    final um = _unifiedMode.isNotEmpty ? _unifiedMode : _asMap(_v6State['unifiedMode']);
+    final umPreset = '${um['preset'] ?? (energyTier == 'L0' ? 'rest_l0' : (alwaysOnLive ? 'plan_live_strict' : 'plan_verify'))}';
+    final umPlanTitle = '${um['planTitle'] ?? (cadTarget.isNotEmpty ? cadTarget : (activeDec['task'] ?? ''))}'.trim();
+    final umPlanOverdue = um['planVerifyOverdue'] == true || cadOverdue;
+    final umDroppedToText = um['liveDroppedToText'] == true;
+    final umContSec = (um['liveContinuousSec'] as num?)?.round() ?? (_liveCore['liveContinuousSec'] as num?)?.round() ?? 0;
+    final umLongestSec = (um['liveLongestSecToday'] as num?)?.round() ?? (_liveCore['liveLongestSecToday'] as num?)?.round() ?? 0;
+    final umLockPrio = '${um['activeLockPriority'] ?? (sigOnline && !umPlanOverdue ? 'P2' : 'P6')}';
+    final umLockLabel = '${um['activeLockLabel'] ?? (sigOnline ? 'Live 免锁护航' : '等待计划/Live联动')}';
+    final umSummary = '${um['interactionSummary'] ?? _phaseExplain()}';
+    final umAccompanyReady = um['liveAccompanyReady'] == true;
+    final umPrimary = '${um['primaryAction'] ?? ''}';
+
+    String fmtSec(int sec) => sec >= 60 ? '${sec ~/ 60}m${sec % 60 > 0 ? '${sec % 60}s' : ''}' : '${sec}s';
+
     return [
+      ListPageCard(
+        key: const ValueKey('atlas-unified-mode-card'),
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '计划 × Live × 锁 · 一体总控',
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                    const Spacer(),
+                    StatusChip(
+                      tone: umDroppedToText ? StatusTone.error : (sigOnline ? StatusTone.ok : StatusTone.idle),
+                      label: umLockPrio,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SegmentedPill<String>(
+                  key: const ValueKey('atlas-preset-bar'),
+                  selected: const ['rest_l0', 'plan_verify', 'plan_live_strict'].contains(umPreset) ? umPreset : 'plan_live_strict',
+                  segments: const [
+                    PillSegment('rest_l0', '🟢 休息'),
+                    PillSegment('plan_verify', '🟡 计划验收'),
+                    PillSegment('plan_live_strict', '🔴 计划×Live长连'),
+                  ],
+                  onChanged: (p) {
+                    if (!_busy) unawaited(_setModalityPreset(p));
+                  },
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    StatusChip(
+                      tone: umPlanOverdue ? StatusTone.error : (umPlanTitle.isNotEmpty ? StatusTone.ok : StatusTone.idle),
+                      label: umPlanOverdue
+                          ? '计划：逾期验收'
+                          : (umPlanTitle.isNotEmpty ? '计划：$umPlanTitle' : '计划：待定'),
+                    ),
+                    StatusChip(
+                      tone: umDroppedToText ? StatusTone.error : (sigOnline ? StatusTone.ok : StatusTone.warn),
+                      label: umDroppedToText
+                          ? '⚠️ 退回文字页'
+                          : (sigOnline
+                              ? 'Live 已连 ${fmtSec(umContSec)}'
+                              : 'Live 离线${umLongestSec > 0 ? ' (今日最长 ${fmtSec(umLongestSec)})' : ''}'),
+                    ),
+                    StatusChip(
+                      tone: um['activeLockActive'] == true ? StatusTone.warn : StatusTone.idle,
+                      label: '锁：$umLockLabel',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  umSummary,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: umDroppedToText ? colors.danger : theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                    height: 1.4,
+                  ),
+                ),
+                if (umPrimary == 'return_live' || umDroppedToText) ...[
+                  const SizedBox(height: 8),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : () => unawaited(_switchModeAndOpen('live')),
+                    icon: const Icon(AppIcons.voice, size: 16),
+                    label: const Text('🎙️ 立刻直回 Gemini Live（文字页不算在线）'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
       ListPageCard(
         key: const ValueKey('atlas-always-on-card'),
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -1182,6 +1378,28 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
+                const SizedBox(height: 10),
+                SegmentedPill<String>(
+                  key: const ValueKey('atlas-check-mode-bar'),
+                  selected: const ['any_live', 'visual_live', 'screen_share_required', 'camera_required'].contains(checkMode)
+                      ? checkMode
+                      : 'any_live',
+                  segments: const [
+                    PillSegment('any_live', '🎙️ 全通道'),
+                    PillSegment('visual_live', '👁️ 录屏/摄'),
+                    PillSegment('screen_share_required', '🖥️ 必录屏'),
+                    PillSegment('camera_required', '📷 必开摄'),
+                  ],
+                  onChanged: (mode) {
+                    if (!_busy) {
+                      unawaited(_updateConfig({
+                        'liveCheckMode': mode,
+                        if (mode == 'screen_share_required') 'wantScreenShare': true,
+                        if (mode == 'camera_required') 'wantCamera': true,
+                      }));
+                    }
+                  },
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   key: const ValueKey('atlas-live-lamps-row'),
@@ -1189,16 +1407,45 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
                   runSpacing: 6,
                   children: [
                     StatusChip(
-                      tone: sigOnline ? StatusTone.ok : (alwaysOnLive ? StatusTone.warn : StatusTone.idle),
-                      label: sigOnline ? 'Live 在线免锁' : (alwaysOnLive ? '断线触发 P2 锁' : 'Live 离线'),
+                      tone: sigMissingVisual
+                          ? StatusTone.error
+                          : (sigOnline ? StatusTone.ok : (alwaysOnLive ? StatusTone.warn : StatusTone.idle)),
+                      label: sigMissingVisual
+                          ? '仅语音·缺录屏/摄（触发强锁）'
+                          : (sigOnline ? '$onlineModeDesc（免锁）' : (alwaysOnLive ? '未抓到→强锁' : 'Live 离线')),
                     ),
-                    StatusChip(tone: sigComm ? StatusTone.ok : StatusTone.idle, label: sigComm ? '语音+麦通' : '语音+麦灭'),
-                    StatusChip(tone: sigVoiceMic ? StatusTone.ok : StatusTone.idle, label: sigVoiceMic ? '通话麦活跃' : '通话麦待机'),
-                    StatusChip(tone: sigCamera ? StatusTone.ok : StatusTone.idle, label: sigCamera ? '摄像头占用' : '未开视频'),
-                    StatusChip(tone: sigDisplay ? StatusTone.ok : StatusTone.idle, label: sigDisplay ? '虚拟屏在线' : '虚拟屏灭'),
-                    StatusChip(tone: sigShareOrUi ? StatusTone.ok : StatusTone.idle, label: sigShareOrUi ? '真Live界面' : '非Live界面'),
+                    StatusChip(
+                      tone: sigNotif ? StatusTone.ok : (sigNotifPerm ? StatusTone.idle : StatusTone.warn),
+                      label: sigNotif ? '🔔 Gemini实名通知' : (sigNotifPerm ? '🔔 通知待机' : '🔔 通知权未开'),
+                    ),
+                    StatusChip(
+                      tone: sigMic || sigVoiceLive ? StatusTone.ok : StatusTone.idle,
+                      label: sigMic
+                          ? (sigMicSrc.isNotEmpty ? '🎙️ 麦($sigMicSrc)' : '🎙️ 麦占用')
+                          : '🎙️ 麦空闲',
+                    ),
+                    StatusChip(
+                      tone: sigScreenShare ? StatusTone.ok : StatusTone.idle,
+                      label: sigScreenShare ? '🖥️ 录屏/共享屏开' : '🖥️ 录屏未开',
+                    ),
+                    StatusChip(
+                      tone: sigCamera ? StatusTone.ok : StatusTone.idle,
+                      label: sigCamera ? '📷 摄像头开' : '📷 摄像头关',
+                    ),
                   ],
                 ),
+                if (!sigNotifPerm) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('atlas-open-notif-access-btn'),
+                      onPressed: () => unawaited(_channel.openCapability('notificationListener')),
+                      icon: const Icon(AppIcons.permissions, size: 16),
+                      label: const Text('开启通知实名抓取（稳抓 Live 与录屏）'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1231,6 +1478,38 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
                 onPressed: _busy ? null : () => unawaited(_switchModeAndOpen('text')),
                 icon: const Icon(AppIcons.chat, size: 17),
                 label: const Text('💬 切 Gemini 文本'),
+              ),
+            ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('atlas-launch-share-btn'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(44),
+                  shape: AppShape.card,
+                ),
+                onPressed: _busy ? null : () => unawaited(_channel.launchGeminiLive(requestScreenShare: true)),
+                icon: const Icon(AppIcons.readScreen, size: 16),
+                label: const Text('🖥️ 进 Live 开录屏'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('atlas-launch-camera-btn'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(44),
+                  shape: AppShape.card,
+                ),
+                onPressed: _busy ? null : () => unawaited(_channel.launchGeminiLive(requestCamera: true)),
+                icon: const Icon(AppIcons.camera, size: 16),
+                label: const Text('📷 进 Live 开摄'),
               ),
             ),
           ],
@@ -1554,6 +1833,14 @@ class _LiveCoreAtlasPageState extends State<LiveCoreAtlasPage> {
                         icon: const Icon(AppIcons.skill, size: 16),
                         label: const Text('⚡ 连答 3 题过关'),
                       ),
+                      if (umAccompanyReady)
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('atlas-cadence-verify-by-live-btn'),
+                          style: FilledButton.styleFrom(shape: AppShape.card),
+                          onPressed: _busy ? null : () => unawaited(_verifyCadenceByLiveAccompany()),
+                          icon: const Icon(AppIcons.voice, size: 16),
+                          label: const Text('🎙️ 凭长连Live凭证过关'),
+                        ),
                       OutlinedButton.icon(
                         key: const ValueKey('atlas-v6-cadence-stop-btn'),
                         style: OutlinedButton.styleFrom(shape: AppShape.card),

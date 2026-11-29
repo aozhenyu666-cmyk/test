@@ -18,6 +18,7 @@
 // 同一槽位连续 2 次不通过时，只从原文提取 2–3 个观察锚点作提示（不剧透答案）。
 
 import { concreteNouns, countChars, fillerRatio } from './capabilities.js'
+import { mechanicalPerfunctoryGate } from './reply.js'
 
 export const SIX_DICE = Object.freeze({
   1: { id: 'dice_1', name: '事实提取', ask: '不看原话，用一句说清刚才这条内容到底交待了哪一个事实？', minChars: 8 },
@@ -162,9 +163,18 @@ export async function evaluateSixDiceSlot({
     }
   }
 
-  // L1 代码检查：短于底线、高填充词、完全无具体名词直接打回，不浪费判官额度。
   if (countChars(text) < meta.minChars) {
     return failCountAfter('l2:too-short', `太短（至少 ${meta.minChars} 字），把「${meta.name}」说具体。`)
+  }
+  // L1 代码检查：0-token 机械防敷衍闸门（乱码/敷衍词/照抄题干/过短/无具体名词直接打回）。
+  const gate = mechanicalPerfunctoryGate(text, {
+    mode: 'dice',
+    prompt: prompt || meta.ask,
+    minChars: meta.minChars,
+  })
+  if (!gate.ok) {
+    const code = gate.code === 'too_short' ? 'l2:too-short' : (gate.code === 'missing_substance' ? 'l2:vague' : 'l2:filler')
+    return failCountAfter(code, gate.why)
   }
   if (fillerRatio(text) >= 0.5) {
     return failCountAfter('l2:filler', '口水填充词太多，直接说核心判断。')

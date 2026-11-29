@@ -62,7 +62,11 @@ extension _PlanModalityWatch on _PlanModalityPageState {
         final headline = winner != null
             ? '此刻锁源：${winner['priority'] ?? ''} · ${winner['name'] ?? winnerId}'
             : '此刻锁源：${ov == null ? '同步锁机探针中…' : '自由推进中（P6）'}';
+        final liveTag = _unifiedMode['liveDroppedToText'] == true
+            ? '⚠️ 退回Gemini文字页（待拉回Live）'
+            : (_unifiedMode['liveOnline'] == true ? '🎙️ Live 真通话在线' : '');
         final subLine = [
+          if (liveTag.isNotEmpty) liveTag,
           if (winner != null && '${winner['duty'] ?? ''}'.trim().isNotEmpty) '${winner['duty']}',
           if (totalCnt > 0 || overdueCnt > 0 || pendingCnt > 0)
             '验收块 $passedCnt/$totalCnt 通关 · 逾期严锁 $overdueCnt · 待终审 $pendingCnt',

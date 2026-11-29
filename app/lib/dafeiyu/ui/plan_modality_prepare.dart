@@ -69,6 +69,44 @@ extension _PlanModalityPrepare on _PlanModalityPageState {
                 ),
               ],
             ),
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 10),
+            () {
+              final um = _unifiedMode;
+              final presetRaw = '${um['preset'] ?? 'plan_live_strict'}';
+              final preset = const ['rest_l0', 'plan_verify', 'plan_live_strict'].contains(presetRaw)
+                  ? presetRaw
+                  : 'plan_live_strict';
+              final liveOn = um['liveOnline'] == true;
+              final droppedToText = um['liveDroppedToText'] == true;
+              final summary = '${um['interactionSummary'] ?? '三档一体联动：计划模态 / 验收锁 / Gemini Live 长连'}';
+              return Column(
+                key: const ValueKey('plan-unified-live-bar'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedPill<String>(
+                    selected: preset,
+                    segments: const [
+                      PillSegment('rest_l0', '🟢 休息'),
+                      PillSegment('plan_verify', '🟡 计划验收'),
+                      PillSegment('plan_live_strict', '🔴 计划×Live长连'),
+                    ],
+                    onChanged: (p) {
+                      if (!_busy) unawaited(_setModalityPreset(p));
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    summary,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: droppedToText ? colors.danger : (liveOn ? colors.success : colors.textTertiary),
+                      fontWeight: droppedToText || liveOn ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              );
+            }(),
           ],
         ),
       ),
@@ -217,8 +255,123 @@ extension _PlanModalityPrepare on _PlanModalityPageState {
     );
   }
 
+  Widget _buildModalitySpecCard(ThemeData theme, DshColors colors) {
+    final spec = _planModalitySpec;
+    final sup = spec['supervision'] is Map
+        ? Map<String, dynamic>.from(spec['supervision'] as Map)
+        : const <String, dynamic>{};
+    final sig = _liveSignals.isNotEmpty ? _liveSignals : sup;
+    final probeTier = '${sig['probeTier'] ?? sup['probeTier'] ?? 'hardware_notif'}';
+    final tierBadge = switch (probeTier) {
+      'kernel_shizuku' => '🛡️ Shizuku内核实名',
+      'fgs_traffic' => '📡 FGS+流量实名',
+      _ => '🎙️ 硬件+通知',
+    };
+    final tierTone = probeTier == 'kernel_shizuku'
+        ? StatusTone.ok
+        : (probeTier == 'fgs_traffic' ? StatusTone.busy : StatusTone.idle);
+    final mutedSuspect = sig['liveMutedOrIdleSuspect'] == true || sup['liveMutedOrIdleSuspect'] == true;
+    final checkMode = '${spec['liveCheckMode'] ?? 'any_live'}';
+    final verifyType = '${spec['defaultVerifyType'] ?? 'causal_text'}';
+    final planGraceSec = _asInt(spec['planGraceSec'], 60);
+    final liveDropGraceSec = _asInt(spec['liveDropGraceSec'], 15);
+    final lunchWin = '${spec['lunchFreeWindow'] ?? '12:00-14:00'}';
+    final sleepWin = '${spec['sleepCurfewWindow'] ?? '23:00-07:00'}';
+
+    return GlassSurface(
+      key: const ValueKey('plan-modality-spec-card'),
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusLg,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '计划模态 · 四项硬设定总控',
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                StatusChip(
+                  key: const ValueKey('plan-live-probe-tier-chip'),
+                  tone: tierTone,
+                  label: tierBadge,
+                ),
+              ],
+            ),
+            if (mutedSuspect) ...[
+              const SizedBox(height: 8),
+              Container(
+                key: const ValueKey('plan-live-muted-warning'),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colors.dangerContainer.withValues(alpha: 0.45),
+                  borderRadius: AppShape.radiusMd,
+                ),
+                child: Text(
+                  '⚠️ 检测到 Gemini 通知仍在但无内核占麦/流量心跳，疑似静音挂机',
+                  style: theme.textTheme.bodySmall?.copyWith(color: colors.danger, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Text('Live 监督要求', style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final pair in const [
+                  ('any_live', '语音即可'),
+                  ('visual_live', '录屏或摄像头'),
+                  ('screen_share_required', '必须录屏'),
+                  ('camera_required', '必须摄像头'),
+                ])
+                  ChoiceChip(
+                    key: ValueKey('plan-spec-check-${pair.$1}'),
+                    label: Text(pair.$2, style: const TextStyle(fontSize: 12)),
+                    selected: checkMode == pair.$1,
+                    onSelected: _busy ? null : (_) => unawaited(_savePlanModalitySpec({'liveCheckMode': pair.$1})),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text('默认过关硬标准', style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final pair in const [
+                  ('causal_text', '防敷衍因果交付'),
+                  ('quiz_10', '锁屏刷10题'),
+                  ('study_recall', '60s原资料回忆'),
+                  ('live_accompany', 'Live伴随+结论'),
+                ])
+                  ChoiceChip(
+                    key: ValueKey('plan-spec-verify-${pair.$1}'),
+                    label: Text(pair.$2, style: const TextStyle(fontSize: 12)),
+                    selected: verifyType == pair.$1,
+                    onSelected: _busy ? null : (_) => unawaited(_savePlanModalitySpec({'defaultVerifyType': pair.$1})),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '逾期缓冲 ${planGraceSec}s → P3严锁 · 掉麦宽限 ${liveDropGraceSec}s → P2拉回 · 午休 $lunchWin 放风 · 深夜 $sleepWin 睡锁',
+              style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // --------------------------------------------------------------------------
-  // 1. 准备态：精力三选一 + 拉 Gemini 挑硬骨头 + 昨日未完结一键移入 + 红旗体检
+  // 1. 准备态：精力三选一 + 四项硬设定总控 + 拉 Gemini 挑硬骨头 + 昨日未完结一键移入 + 红旗体检
   // --------------------------------------------------------------------------
   List<Widget> _buildPrepareStage(ThemeData theme, DshColors colors) {
     final unmoved = _carryoverItems.where((c) => c['moved'] != true).toList();
@@ -272,6 +425,8 @@ extension _PlanModalityPrepare on _PlanModalityPageState {
           ),
         ),
       ),
+      const SizedBox(height: 14),
+      _buildModalitySpecCard(theme, colors),
       const SizedBox(height: 14),
       GlassSurface(
         tier: GlassTier.card,

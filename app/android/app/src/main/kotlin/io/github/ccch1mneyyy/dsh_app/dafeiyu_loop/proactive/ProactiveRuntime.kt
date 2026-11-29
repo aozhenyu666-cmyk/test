@@ -341,6 +341,7 @@ object ProactiveRuntime {
         applySwitches()
         watchTasks()
         initShakeDice(app)
+        LiveSignalMonitor.setOnSignalChanged { ctx -> onLiveHardwareSignalChanged(ctx) }
         if (sessionActive()) scheduleSessionActiveTick()
         arm()
         return c
@@ -459,9 +460,20 @@ object ProactiveRuntime {
 
     /** Window events from LoopRuntime: cheap, throttled; the only clock in OPPORTUNISTIC mode. */
     fun onWindowActivity() {
-        val now = SystemClock.elapsedRealtime()
-        if (coordinator == null || now - lastOpportunistic < 60_000) return
-        lastOpportunistic = now
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (coordinator == null) return
+        if (nowElapsed - lastGeminiDropProbeElapsed >= 5_000L) {
+            lastGeminiDropProbeElapsed = nowElapsed
+            val front = runCatching { NowFeed.snapshot(nowElapsed).app }.getOrNull()
+            if (front != null && front in GEMINI_PACKAGES) {
+                val screenText = runCatching {
+                    io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(800)
+                }.getOrNull()
+                checkGeminiTextPageDrop(System.currentTimeMillis(), front, screenText)
+            }
+        }
+        if (nowElapsed - lastOpportunistic < 60_000) return
+        lastOpportunistic = nowElapsed
         tick("window")
     }
 
@@ -542,6 +554,102 @@ object ProactiveRuntime {
             "/super-spark",
             linkedMapOf("action" to "mute_15m", "timeZone" to BeijingClock.ZONE.id),
         )
+    }
+
+    /** 固执申报浮窗提交：将具体动作写回 V6 状态与双鱼记忆，并立即重拉 /plan。 */
+    fun declareActivityFromOverlay(
+        category: String,
+        task: String,
+        bindCadence: Boolean,
+        done: ((Boolean, String?) -> Unit)? = null,
+    ) {
+        if (!::app.isInitialized) {
+            done?.invoke(false, "引擎未初始化")
+            return
+        }
+        main.post {
+            fetchPluginRoute(routeCallback { m ->
+                val ok = m["ok"] == true
+                val msg = (m["message"] as? String)
+                    ?: (m["error"] as? String)
+                    ?: ((m["error"] as? Map<*, *>)?.get("message") as? String)
+                if (ok) {
+                    consultPlanSoon(minGapMs = 0L)
+                }
+                done?.invoke(ok, msg ?: if (ok) "已纳入体系" else "申报未通过")
+            }, "POST", "/v6", linkedMapOf(
+                "action" to "declare_activity",
+                "category" to category,
+                "task" to task,
+                "bindCadence" to bindCadence,
+                "timeZone" to BeijingClock.ZONE.id,
+            ))
+        }
+    }
+
+    /** 固执申报浮窗暂缓：记录冷却时间戳防死锁轰炸。 */
+    fun snoozeStubbornGateFromOverlay() {
+        if (!::app.isInitialized) return
+        lastStubbornOverlayAt = System.currentTimeMillis()
+        fetchPluginRoute(
+            ignoreResult,
+            "POST",
+            "/v6",
+            linkedMapOf("action" to "stubborn_snooze", "timeZone" to BeijingClock.ZONE.id),
+        )
+    }
+
+    fun launchGeminiLiveNow(
+        requestScreenShare: Boolean = false,
+        requestCamera: Boolean = false,
+        topic: String = "",
+    ) {
+        if (!::app.isInitialized) return
+        val resolvedTopic = topic.ifBlank {
+            when {
+                requestScreenShare -> "开启 Gemini Live（含共享屏幕）"
+                requestCamera -> "开启 Gemini Live（含摄像头）"
+                else -> "开启 Gemini Live 实时语音"
+            }
+        }
+        GeminiAutoLauncher.launchAndAutomateLive(
+            app = app,
+            topic = resolvedTopic,
+            brief = "",
+            voiceLine = when {
+                requestScreenShare -> "正在进入 Gemini Live 并请求共享屏幕"
+                requestCamera -> "正在进入 Gemini Live 并尝试打开摄像头"
+                else -> "正在切入 Gemini Live 语音通话"
+            },
+            mode = "instant",
+            autoClickLive = true,
+            requestScreenShare = requestScreenShare,
+            requestCamera = requestCamera,
+            directLive = true,
+        ) {}
+    }
+
+    fun switchLiveModeFromOverlay(mode: String) {
+        if (!::app.isInitialized) return
+        val targetMode = if (mode == "text") "text" else "live"
+        fetchPluginRoute(routeCallback { _ ->
+            consultPlanSoon(minGapMs = 0L)
+        }, "POST", "/live-core", linkedMapOf(
+            "action" to "switch_mode",
+            "mode" to targetMode,
+            "timeZone" to BeijingClock.ZONE.id,
+        ))
+    }
+
+    fun setModalityPresetFromOverlay(preset: String) {
+        if (!::app.isInitialized) return
+        fetchPluginRoute(routeCallback { _ ->
+            consultPlanSoon(minGapMs = 0L)
+        }, "POST", "/v6", linkedMapOf(
+            "action" to "set_modality_preset",
+            "preset" to preset,
+            "timeZone" to BeijingClock.ZONE.id,
+        ))
     }
 
     /** 强制计划模态 ①：确认草案并激活今日 P3 验收锁。 */
@@ -1761,14 +1869,23 @@ object ProactiveRuntime {
     @Volatile private var liveCoreAlwaysOn: Boolean = false
     @Volatile private var liveCoreStrict: Boolean = true
     @Volatile private var liveCoreWantShare: Boolean = true
+    @Volatile private var liveCoreWantCamera: Boolean = false
+    @Volatile private var liveCoreCheckMode: String = LiveSignalSnapshot.CHECK_MODE_ANY
     @Volatile private var liveCoreHeadsetKeepalive: Boolean = true
     @Volatile private var liveCoreTextGraceUntil: Long = 0L
+    @Volatile private var pendingLiveDropRunnable: Runnable? = null
     @Volatile private var v6WakeQuizEnabled: Boolean = true
     @Volatile private var v6WakeQuizCooldownMin: Int = 10
     @Volatile private var v6LiveKeepAliveUnlock: Boolean = true
     @Volatile private var v6LiveDropGraceSec: Int = 15
     @Volatile private var lastWakeQuizAt: Long = 0L
     @Volatile private var lastLiveDropVoiceAt: Long = 0L
+    @Volatile private var lastStubbornOverlayAt: Long = 0L
+    @Volatile private var lastGeminiDropProbeElapsed: Long = 0L
+    @Volatile private var unifiedPlanLiveRequired: Boolean = false
+    @Volatile private var unifiedPlanTitle: String = ""
+    @Volatile private var lastLiveTextAutoPullAt: Long = 0L
+    @Volatile private var lastLiveDropGuardAt: Long = 0L
     @Volatile private var latestLiveSignals: LiveSignalSnapshot = LiveSignalSnapshot()
     private val shownSparkIds = LinkedHashSet<String>()
     private const val AUTO_PULL_COOLDOWN_MS = 5 * 60_000L
@@ -1874,8 +1991,9 @@ object ProactiveRuntime {
             consultPlanSoon(minGapMs = 15_000L)
             return
         }
-        // 常驻 Gemini Live 断线即锁：切出非学习 App 瞬间实时重探硬件三合一信号，掉线超时立刻吊销旧免锁缓存并端侧武装 P2 回连锁。
-        if (liveCoreAlwaysOn && liveCoreStrict && !inEmergencyPass(now) && !LockSafety.disarmed(app, now)) {
+        // 常驻 Gemini Live / 计划×Live长连 断线即锁：切出非学习 App 瞬间实时重探硬件三合一信号，或滞留 Gemini 普通文字页超时立刻端侧直拉回 Live。
+        checkGeminiTextPageDrop(now, packageName, null)
+        if ((liveCoreAlwaysOn || unifiedPlanLiveRequired) && liveCoreStrict && !inEmergencyPass(now) && !LockSafety.disarmed(app, now)) {
             val isExemptPkg = packageName in GEMINI_PACKAGES ||
                 SystemSafeAllowlist.isSelfPackage(packageName, app.packageName) ||
                 packageName in SystemSafeAllowlist.PROXY_PACKAGES ||
@@ -1886,7 +2004,12 @@ object ProactiveRuntime {
             val nightNow = modNow < 7 * 60 || modNow >= 23 * 60
             val inTextGrace = liveCoreTextGraceUntil > now
             if (!isExemptPkg && !nightNow && !inTextGrace) {
-                val liveSnap = runCatching { LiveSignalMonitor.probe(app, packageName, null) }.getOrNull()
+                val screenTextNow = runCatching {
+                    io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(800)
+                }.getOrNull()
+                val liveSnap = runCatching {
+                    LiveSignalMonitor.probe(app, packageName, screenTextNow, liveCoreCheckMode)
+                }.getOrNull()
                 if (liveSnap != null) latestLiveSignals = liveSnap
                 if (liveSnap?.liveOnline != true) {
                     ArbiterShadow.invalidateIfLiveKeepAliveUnlock()
@@ -1894,12 +2017,17 @@ object ProactiveRuntime {
                         (now - lastGeminiVoiceActiveAt).coerceAtLeast(0L)
                     } else Long.MAX_VALUE
                     if (droppedAgoMs >= v6LiveDropGraceSec.coerceIn(5, 600) * 1000L) {
+                        val missingVisual = liveSnap?.voiceOnlyMissingVisual == true
                         ArbiterShadow.armLocalLiveDropLock(
                             allowPackages = GEMINI_PACKAGES + SystemSafeAllowlist.PROXY_PACKAGES,
-                            why = "常驻 Gemini Live 已断线，请先回到 Live 语音/共享屏",
-                            unlockHow = "重新开启 Gemini Live 通话或共享屏幕，或在图谱页切至文本沉淀窗/L0 休息",
+                            why = if (missingVisual) {
+                                "当前检查模式要求开启录屏/共享屏或摄像头，仅语音不算达标"
+                            } else {
+                                "常驻 Gemini Live 已断线，请先回到 Live 语音/共享屏"
+                            },
+                            unlockHow = "按当前检查模式开启 Gemini Live / 录屏 / 摄像头，或在图谱页切至文本沉淀窗/L0 休息",
                         )
-                        if (now - lastLiveDropVoiceAt >= 25_000L) {
+                        if (now - lastLiveDropVoiceAt >= 25_000L && liveSnap?.voiceLiveActive != true) {
                             lastLiveDropVoiceAt = now
                             runCatching {
                                 VoiceOut.install(app)
@@ -2375,8 +2503,19 @@ object ProactiveRuntime {
             liveCoreAlwaysOn = lcMap["alwaysOnLive"] == true
             liveCoreStrict = lcMap["keeperStrict"] != false
             liveCoreWantShare = lcMap["wantScreenShare"] != false
+            liveCoreWantCamera = lcMap["wantCamera"] == true
+            liveCoreCheckMode = (lcMap["liveCheckMode"] as? String)?.trim()?.ifBlank { null }
+                ?: LiveSignalSnapshot.CHECK_MODE_ANY
             liveCoreHeadsetKeepalive = lcMap["headsetKeepalive"] != false
             liveCoreTextGraceUntil = (lcMap["textGraceUntil"] as? Number)?.toLong() ?: 0L
+        }
+        val unifiedMap = map["unifiedMode"] as? Map<*, *>
+        if (unifiedMap != null) {
+            unifiedPlanLiveRequired = unifiedMap["liveRequiredNow"] == true
+            unifiedPlanTitle = (unifiedMap["planTitle"] as? String).orEmpty()
+            if (unifiedMap["liveOnline"] == true) {
+                ProactiveOverlay.dismissLiveDropGuard()
+            }
         }
         val v6Map = map["v6"] as? Map<*, *>
         var cadenceWakeAt = 0L
@@ -2401,7 +2540,8 @@ object ProactiveRuntime {
                 lastCadenceAlertAt = stamp
                 ProactiveHaptics.playHeartbeatChime(app, urgent = true)
                 val cadVoice = (cadAlert["voiceLine"] as? String)?.trim()?.take(VoicePlan.MAX_CHARS).orEmpty()
-                if (cadVoice.isNotEmpty()) {
+                // Live 麦在线时礼让音频焦点，改走强震动不打断语音通话。
+                if (cadVoice.isNotEmpty() && !latestLiveSignals.voiceLiveActive) {
                     runCatching {
                         VoiceOut.speak(VoicePlan(cadVoice, VoicePlan.DEFAULT_RATE, VoicePlan.DEFAULT_PITCH)) {}
                     }
@@ -2425,6 +2565,7 @@ object ProactiveRuntime {
             val playChime = autoPull["playChime"] == true
             val autoClickLive = autoPull["autoClickLive"] == true
             val requestScreenShare = autoPull["requestScreenShare"] == true
+            val requestCamera = autoPull["requestCamera"] == true || liveCoreWantCamera
             val pullUrgent = autoPull["urgent"] == true || autoPull["earlyBailout"] == true
             val pullDirectLive = autoPull["directLive"] == true || pullUrgent || autoPull["earlyBailout"] == true
             val pullCooldownMs = LiveKeeperPolicy.effectivePullCooldownMs(pullUrgent)
@@ -2440,7 +2581,7 @@ object ProactiveRuntime {
                     ProactiveHaptics.playHeartbeatChime(app, urgent = pullUrgent)
                 }
                 if (voiceOnly) {
-                    if (voiceLine.isNotBlank()) {
+                    if (voiceLine.isNotBlank() && !latestLiveSignals.voiceLiveActive) {
                         val spoken = VoicePlan.brief(voiceLine) ?: voiceLine.trim().take(VoicePlan.MAX_CHARS)
                         if (spoken.isNotEmpty()) {
                             runCatching {
@@ -2458,10 +2599,11 @@ object ProactiveRuntime {
                         app = app,
                         topic = pullTopic,
                         brief = pullBrief,
-                        voiceLine = voiceLine,
+                        voiceLine = if (latestLiveSignals.voiceLiveActive) "" else voiceLine,
                         mode = pullMode,
                         autoClickLive = true,
                         requestScreenShare = requestScreenShare,
+                        requestCamera = requestCamera,
                         directLive = pullDirectLive,
                     ) { opened ->
                         Log.i(TAG, "geminiAutoPull(live): topic=$pullTopic mode=$pullMode share=$requestScreenShare opened=$opened")
@@ -2529,6 +2671,31 @@ object ProactiveRuntime {
         val epUntil = if (ep?.get("active") == true) (ep["until"] as? Number)?.toLong() ?: 0L else 0L
         applyEmergencyPassState(epUntil, ep?.get("reason") as? String)
         // 同步伴侣插件下发的内核时钟任务（Cron / 循环计时 / 循环闹钟）
+        val stubbornSpec = StubbornGatePolicy.parseSpec(v6Map?.get("stubbornGate"))
+        if (StubbornGatePolicy.shouldShow(
+                spec = stubbornSpec,
+                lastShownAtMs = lastStubbornOverlayAt,
+                nowMs = stamp,
+                interceptHeld = interceptHeld,
+                planModalShowing = ProactiveOverlay.isPlanModalShowing(),
+                wakeQuizShowing = ProactiveOverlay.isWakeQuizShowing(),
+                alreadyShowing = ProactiveOverlay.isStubbornDeclareShowing(),
+                chattingActive = ProactiveOverlay.hasActiveChat(),
+                autoPulledNow = autoPulledNow,
+                liveOnline = latestLiveSignals.liveOnline,
+            )
+        ) {
+            val shown = runCatching {
+                ProactiveOverlay.showStubbornDeclare(
+                    spec = stubbornSpec!!,
+                    onSubmit = { cat, task, bind, cb ->
+                        declareActivityFromOverlay(cat, task, bind) { ok, msg -> cb(ok, msg.orEmpty()) }
+                    },
+                    onSnooze = { snoozeStubbornGateFromOverlay() },
+                )
+            }.getOrDefault(false)
+            if (shown) lastStubbornOverlayAt = stamp
+        }
         val remoteClock = (map["clockTasks"] as? List<*>)?.mapNotNull { ClockTask.fromMap(it as? Map<*, *>) }
         if (remoteClock != null) {
             clockEngine?.syncFromPlugin(remoteClock, clocks())
@@ -3039,8 +3206,185 @@ object ProactiveRuntime {
         }
     }.getOrDefault(false)
 
+    private fun onLiveHardwareSignalChanged(ctx: Context) {
+        if (!::app.isInitialized) return
+        val front = runCatching { NowFeed.snapshot(SystemClock.elapsedRealtime()).app }.getOrNull()
+        val screenText = runCatching {
+            io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(800)
+        }.getOrNull()
+        val snap = runCatching {
+            LiveSignalMonitor.probe(ctx, front, screenText, liveCoreCheckMode)
+        }.getOrNull() ?: return
+        latestLiveSignals = snap
+        val wall = System.currentTimeMillis()
+        if (snap.liveOnline) {
+            pendingLiveDropRunnable?.let { main.removeCallbacks(it) }
+            pendingLiveDropRunnable = null
+            lastGeminiVoiceActiveAt = wall
+            lastGeminiVoiceDroppedAt = 0L
+            ProactiveOverlay.dismissLiveDropGuard()
+            val curArb = ArbiterShadow.current()
+            if (curArb?.source == "GEMINI_LIVE_CELL") {
+                ArbiterShadow.clearLocalLiveDropLock()
+                releaseCompanionLock()
+                consultPlanSoon(minGapMs = 0L)
+            }
+            return
+        }
+        val requireLive = (liveCoreAlwaysOn || unifiedPlanLiveRequired) && liveCoreStrict
+        if (!requireLive || inEmergencyPass(wall) || LockSafety.disarmed(app) || liveCoreTextGraceUntil > wall) {
+            return
+        }
+        val modNow = minuteOfDay(wall)
+        if (modNow < 7 * 60 || modNow >= 23 * 60) return
+        if (pendingLiveDropRunnable != null) return
+        val delayMs = v6LiveDropGraceSec.coerceIn(5, 600) * 1000L + 500L
+        val checkRunnable = Runnable {
+            pendingLiveDropRunnable = null
+            if (!::app.isInitialized) return@Runnable
+            val nowWall = System.currentTimeMillis()
+            val nowFront = runCatching { NowFeed.snapshot(SystemClock.elapsedRealtime()).app }.getOrNull()
+            val nowText = runCatching {
+                io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(800)
+            }.getOrNull()
+            val recheck = runCatching {
+                LiveSignalMonitor.probe(app, nowFront, nowText, liveCoreCheckMode)
+            }.getOrNull() ?: return@Runnable
+            latestLiveSignals = recheck
+            if (recheck.liveOnline) return@Runnable
+            if (!(liveCoreAlwaysOn || unifiedPlanLiveRequired) || !liveCoreStrict) return@Runnable
+            if (inEmergencyPass(nowWall) || LockSafety.disarmed(app) || liveCoreTextGraceUntil > nowWall) return@Runnable
+            val exempt = !nowFront.isNullOrBlank() && (
+                nowFront in GEMINI_PACKAGES ||
+                    SystemSafeAllowlist.isSelfPackage(nowFront, app.packageName) ||
+                    nowFront in SystemSafeAllowlist.PROXY_PACKAGES ||
+                    LockSafety.neverLock(app, nowFront) ||
+                    SessionFactsOf.isSystem(app, nowFront) ||
+                    allowedAppsForFocus().any { it.first == nowFront }
+                )
+            if (exempt) return@Runnable
+            ArbiterShadow.invalidateIfLiveKeepAliveUnlock()
+            ArbiterShadow.armLocalLiveDropLock(
+                allowPackages = GEMINI_PACKAGES + SystemSafeAllowlist.PROXY_PACKAGES,
+                why = if (recheck.voiceOnlyMissingVisual) {
+                    "当前检查模式要求开启录屏/共享屏或摄像头，仅语音不算达标"
+                } else {
+                    "常驻 Gemini Live 已断线超缓冲期，强制锁定直至重连"
+                },
+                unlockHow = "按当前检查模式开启 Gemini Live / 录屏 / 摄像头，或在图谱页切至文本沉淀窗/L0 休息",
+            )
+            val outcome = if (!nowFront.isNullOrBlank()) ArbiterShadow.evaluateForEnforce(app, nowFront) else null
+            if (outcome != null && outcome.shouldLock && !nowFront.isNullOrBlank()) {
+                enforce(Force(4, nowFront, outcome.why, nowWall + FORCE_HOLD_MS, refuse = true), fresh = true)
+            }
+            consultPlanSoon(minGapMs = 0L)
+        }
+        pendingLiveDropRunnable = checkRunnable
+        main.postDelayed(checkRunnable, delayMs)
+    }
+
+    private fun checkGeminiTextPageDrop(now: Long, frontPkg: String?, screenText: String?) {
+        if (!::app.isInitialized) return
+        val requireLive = liveCoreAlwaysOn || unifiedPlanLiveRequired
+        if (!requireLive || !liveCoreStrict) return
+        if (inEmergencyPass(now) || LockSafety.disarmed(app, now)) return
+        val pkg = frontPkg?.trim().orEmpty()
+        if (pkg !in GEMINI_PACKAGES) return
+        if (lastGeminiVoiceActiveAt <= 0L) return
+        val modNow = minuteOfDay(now)
+        if (modNow < 7 * 60 || modNow >= 23 * 60) return
+        if (liveCoreTextGraceUntil > now) return
+
+        val liveSnap = runCatching { LiveSignalMonitor.probe(app, pkg, screenText, liveCoreCheckMode) }.getOrNull() ?: return
+        latestLiveSignals = liveSnap
+        if (liveSnap.liveOnline) {
+            ProactiveOverlay.dismissLiveDropGuard()
+            return
+        }
+
+        val droppedAgoMs = (now - lastGeminiVoiceActiveAt).coerceAtLeast(0L)
+        if (droppedAgoMs < v6LiveDropGraceSec.coerceIn(5, 600) * 1000L) return
+        ArbiterShadow.invalidateIfLiveKeepAliveUnlock()
+
+        fun showGuardCard() {
+            val interceptHeld = VisibleSurface.isHeldBy(VisibleSurface.OWNER_INTERCEPT) ||
+                VisibleSurface.isHeldBy(VisibleSurface.OWNER_FOCUS)
+            if (LiveDropGuardPolicy.shouldShow(
+                    droppedToText = true,
+                    planLiveRequired = requireLive,
+                    liveOnline = false,
+                    inTextGrace = liveCoreTextGraceUntil > now,
+                    interceptHeld = interceptHeld,
+                    emergencyActive = inEmergencyPass(now) || LockSafety.disarmed(app, now),
+                    lastShownAtMs = lastLiveDropGuardAt,
+                    nowMs = now,
+                    alreadyShowing = ProactiveOverlay.isLiveDropGuardShowing(),
+                )
+            ) {
+                val shown = runCatching {
+                    ProactiveOverlay.showLiveDropGuard(
+                        spec = LiveDropGuardSpec(
+                            droppedToText = true,
+                            planTitle = unifiedPlanTitle,
+                        ),
+                        onReturnLive = {
+                            GeminiAutoLauncher.launchAndAutomateLive(
+                                app = app,
+                                topic = unifiedPlanTitle.ifBlank { "回到 Gemini Live" },
+                                brief = "",
+                                voiceLine = "已一键切回 Gemini Live，继续刚才的话题",
+                                mode = "instant",
+                                autoClickLive = true,
+                                requestScreenShare = liveCoreWantShare || liveCoreCheckMode == LiveSignalSnapshot.CHECK_MODE_SCREEN,
+                                requestCamera = liveCoreWantCamera || liveCoreCheckMode == LiveSignalSnapshot.CHECK_MODE_CAMERA,
+                                directLive = true,
+                            )
+                        },
+                        onSwitchText15m = { switchLiveModeFromOverlay("text") },
+                        onRestL0 = { setModalityPresetFromOverlay("rest_l0") },
+                    )
+                }.getOrDefault(false)
+                if (shown) lastLiveDropGuardAt = now
+            }
+        }
+
+        if (now - lastLiveDropVoiceAt >= 25_000L && !liveSnap.voiceLiveActive) {
+            lastLiveDropVoiceAt = now
+            runCatching {
+                VoiceOut.install(app)
+                VoiceOut.speak(
+                    VoicePlan(
+                        "你退出 Gemini Live 了，文字页不算在线，正在自动切回语音 Live。",
+                        VoicePlan.DEFAULT_RATE,
+                        VoicePlan.DEFAULT_PITCH,
+                    ),
+                ) {}
+            }
+            consultPlanSoon(minGapMs = 0L)
+        }
+
+        if (now - lastLiveTextAutoPullAt >= 30_000L) {
+            lastLiveTextAutoPullAt = now
+            GeminiAutoLauncher.launchAndAutomateLive(
+                app = app,
+                topic = unifiedPlanTitle.ifBlank { "回到 Gemini Live" },
+                brief = "",
+                voiceLine = if (liveSnap.voiceLiveActive) "" else "文字页不算 Live 在线，已重新接通语音，直接开口继续",
+                mode = "instant",
+                autoClickLive = true,
+                requestScreenShare = liveCoreWantShare || liveCoreCheckMode == LiveSignalSnapshot.CHECK_MODE_SCREEN,
+                requestCamera = liveCoreWantCamera || liveCoreCheckMode == LiveSignalSnapshot.CHECK_MODE_CAMERA,
+                directLive = true,
+            ) { ok ->
+                if (!ok) main.post { showGuardCard() }
+            }
+        } else {
+            main.post { showGuardCard() }
+        }
+    }
+
     private fun isVoiceModalityActive(frontPkgNow: String?, screenText: String?): Boolean = runCatching {
-        val snap = LiveSignalMonitor.probe(app, frontPkgNow, screenText)
+        val snap = LiveSignalMonitor.probe(app, frontPkgNow, screenText, liveCoreCheckMode)
         latestLiveSignals = snap
         snap.liveOnline
     }.getOrDefault(false)
@@ -3052,7 +3396,7 @@ object ProactiveRuntime {
             val screenText = runCatching {
                 io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(800)
             }.getOrNull()
-            LiveSignalMonitor.probe(app, s.app, screenText)
+            LiveSignalMonitor.probe(app, s.app, screenText, liveCoreCheckMode)
         }.getOrDefault(latestLiveSignals)
         latestLiveSignals = snap
         return linkedMapOf<String, Any?>(
@@ -3079,7 +3423,7 @@ object ProactiveRuntime {
                 done?.invoke(false)
                 return
             }
-            val snap = LiveSignalMonitor.probe(app, NowFeed.snapshot(SystemClock.elapsedRealtime()).app, null)
+            val snap = LiveSignalMonitor.probe(app, NowFeed.snapshot(SystemClock.elapsedRealtime()).app, null, liveCoreCheckMode)
             latestLiveSignals = snap
             if (snap.liveOnline || inEmergencyPass(wall) || ProactiveOverlay.isPlanModalShowing() ||
                 VisibleSurface.isHeldBy(VisibleSurface.OWNER_INTERCEPT) ||
@@ -3600,6 +3944,18 @@ object ProactiveRuntime {
                             updateShakeSensor(true)
                             if (sessionActive()) scheduleSessionActiveTick()
                             triggerWakeMicroQuizNow(manual = false)
+                            if (::app.isInitialized) {
+                                Thread({
+                                    runCatching {
+                                        io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.guardian.EngineKeeper.runAutoSelfCheck(
+                                            app,
+                                            source = "user_present",
+                                            heal = true,
+                                            forceEngine = false,
+                                        )
+                                    }
+                                }, "dsh-unlock-selfcheck").apply { isDaemon = true }.start()
+                            }
                         }
                     }
                 }

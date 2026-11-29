@@ -45,6 +45,8 @@ object EngineKeeper {
     private val errorHeals = ArrayDeque<Long>()
     @Volatile private var lastHealAt = 0L
     @Volatile private var lastNoticeAt = 0L
+    @Volatile private var lastAutoSelfCheckAt = 0L
+    const val AUTO_SELF_CHECK_GAP_MS = 120_000L
 
     /** 跨进程读得到（看门狗在 `:watchdog`）：一个小文件，不走 SharedPreferences 缓存。缺省 = 想要（老版本的行为）。 */
     fun wanted(context: Context): Boolean = runCatching {
@@ -75,8 +77,14 @@ object EngineKeeper {
      * 主进程里调：引擎不在跑、他也没说停，就拉起来。返回做了什么（写进引擎退出日志，方便查）。
      */
     @Synchronized
-    fun ensureIfWanted(context: Context, source: String): String {
+    fun ensureIfWanted(
+        context: Context,
+        source: String,
+        fromForeground: Boolean = false,
+        forceWanted: Boolean = false,
+    ): String {
         val app = context.applicationContext
+        if (forceWanted) markWanted(app, true, "selfCheck:$source")
         if (!shouldKeep(app)) return "not-wanted"
         val ctrl = runCatching { RuntimeController.get(app) }.getOrNull() ?: return "no-controller"
         if (ctrl.phase == RuntimeController.Phase.ERROR) {
@@ -86,7 +94,13 @@ object EngineKeeper {
             if (st["safeState"] == "off" && st["autoSafe"] == false && strikes >= 2) return "failure-card"
         }
         val now = SystemClock.elapsedRealtime()
-        val decision = EngineKeepPolicy.decide(ctrl.phase.wire, now, lastHealAt, errorHeals.toList())
+        val decision = EngineKeepPolicy.decide(
+            ctrl.phase.wire,
+            now,
+            lastHealAt,
+            errorHeals.toList(),
+            bypassCooldown = fromForeground,
+        )
         if (decision != EngineKeepPolicy.Decision.START) return decision.wire
         lastHealAt = now
         if (ctrl.phase == RuntimeController.Phase.ERROR) {
@@ -95,8 +109,81 @@ object EngineKeeper {
         }
         val res = runCatching { DshService.ensureEngine(app) }.getOrNull()
         EngineExitLog.note(app, "keeperHeal", "source=$source phase=${ctrl.phase.wire} result=${res?.status}")
+        if (res?.status in setOf("already_running", "already_starting", "started")) {
+            cancelNotice(app)
+        }
         if (res?.needsForeground == true) postNotice(app)
         return res?.status ?: "failed"
+    }
+
+    /**
+     * 自动/手动一体的轻自检 + 自愈入口（引擎保活 + 无障碍自愈 + 看门狗 + 时钟节拍）。
+     * 非强触发来源（如 app_resume / user_present）内置 120s 节流，避免频繁唤醒。
+     */
+    @Synchronized
+    fun runAutoSelfCheck(
+        context: Context,
+        source: String,
+        heal: Boolean = true,
+        forceEngine: Boolean = false,
+    ): Map<String, Any?> {
+        val app = context.applicationContext
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val isManual = forceEngine || source == "manual_ui" || source == "health_page" || source == "today_tap"
+        val ctrl = runCatching { RuntimeController.get(app) }.getOrNull()
+        if (!isManual && lastAutoSelfCheckAt != 0L && nowElapsed - lastAutoSelfCheckAt < AUTO_SELF_CHECK_GAP_MS) {
+            return linkedMapOf(
+                "ok" to true,
+                "checkedAt" to System.currentTimeMillis(),
+                "source" to source,
+                "throttled" to true,
+                "enginePhase" to (ctrl?.phase?.wire ?: "unknown"),
+                "engineWanted" to shouldKeep(app),
+                "engineAction" to "throttled",
+                "a11yConnected" to io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService.isConnected(),
+                "a11yAutoHealGranted" to io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper.granted(app),
+                "healed" to emptyList<String>(),
+            )
+        }
+        lastAutoSelfCheckAt = nowElapsed
+        val healed = mutableListOf<String>()
+        var engineAction = "skipped"
+        if (heal) {
+            val fromFg = io.github.ccch1mneyyy.dsh_app.MainActivity.inForeground || forceEngine
+            engineAction = ensureIfWanted(app, source, fromForeground = fromFg, forceWanted = forceEngine)
+            if (engineAction == "started") healed.add("已拉起引擎")
+
+            val a11yBefore = io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService.isConnected()
+            if (!a11yBefore && io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper.granted(app)) {
+                runCatching { io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper.check(app) }
+                healed.add("已尝试自愈无障碍")
+            }
+
+            runCatching { io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yWatchdogService.schedule(app) }
+            if (io.github.ccch1mneyyy.dsh_app.MainActivity.inForeground ||
+                io.github.ccch1mneyyy.dsh_app.phone.PhoneControl.switchedOn(app)
+            ) {
+                runCatching { io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yWatchdogService.start(app) }
+            }
+
+            runCatching {
+                io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ProactiveRuntime.ensure(app)
+                io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ProactiveRuntime.tick("self_check_$source")
+            }
+        }
+        val phaseNow = runCatching { RuntimeController.get(app).phase.wire }.getOrDefault(ctrl?.phase?.wire ?: "unknown")
+        return linkedMapOf(
+            "ok" to true,
+            "checkedAt" to System.currentTimeMillis(),
+            "source" to source,
+            "throttled" to false,
+            "enginePhase" to phaseNow,
+            "engineWanted" to shouldKeep(app),
+            "engineAction" to engineAction,
+            "a11yConnected" to io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService.isConnected(),
+            "a11yAutoHealGranted" to io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yKeeper.granted(app),
+            "healed" to healed,
+        )
     }
 
     /** 被杀了但前台服务已经不在（restartSkipped）：隔一会儿走一遍 [ensureIfWanted]。 */
@@ -165,19 +252,25 @@ object EngineKeepPolicy {
         START("start"), BUSY("busy"), NOT_INSTALLED("not-installed"), COOLDOWN("cooldown"), ERROR_CAP("error-cap")
     }
 
-    fun decide(phase: String, now: Long, lastHealAt: Long, errorHeals: List<Long>): Decision = when (phase) {
+    fun decide(
+        phase: String,
+        now: Long,
+        lastHealAt: Long,
+        errorHeals: List<Long>,
+        bypassCooldown: Boolean = false,
+    ): Decision = when (phase) {
         "running", "starting", "installing", "stopping" -> Decision.BUSY
         "notInstalled" -> Decision.NOT_INSTALLED
         "error" -> {
             val recent = errorHeals.filter { now - it in 0 until ERROR_WINDOW_MS }
             when {
                 recent.size >= ERROR_MAX_PER_WINDOW -> Decision.ERROR_CAP
-                recent.isNotEmpty() && now - recent.max() < ERROR_GAP_MS -> Decision.COOLDOWN
-                lastHealAt != 0L && now - lastHealAt < MIN_GAP_MS -> Decision.COOLDOWN
+                !bypassCooldown && recent.isNotEmpty() && now - recent.max() < ERROR_GAP_MS -> Decision.COOLDOWN
+                !bypassCooldown && lastHealAt != 0L && now - lastHealAt < MIN_GAP_MS -> Decision.COOLDOWN
                 else -> Decision.START
             }
         }
-        else -> if (lastHealAt != 0L && now - lastHealAt < MIN_GAP_MS) Decision.COOLDOWN else Decision.START
+        else -> if (!bypassCooldown && lastHealAt != 0L && now - lastHealAt < MIN_GAP_MS) Decision.COOLDOWN else Decision.START
     }
 }
 

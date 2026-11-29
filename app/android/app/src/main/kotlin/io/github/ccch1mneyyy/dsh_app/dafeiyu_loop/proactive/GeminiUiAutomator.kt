@@ -42,7 +42,9 @@ enum class GeminiAutoState {
     PASTE_AND_SEND_BRIEF,
     WAIT_REPLY_START,
     CLICK_LIVE_BUTTON,
+    VERIFY_LIVE_ONLINE,
     CLICK_SCREEN_SHARE,
+    CLICK_CAMERA,
     DONE,
     ABORTED,
 }
@@ -53,6 +55,7 @@ sealed interface GeminiAutoAction {
     data class ClickSend(val node: UiNodeSnapshot) : GeminiAutoAction
     data class ClickLive(val node: UiNodeSnapshot) : GeminiAutoAction
     data class ClickScreenShare(val node: UiNodeSnapshot) : GeminiAutoAction
+    data class ClickCamera(val node: UiNodeSnapshot) : GeminiAutoAction
     data class Finish(val reason: String) : GeminiAutoAction
     data class Abort(val reason: String) : GeminiAutoAction
 }
@@ -74,6 +77,12 @@ data class GeminiStepInput(
     val liveClicked: Boolean = false,
     val shareWaitRounds: Int = 0,
     val directLive: Boolean = false,
+    val liveVerifyRounds: Int = 0,
+    val liveSignalOnline: Boolean = false,
+    val liveClickAttempts: Int = 0,
+    val requestCamera: Boolean = false,
+    val cameraWaitRounds: Int = 0,
+    val cameraClicked: Boolean = false,
 )
 
 data class GeminiStepOutput(
@@ -85,6 +94,10 @@ data class GeminiStepOutput(
     val sawGeminiWindow: Boolean = false,
     val liveClicked: Boolean = false,
     val shareWaitRounds: Int = 0,
+    val liveVerifyRounds: Int = 0,
+    val liveClickAttempts: Int = 0,
+    val cameraWaitRounds: Int = 0,
+    val cameraClicked: Boolean = false,
 )
 
 /** 纯 JVM 可测：Gemini 包名、输入框、发送按钮、Live 按钮及回复状态识别规则。 */
@@ -194,6 +207,41 @@ object GeminiNodeMatcher {
         "共享屏幕",
         "屏幕共享",
         "分享屏幕",
+    )
+
+    private val EXCLUDED_CAMERA_TERMS = listOf(
+        "switch camera",
+        "flip camera",
+        "turn off camera",
+        "stop video",
+        "关闭摄像头",
+        "停止视频",
+        "翻转摄像头",
+        "切换摄像头",
+        "前置",
+        "后置",
+    )
+
+    private val CAMERA_EXACT_LABELS = setOf(
+        "camera",
+        "video",
+        "turn on camera",
+        "open camera",
+        "开启摄像头",
+        "打开摄像头",
+        "开启视频",
+        "摄像头",
+        "视频通话",
+    )
+
+    private val CAMERA_PHRASES = listOf(
+        "turn on camera",
+        "open camera",
+        "开启摄像头",
+        "打开摄像头",
+        "开启视频",
+        "video call",
+        "视频通话",
     )
 
     private val REPLY_ACTIVE_MARKERS = listOf(
@@ -367,6 +415,39 @@ object GeminiNodeMatcher {
         return best
     }
 
+    /** 匹配官方 Gemini Live 窗口内部的「开启摄像头 / 视频」按钮（严格排除翻转/关闭摄像头）。 */
+    fun findCameraButton(nodes: List<UiNodeSnapshot>, requireGeminiPackage: Boolean = true): UiNodeSnapshot? {
+        var best: UiNodeSnapshot? = null
+        var bestScore = Int.MIN_VALUE
+        for (n in nodes) {
+            if (!n.isVisibleToUser || !n.isEnabled) continue
+            if (!pkgAllowed(n, requireGeminiPackage)) continue
+            if (n.isEditable || n.className.contains("EditText", ignoreCase = true)) continue
+
+            val t = n.text.trim().lowercase()
+            val d = n.contentDescription.trim().lowercase()
+            val v = n.viewIdResourceName.trim().lowercase()
+            val combined = "$t $d $v"
+            if (EXCLUDED_CAMERA_TERMS.any { combined.contains(it) }) continue
+
+            val exactMatch = t in CAMERA_EXACT_LABELS || d in CAMERA_EXACT_LABELS
+            val phraseMatch = CAMERA_PHRASES.any { t.contains(it) || d.contains(it) }
+            val idMatch = v.contains("video_button") || v.contains("camera_button") || v.contains("live_camera")
+            if (!exactMatch && !phraseMatch && !idMatch) continue
+
+            var score = 0
+            if (n.isClickable) score += 50
+            if (exactMatch) score += 40
+            if (phraseMatch) score += 30
+            if (idMatch) score += 25
+            if (score > bestScore) {
+                bestScore = score
+                best = n
+            }
+        }
+        return best
+    }
+
     fun hasReplyStarted(
         nodes: List<UiNodeSnapshot>,
         brief: String,
@@ -432,13 +513,18 @@ object GeminiAutoStepPolicy {
                 sawGeminiWindow = input.sawGeminiWindow,
                 liveClicked = input.liveClicked,
                 shareWaitRounds = input.shareWaitRounds,
+                liveVerifyRounds = input.liveVerifyRounds,
+                liveClickAttempts = input.liveClickAttempts,
             )
         }
         if (input.emergencyActive) {
             return abort(input, "emergency_active")
         }
+        val livePostClickState = input.state == GeminiAutoState.CLICK_SCREEN_SHARE ||
+            input.state == GeminiAutoState.CLICK_CAMERA ||
+            input.state == GeminiAutoState.VERIFY_LIVE_ONLINE
         if (input.elapsedMs >= MAX_TIMEOUT_MS) {
-            return if (input.state == GeminiAutoState.CLICK_SCREEN_SHARE && input.liveClicked) {
+            return if (livePostClickState && input.liveClicked) {
                 GeminiStepOutput(
                     nextState = GeminiAutoState.DONE,
                     action = GeminiAutoAction.Finish("live_active_no_share_btn"),
@@ -448,13 +534,17 @@ object GeminiAutoStepPolicy {
                     sawGeminiWindow = input.sawGeminiWindow,
                     liveClicked = true,
                     shareWaitRounds = input.shareWaitRounds,
+                    liveVerifyRounds = input.liveVerifyRounds,
+                    liveClickAttempts = input.liveClickAttempts,
+                    cameraWaitRounds = input.cameraWaitRounds,
+                    cameraClicked = input.cameraClicked,
                 )
             } else {
                 abort(input, "timeout")
             }
         }
         if (input.round >= MAX_ROUNDS) {
-            return if (input.state == GeminiAutoState.CLICK_SCREEN_SHARE && input.liveClicked) {
+            return if (livePostClickState && input.liveClicked) {
                 GeminiStepOutput(
                     nextState = GeminiAutoState.DONE,
                     action = GeminiAutoAction.Finish("live_active_no_share_btn"),
@@ -464,6 +554,10 @@ object GeminiAutoStepPolicy {
                     sawGeminiWindow = input.sawGeminiWindow,
                     liveClicked = true,
                     shareWaitRounds = input.shareWaitRounds,
+                    liveVerifyRounds = input.liveVerifyRounds,
+                    liveClickAttempts = input.liveClickAttempts,
+                    cameraWaitRounds = input.cameraWaitRounds,
+                    cameraClicked = input.cameraClicked,
                 )
             } else {
                 abort(input, "max_rounds")
@@ -473,7 +567,7 @@ object GeminiAutoStepPolicy {
         val front = input.frontPackage?.trim().orEmpty()
         val isGemini = GeminiNodeMatcher.isGeminiPackage(front)
         if (input.sawGeminiWindow && front.isNotEmpty() && !isGemini) {
-            return if (input.state == GeminiAutoState.CLICK_SCREEN_SHARE && input.liveClicked) {
+            return if (livePostClickState && input.liveClicked) {
                 GeminiStepOutput(
                     nextState = GeminiAutoState.DONE,
                     action = GeminiAutoAction.Finish("live_active_window_left"),
@@ -483,10 +577,56 @@ object GeminiAutoStepPolicy {
                     sawGeminiWindow = true,
                     liveClicked = true,
                     shareWaitRounds = input.shareWaitRounds,
+                    liveVerifyRounds = input.liveVerifyRounds,
+                    liveClickAttempts = input.liveClickAttempts,
+                    cameraWaitRounds = input.cameraWaitRounds,
+                    cameraClicked = input.cameraClicked,
                 )
             } else {
                 abort(input, "foreground_switched")
             }
+        }
+
+        fun routeAfterLiveConfirmed(
+            finishReason: String,
+            sendClickedVal: Boolean = input.sendClicked,
+            liveVerifyVal: Int = input.liveVerifyRounds,
+        ): GeminiStepOutput = when {
+            input.requestScreenShare -> GeminiStepOutput(
+                nextState = GeminiAutoState.CLICK_SCREEN_SHARE,
+                action = GeminiAutoAction.Wait,
+                briefWritten = input.briefWritten,
+                sendClicked = sendClickedVal,
+                replyWaitRounds = input.replyWaitRounds,
+                sawGeminiWindow = true,
+                liveClicked = true,
+                shareWaitRounds = 0,
+                liveVerifyRounds = liveVerifyVal,
+                liveClickAttempts = input.liveClickAttempts,
+            )
+            input.requestCamera -> GeminiStepOutput(
+                nextState = GeminiAutoState.CLICK_CAMERA,
+                action = GeminiAutoAction.Wait,
+                briefWritten = input.briefWritten,
+                sendClicked = sendClickedVal,
+                replyWaitRounds = input.replyWaitRounds,
+                sawGeminiWindow = true,
+                liveClicked = true,
+                cameraWaitRounds = 0,
+                liveVerifyRounds = liveVerifyVal,
+                liveClickAttempts = input.liveClickAttempts,
+            )
+            else -> GeminiStepOutput(
+                nextState = GeminiAutoState.DONE,
+                action = GeminiAutoAction.Finish(finishReason),
+                briefWritten = input.briefWritten,
+                sendClicked = sendClickedVal,
+                replyWaitRounds = input.replyWaitRounds,
+                sawGeminiWindow = true,
+                liveClicked = finishReason == "verified_live_online" || finishReason == "clicked_live_unverified",
+                liveVerifyRounds = liveVerifyVal,
+                liveClickAttempts = input.liveClickAttempts,
+            )
         }
 
         return when (input.state) {
@@ -509,21 +649,7 @@ object GeminiAutoStepPolicy {
                     )
                 }
                 if (GeminiNodeMatcher.isAlreadyInLiveScreen(input.nodes)) {
-                    return if (input.requestScreenShare) {
-                        GeminiStepOutput(
-                            nextState = GeminiAutoState.CLICK_SCREEN_SHARE,
-                            action = GeminiAutoAction.Wait,
-                            sawGeminiWindow = true,
-                            liveClicked = true,
-                            shareWaitRounds = 0,
-                        )
-                    } else {
-                        GeminiStepOutput(
-                            nextState = GeminiAutoState.DONE,
-                            action = GeminiAutoAction.Finish("already_in_live"),
-                            sawGeminiWindow = true,
-                        )
-                    }
+                    return routeAfterLiveConfirmed("already_in_live")
                 }
                 val next = if (input.directLive || input.brief.isBlank()) {
                     GeminiAutoState.CLICK_LIVE_BUTTON
@@ -614,27 +740,7 @@ object GeminiAutoStepPolicy {
 
             GeminiAutoState.WAIT_REPLY_START -> {
                 if (GeminiNodeMatcher.isAlreadyInLiveScreen(input.nodes)) {
-                    return if (input.requestScreenShare) {
-                        GeminiStepOutput(
-                            nextState = GeminiAutoState.CLICK_SCREEN_SHARE,
-                            action = GeminiAutoAction.Wait,
-                            briefWritten = input.briefWritten,
-                            sendClicked = true,
-                            replyWaitRounds = input.replyWaitRounds,
-                            sawGeminiWindow = true,
-                            liveClicked = true,
-                            shareWaitRounds = 0,
-                        )
-                    } else {
-                        GeminiStepOutput(
-                            nextState = GeminiAutoState.DONE,
-                            action = GeminiAutoAction.Finish("already_in_live"),
-                            briefWritten = input.briefWritten,
-                            sendClicked = true,
-                            replyWaitRounds = input.replyWaitRounds,
-                            sawGeminiWindow = true,
-                        )
-                    }
+                    return routeAfterLiveConfirmed("already_in_live", sendClickedVal = true)
                 }
                 val nextWait = input.replyWaitRounds + 1
                 val replyStarted = GeminiNodeMatcher.hasReplyStarted(input.nodes, input.brief)
@@ -662,33 +768,13 @@ object GeminiAutoStepPolicy {
             }
 
             GeminiAutoState.CLICK_LIVE_BUTTON -> {
-                if (GeminiNodeMatcher.isAlreadyInLiveScreen(input.nodes)) {
-                    return if (input.requestScreenShare) {
-                        GeminiStepOutput(
-                            nextState = GeminiAutoState.CLICK_SCREEN_SHARE,
-                            action = GeminiAutoAction.Wait,
-                            briefWritten = input.briefWritten,
-                            sendClicked = input.sendClicked,
-                            replyWaitRounds = input.replyWaitRounds,
-                            sawGeminiWindow = true,
-                            liveClicked = true,
-                            shareWaitRounds = 0,
-                        )
-                    } else {
-                        GeminiStepOutput(
-                            nextState = GeminiAutoState.DONE,
-                            action = GeminiAutoAction.Finish("already_in_live"),
-                            briefWritten = input.briefWritten,
-                            sendClicked = input.sendClicked,
-                            replyWaitRounds = input.replyWaitRounds,
-                            sawGeminiWindow = true,
-                        )
-                    }
+                if (GeminiNodeMatcher.isAlreadyInLiveScreen(input.nodes) || input.liveSignalOnline) {
+                    return routeAfterLiveConfirmed("already_in_live")
                 }
                 val liveBtn = GeminiNodeMatcher.findLiveButton(input.nodes)
                 if (liveBtn != null) {
                     GeminiStepOutput(
-                        nextState = if (input.requestScreenShare) GeminiAutoState.CLICK_SCREEN_SHARE else GeminiAutoState.DONE,
+                        nextState = GeminiAutoState.VERIFY_LIVE_ONLINE,
                         action = GeminiAutoAction.ClickLive(liveBtn),
                         briefWritten = input.briefWritten,
                         sendClicked = input.sendClicked,
@@ -696,6 +782,8 @@ object GeminiAutoStepPolicy {
                         sawGeminiWindow = true,
                         liveClicked = true,
                         shareWaitRounds = 0,
+                        liveVerifyRounds = 0,
+                        liveClickAttempts = input.liveClickAttempts + 1,
                     )
                 } else {
                     GeminiStepOutput(
@@ -705,6 +793,44 @@ object GeminiAutoStepPolicy {
                         sendClicked = input.sendClicked,
                         replyWaitRounds = input.replyWaitRounds,
                         sawGeminiWindow = true,
+                        liveVerifyRounds = input.liveVerifyRounds,
+                        liveClickAttempts = input.liveClickAttempts,
+                    )
+                }
+            }
+
+            GeminiAutoState.VERIFY_LIVE_ONLINE -> {
+                if (GeminiNodeMatcher.isAlreadyInLiveScreen(input.nodes) || input.liveSignalOnline) {
+                    return routeAfterLiveConfirmed("verified_live_online")
+                }
+                val nextVerify = input.liveVerifyRounds + 1
+                val liveBtn = GeminiNodeMatcher.findLiveButton(input.nodes)
+                if (input.liveVerifyRounds >= 2 && input.liveClickAttempts < 2 && liveBtn != null) {
+                    GeminiStepOutput(
+                        nextState = GeminiAutoState.VERIFY_LIVE_ONLINE,
+                        action = GeminiAutoAction.ClickLive(liveBtn),
+                        briefWritten = input.briefWritten,
+                        sendClicked = input.sendClicked,
+                        replyWaitRounds = input.replyWaitRounds,
+                        sawGeminiWindow = true,
+                        liveClicked = true,
+                        shareWaitRounds = 0,
+                        liveVerifyRounds = 0,
+                        liveClickAttempts = input.liveClickAttempts + 1,
+                    )
+                } else if (nextVerify >= 3) {
+                    routeAfterLiveConfirmed("clicked_live_unverified", liveVerifyVal = nextVerify)
+                } else {
+                    GeminiStepOutput(
+                        nextState = GeminiAutoState.VERIFY_LIVE_ONLINE,
+                        action = GeminiAutoAction.Wait,
+                        briefWritten = input.briefWritten,
+                        sendClicked = input.sendClicked,
+                        replyWaitRounds = input.replyWaitRounds,
+                        sawGeminiWindow = true,
+                        liveClicked = true,
+                        liveVerifyRounds = nextVerify,
+                        liveClickAttempts = input.liveClickAttempts,
                     )
                 }
             }
@@ -750,6 +876,48 @@ object GeminiAutoStepPolicy {
                 }
             }
 
+            GeminiAutoState.CLICK_CAMERA -> {
+                val cameraBtn = GeminiNodeMatcher.findCameraButton(input.nodes)
+                if (cameraBtn != null) {
+                    GeminiStepOutput(
+                        nextState = GeminiAutoState.DONE,
+                        action = GeminiAutoAction.ClickCamera(cameraBtn),
+                        briefWritten = input.briefWritten,
+                        sendClicked = input.sendClicked,
+                        replyWaitRounds = input.replyWaitRounds,
+                        sawGeminiWindow = true,
+                        liveClicked = true,
+                        cameraWaitRounds = input.cameraWaitRounds,
+                        cameraClicked = true,
+                    )
+                } else {
+                    val nextCamWait = input.cameraWaitRounds + 1
+                    if (nextCamWait >= MAX_SHARE_WAIT_ROUNDS) {
+                        GeminiStepOutput(
+                            nextState = GeminiAutoState.DONE,
+                            action = GeminiAutoAction.Finish("live_active_no_camera_btn"),
+                            briefWritten = input.briefWritten,
+                            sendClicked = input.sendClicked,
+                            replyWaitRounds = input.replyWaitRounds,
+                            sawGeminiWindow = true,
+                            liveClicked = true,
+                            cameraWaitRounds = nextCamWait,
+                        )
+                    } else {
+                        GeminiStepOutput(
+                            nextState = GeminiAutoState.CLICK_CAMERA,
+                            action = GeminiAutoAction.Wait,
+                            briefWritten = input.briefWritten,
+                            sendClicked = input.sendClicked,
+                            replyWaitRounds = input.replyWaitRounds,
+                            sawGeminiWindow = true,
+                            liveClicked = true,
+                            cameraWaitRounds = nextCamWait,
+                        )
+                    }
+                }
+            }
+
             GeminiAutoState.DONE, GeminiAutoState.ABORTED -> abort(input, "unreachable")
         }
     }
@@ -763,6 +931,10 @@ object GeminiAutoStepPolicy {
         sawGeminiWindow = input.sawGeminiWindow,
         liveClicked = input.liveClicked,
         shareWaitRounds = input.shareWaitRounds,
+        liveVerifyRounds = input.liveVerifyRounds,
+        liveClickAttempts = input.liveClickAttempts,
+        cameraWaitRounds = input.cameraWaitRounds,
+        cameraClicked = input.cameraClicked,
     )
 }
 
@@ -794,12 +966,13 @@ object GeminiUiAutomator {
         app: Context,
         brief: String,
         requestScreenShare: Boolean = false,
+        requestCamera: Boolean = false,
         directLive: Boolean = false,
         onResult: ((ok: Boolean, reason: String) -> Unit)? = null,
     ) {
         val appCtx = app.applicationContext ?: app
         val startTask = Runnable {
-            startOnMain(appCtx, brief, requestScreenShare, directLive, onResult)
+            startOnMain(appCtx, brief, requestScreenShare, requestCamera, directLive, onResult)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             startTask.run()
@@ -812,6 +985,7 @@ object GeminiUiAutomator {
         app: Context,
         brief: String,
         requestScreenShare: Boolean,
+        requestCamera: Boolean,
         directLive: Boolean,
         onResult: ((ok: Boolean, reason: String) -> Unit)?,
     ) {
@@ -826,6 +1000,10 @@ object GeminiUiAutomator {
         var sawGeminiWindow = false
         var liveClicked = false
         var shareWaitRounds = 0
+        var liveVerifyRounds = 0
+        var liveClickAttempts = 0
+        var cameraWaitRounds = 0
+        var cameraClicked = false
 
         fun finishRun(ok: Boolean, reason: String) {
             if (token != activeToken) return
@@ -854,6 +1032,9 @@ object GeminiUiAutomator {
                 val captured = captureWindowNodes(service)
                 try {
                     val elapsed = SystemClock.elapsedRealtime() - startElapsed
+                    val liveSignalOnline = runCatching {
+                        LiveSignalMonitor.probe(app, captured.frontPackage, null).voiceLiveActive
+                    }.getOrDefault(false)
                     val out = GeminiAutoStepPolicy.decide(
                         GeminiStepInput(
                             state = state,
@@ -872,6 +1053,12 @@ object GeminiUiAutomator {
                             liveClicked = liveClicked,
                             shareWaitRounds = shareWaitRounds,
                             directLive = directLive,
+                            liveVerifyRounds = liveVerifyRounds,
+                            liveSignalOnline = liveSignalOnline,
+                            liveClickAttempts = liveClickAttempts,
+                            requestCamera = requestCamera,
+                            cameraWaitRounds = cameraWaitRounds,
+                            cameraClicked = cameraClicked,
                         ),
                     )
                     round++
@@ -882,6 +1069,10 @@ object GeminiUiAutomator {
                     val nextSawGemini = out.sawGeminiWindow
                     var nextLiveClicked = out.liveClicked
                     var nextShareWait = out.shareWaitRounds
+                    var nextLiveVerifyRounds = out.liveVerifyRounds
+                    val nextLiveClickAttempts = out.liveClickAttempts
+                    val nextCameraWait = out.cameraWaitRounds
+                    var nextCameraClicked = out.cameraClicked
 
                     when (val act = out.action) {
                         is GeminiAutoAction.Wait -> Unit
@@ -915,6 +1106,7 @@ object GeminiUiAutomator {
                                 }
                                 nextLiveClicked = true
                                 nextShareWait = 0
+                                nextLiveVerifyRounds = 0
                             } else {
                                 // 没点中则留在 CLICK_LIVE_BUTTON 继续尝试直到超时
                                 nextState = GeminiAutoState.CLICK_LIVE_BUTTON
@@ -939,6 +1131,19 @@ object GeminiUiAutomator {
                                 nextState = GeminiAutoState.CLICK_SCREEN_SHARE
                             }
                         }
+                        is GeminiAutoAction.ClickCamera -> {
+                            val node = captured.nativeNodes[act.node.id]
+                            val clicked = node != null &&
+                                GeminiNodeMatcher.isGeminiPackage(captured.frontPackage) &&
+                                clickNodeOrAncestor(node)
+                            if (clicked) {
+                                finishRun(true, "clicked_camera")
+                                return
+                            } else {
+                                nextState = GeminiAutoState.CLICK_CAMERA
+                                nextCameraClicked = false
+                            }
+                        }
                         is GeminiAutoAction.Finish -> {
                             finishRun(true, act.reason)
                             return
@@ -956,6 +1161,10 @@ object GeminiUiAutomator {
                     sawGeminiWindow = nextSawGemini
                     liveClicked = nextLiveClicked
                     shareWaitRounds = nextShareWait
+                    liveVerifyRounds = nextLiveVerifyRounds
+                    liveClickAttempts = nextLiveClickAttempts
+                    cameraWaitRounds = nextCameraWait
+                    cameraClicked = nextCameraClicked
 
                     val nextDelay = when (out.action) {
                         is GeminiAutoAction.PasteBrief -> 350L

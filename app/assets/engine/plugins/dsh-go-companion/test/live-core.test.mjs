@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { apply, setStatePin } from '../lib/index.js'
-import { LIVE_CORE_DEFAULTS, LIVE_DICE_FACES, buildLiveCoreAtlas, buildLiveCoreBrief, buildSisterFeed, evaluateLiveCore, formatLiveCoreHistory } from '../lib/live_core.js'
+import { LIVE_CORE_DEFAULTS, LIVE_DICE_FACES, buildLiveCoreAtlas, buildLiveCoreBrief, buildSisterFeed, evaluateLiveCore, formatLiveCoreHistory, isLiveSignalsSatisfied, trackLiveContinuity } from '../lib/live_core.js'
 
 const TZ = 'Asia/Shanghai'
 const SIS = 'session-sis'
@@ -549,7 +549,173 @@ test('LiveCore-10: alwaysOnLive 严守下在 Gemini 文字页掉出语音超 15s
     },
   })
   assert.equal(droppedInText.triggered, true)
-  assert.equal(droppedInText.reason, 'live_early_bailout')
+  assert.equal(droppedInText.reason, 'live_dropped_to_text')
   assert.equal(droppedInText.directLive, true)
   assert.equal(droppedInText.payload.directLive, true)
+})
+
+test('LiveCore-11: v6Context 固执申报与 5m 知识锚点作为第一优先级灌入 Live 简报与口令', () => {
+  const now = Date.UTC(2026, 10, 28, 1, 30, 0)
+  const ev = evaluateLiveCore({
+    now,
+    state: {
+      enabled: true,
+      alwaysOnLive: true,
+      keeperStrict: true,
+      lastVoiceActiveAt: now - 20_000,
+      lastVoiceDropHandledAt: 0,
+      lastIgniteAt: now - 30_000,
+      receiptSinceLastLive: false,
+    },
+    inGemini: true,
+    phone: {
+      app: 'com.google.android.apps.bard',
+      label: 'Gemini',
+      minutes: 1,
+      screenOn: true,
+      geminiVoiceActive: false,
+      lastLiveDurationSec: 25,
+    },
+    v6Context: {
+      activeDeclaration: {
+        category: '刷题',
+        task: '粉笔资料分析混合增长率15题',
+        blocker: '总忘记偏向基期量大的一方',
+      },
+      cadence: {
+        active: true,
+        round: 2,
+        target: '资料分析混合增长率15题',
+        knowledgeAnchor: {
+          claim: '混合增长率居中但不正中，更靠近基期权重更大的一端。',
+          question: '不看原文说出混合增长率偏向哪一端？',
+        },
+      },
+      recentStaging: [{ text: '昨天卡在两期比重差值正负号判断' }],
+    },
+  })
+  assert.equal(ev.triggered, true)
+  assert.match(ev.brief, /当下已申报靶子与 5m 知识锚点（第一优先级）/)
+  assert.match(ev.brief, /粉笔资料分析混合增长率15题/)
+  assert.match(ev.brief, /混合增长率居中但不正中/)
+  assert.match(ev.voiceLine, /粉笔资料分析混合增长率15题/)
+})
+
+test('LiveCore-12: trackLiveContinuity 累计连麦时长与掉出计数 + planModalityStrict 在 Gemini 文字页强抓 live_dropped_to_text', () => {
+  const t0 = Date.UTC(2026, 10, 28, 2, 0, 0)
+  const day = '2026-11-28'
+  const c1 = trackLiveContinuity({ alwaysOnLive: false, liveContinuousDay: day }, { now: t0, day, liveOnlineNow: true })
+  assert.ok(c1.liveStreakStartedAt > 0)
+  const c2 = trackLiveContinuity(c1, { now: t0 + 180_000, day, liveOnlineNow: true })
+  assert.equal(c2.liveContinuousSec, 180)
+  assert.equal(c2.liveLongestSecToday, 180)
+  const c3 = trackLiveContinuity({ ...c2, lastVoiceActiveAt: t0 + 180_000 }, { now: t0 + 220_000, day, liveOnlineNow: false, graceMs: 25_000 })
+  assert.equal(c3.liveContinuousSec, 0)
+  assert.equal(c3.liveLongestSecToday, 180)
+  assert.equal(c3.liveDropCountToday, 1)
+
+  const ev = evaluateLiveCore({
+    now: t0 + 240_000,
+    planModalityStrict: true,
+    state: {
+      enabled: true,
+      alwaysOnLive: false,
+      keeperStrict: true,
+      lastVoiceActiveAt: t0 + 180_000,
+      lastVoiceDropHandledAt: 0,
+      lastIgniteAt: t0,
+      receiptSinceLastLive: false,
+      textGraceUntil: 0,
+    },
+    inGemini: true,
+    phone: {
+      app: 'com.google.android.apps.bard',
+      label: 'Gemini',
+      minutes: 2,
+      screenOn: true,
+      geminiVoiceActive: false,
+      lastLiveDurationSec: 180,
+    },
+  })
+  assert.equal(ev.triggered, true)
+  assert.equal(ev.reason, 'live_dropped_to_text')
+  assert.equal(ev.urgent, true)
+  assert.equal(ev.directLive, true)
+})
+
+test('LiveCore-13: isLiveSignalsSatisfied 与 liveCheckMode(screen_share_required / camera_required) 强抓与缺画面强制拉回', () => {
+  const voiceOnly = {
+    voiceLiveActive: true,
+    liveOnline: true,
+    screenShareActive: false,
+    cameraLiveActive: false,
+  }
+  assert.equal(isLiveSignalsSatisfied(voiceOnly, 'any_live').online, true)
+  const missingScreen = isLiveSignalsSatisfied(voiceOnly, 'screen_share_required')
+  assert.equal(missingScreen.online, false)
+  assert.equal(missingScreen.voiceOnlyMissingVisual, true)
+
+  const withScreen = isLiveSignalsSatisfied({ ...voiceOnly, screenCastNotifActive: true }, 'screen_share_required')
+  assert.equal(withScreen.online, true)
+  assert.equal(withScreen.voiceOnlyMissingVisual, false)
+
+  const now = Date.UTC(2026, 10, 28, 3, 0, 0)
+  const ev = evaluateLiveCore({
+    now,
+    state: {
+      enabled: true,
+      alwaysOnLive: true,
+      keeperStrict: true,
+      liveCheckMode: 'camera_required',
+      wantCamera: true,
+      lastVoiceActiveAt: now - 30_000,
+    },
+    inGemini: true,
+    phone: {
+      app: 'com.google.android.apps.bard',
+      label: 'Gemini',
+      screenOn: true,
+      geminiVoiceActive: true,
+      liveSignals: voiceOnly,
+    },
+  })
+  assert.equal(ev.triggered, true)
+  assert.equal(ev.reason, 'live_missing_visual')
+  assert.equal(ev.requestCamera, true)
+})
+
+test('LiveCore-14: Shizuku 内核实名、静音挂机拦截与 FGS+流量心跳三级兜底', () => {
+  // Shizuku 内核实名确认：仅有旧通知但内核占麦/录屏/摄像头全 false -> 判离线且标记 suspect
+  const mutedRes = isLiveSignalsSatisfied({
+    shizukuKernelAvailable: true,
+    kernelMicRunning: false,
+    kernelCameraRunning: false,
+    kernelScreenRunning: false,
+    geminiNotifActive: true,
+    liveMutedOrIdleSuspect: true,
+    probeTier: 'kernel_shizuku',
+  }, 'any_live')
+  assert.equal(mutedRes.online, false)
+  assert.equal(mutedRes.liveMutedOrIdleSuspect, true)
+  assert.equal(mutedRes.probeTier, 'kernel_shizuku')
+
+  // Shizuku 内核确认 PROJECT_MEDIA running -> 直接过 screen_share_required
+  const kernelScreen = isLiveSignalsSatisfied({
+    shizukuKernelAvailable: true,
+    kernelScreenRunning: true,
+    probeTier: 'kernel_shizuku',
+  }, 'screen_share_required')
+  assert.equal(kernelScreen.online, true)
+  assert.equal(kernelScreen.screenShare, true)
+
+  // 无 Shizuku 时靠 FGS 实名 + 流量心跳判定在线
+  const fgsFallback = isLiveSignalsSatisfied({
+    shizukuKernelAvailable: false,
+    geminiFgsActive: true,
+    geminiNetActive: true,
+    probeTier: 'fgs_traffic',
+  }, 'any_live')
+  assert.equal(fgsFallback.online, true)
+  assert.equal(fgsFallback.probeTier, 'fgs_traffic')
+  assert.equal(fgsFallback.liveMutedOrIdleSuspect, false)
 })

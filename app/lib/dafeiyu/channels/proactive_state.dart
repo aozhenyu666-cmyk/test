@@ -965,6 +965,25 @@ class ProactiveChannel {
     }
   }
 
+  /// 一键 / 自动轻自检自愈：拉起被系统停掉的引擎、自愈无障碍并唤醒看门狗。
+  Future<Map<String, dynamic>?> runAutoSelfCheck({
+    bool heal = true,
+    bool forceEngine = false,
+    String source = 'flutter',
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('runAutoSelfCheck', {
+        'heal': heal,
+        'forceEngine': forceEngine,
+        'source': source,
+      });
+      if (raw is! Map) return null;
+      return {for (final e in raw.entries) if (e.key is String) e.key as String: e.value};
+    } on Exception {
+      return null;
+    }
+  }
+
   /// Gemini 桥：手机引擎主动同步到电脑上的桥（Gemini 的自定义应用 / MCP）。
   Future<Map<String, dynamic>?> bridgeOp(Map<String, Object?> body) async {
     try {
@@ -1100,6 +1119,24 @@ class ProactiveChannel {
   Future<bool> launchApp(String packageName) async {
     try {
       return await _methods.invokeMethod<bool>('launchApp', {'packageName': packageName}) ?? false;
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// 一键唤醒官方 Gemini Live，可选自动点进共享屏幕或摄像头。
+  Future<bool> launchGeminiLive({
+    bool requestScreenShare = false,
+    bool requestCamera = false,
+    String topic = '',
+  }) async {
+    try {
+      return await _methods.invokeMethod<bool>('launchGeminiLive', {
+            'requestScreenShare': requestScreenShare,
+            'requestCamera': requestCamera,
+            'topic': topic,
+          }) ??
+          false;
     } on Exception {
       return false;
     }

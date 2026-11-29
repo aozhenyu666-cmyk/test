@@ -362,6 +362,19 @@ class _WanshimingPageState extends State<WanshimingPage> with SingleTickerProvid
     echoCtrl.dispose();
   }
 
+  Future<void> _exportObsidian() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final res = await _channel.v6Op({'action': 'wanshiming_export_kb'}).catchError((_) => null);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _statusMsg = res?['ok'] == true
+          ? '✓ 已同步 ${res?['count'] ?? _steles.length} 颗星点至 Obsidian（万世铭_长期路径星图.md）'
+          : '导出失败：${res?['error'] ?? '未连接引擎或未配置知识库目录'}';
+    });
+  }
+
   Future<void> _deleteNode(Map<String, dynamic> node) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -427,6 +440,12 @@ class _WanshimingPageState extends State<WanshimingPage> with SingleTickerProvid
             ],
           ),
           actions: [
+            IconButton(
+              key: const ValueKey('wsm-export-kb-btn'),
+              tooltip: '一键导出 Obsidian 长卷',
+              onPressed: _busy ? null : () => unawaited(_exportObsidian()),
+              icon: const Icon(Icons.upload_file_outlined, color: _accent, size: 20),
+            ),
             Padding(
               padding: const EdgeInsets.only(right: 10),
               child: FilledButton.icon(
@@ -480,81 +499,109 @@ class _WanshimingPageState extends State<WanshimingPage> with SingleTickerProvid
     );
   }
 
+  List<Offset> _computeChipOrigins(List<Offset> positions, Size size) {
+    final out = List<Offset>.filled(positions.length, Offset.zero);
+    final sideOrder = <bool, List<int>>{true: [], false: []};
+    for (var i = 0; i < positions.length; i++) {
+      final pos = positions[i];
+      final rightSide = pos.dx < size.width * 0.56;
+      final left = (rightSide ? (pos.dx + 16).clamp(8.0, math.max(8.0, size.width - 160)) : math.max(8.0, pos.dx - 164)).toDouble();
+      final top = (pos.dy - 14).clamp(8.0, math.max(8.0, size.height - 34)).toDouble();
+      out[i] = Offset(left, top);
+      sideOrder[rightSide]!.add(i);
+    }
+    for (final indices in sideOrder.values) {
+      indices.sort((a, b) => out[a].dy.compareTo(out[b].dy));
+      double minNextTop = 8.0;
+      for (final idx in indices) {
+        final adjustedTop = math.max(out[idx].dy, minNextTop).clamp(8.0, math.max(8.0, size.height - 34)).toDouble();
+        out[idx] = Offset(out[idx].dx, adjustedTop);
+        minNextTop = adjustedTop + 32.0;
+      }
+    }
+    return out;
+  }
+
   Widget _buildConstellationCanvas(int focusIdx, Set<int> neighbors) {
+    final canvasHeight = math.max(290.0, _steles.length * 64.0).clamp(290.0, 520.0);
     return Container(
       key: const ValueKey('wsm-star-map'),
-      height: 290,
+      height: canvasHeight,
       decoration: BoxDecoration(
         color: _surface,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: _border),
       ),
       clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(
-        builder: (ctx, constraints) {
-          final size = Size(constraints.maxWidth, constraints.maxHeight);
-          final positions = _computeStarPositions(size);
+      child: InteractiveViewer(
+        minScale: 0.85,
+        maxScale: 2.2,
+        boundaryMargin: const EdgeInsets.all(24),
+        child: LayoutBuilder(
+          builder: (ctx, constraints) {
+            final size = Size(constraints.maxWidth, constraints.maxHeight);
+            final positions = _computeStarPositions(size);
+            final chipOrigins = _computeChipOrigins(positions, size);
 
-          return MouseRegion(
-            onHover: (e) => setState(() => _hoverNorm = Offset(
-              (e.localPosition.dx / size.width).clamp(0.0, 1.0),
-              (e.localPosition.dy / size.height).clamp(0.0, 1.0),
-            )),
-            onExit: (_) => setState(() => _hoverNorm = null),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanUpdate: (d) => setState(() => _hoverNorm = Offset(
-                (d.localPosition.dx / size.width).clamp(0.0, 1.0),
-                (d.localPosition.dy / size.height).clamp(0.0, 1.0),
+            return MouseRegion(
+              onHover: (e) => setState(() => _hoverNorm = Offset(
+                (e.localPosition.dx / size.width).clamp(0.0, 1.0),
+                (e.localPosition.dy / size.height).clamp(0.0, 1.0),
               )),
-              onPanEnd: (_) => setState(() => _hoverNorm = null),
-              onTapUp: (d) {
-                if (positions.isEmpty) return;
-                int? hit;
-                double bestD2 = 52 * 52;
-                for (var i = 0; i < positions.length; i++) {
-                  final d2 = (positions[i] - d.localPosition).distanceSquared;
-                  if (d2 < bestD2) {
-                    bestD2 = d2;
-                    hit = i;
+              onExit: (_) => setState(() => _hoverNorm = null),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanUpdate: (d) => setState(() => _hoverNorm = Offset(
+                  (d.localPosition.dx / size.width).clamp(0.0, 1.0),
+                  (d.localPosition.dy / size.height).clamp(0.0, 1.0),
+                )),
+                onPanEnd: (_) => setState(() => _hoverNorm = null),
+                onTapUp: (d) {
+                  if (positions.isEmpty) return;
+                  int? hit;
+                  double bestD2 = 52 * 52;
+                  for (var i = 0; i < positions.length; i++) {
+                    final d2 = (positions[i] - d.localPosition).distanceSquared;
+                    if (d2 < bestD2) {
+                      bestD2 = d2;
+                      hit = i;
+                    }
                   }
-                }
-                if (hit != null) _selectIndex(hit);
-              },
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: AnimatedBuilder(
-                      animation: _pulseCtrl,
-                      builder: (_, _) => CustomPaint(
-                        painter: _LuminousStarMapPainter(
-                          steles: _steles,
-                          positions: positions,
-                          focusIdx: focusIdx,
-                          neighbors: neighbors,
-                          hoverNorm: _hoverNorm,
-                          phase: _pulseCtrl.value * math.pi * 2,
+                  if (hit != null) _selectIndex(hit);
+                },
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: AnimatedBuilder(
+                        animation: _pulseCtrl,
+                        builder: (_, _) => CustomPaint(
+                          painter: _LuminousStarMapPainter(
+                            steles: _steles,
+                            positions: positions,
+                            focusIdx: focusIdx,
+                            neighbors: neighbors,
+                            hoverNorm: _hoverNorm,
+                            phase: _pulseCtrl.value * math.pi * 2,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  // 清晰可读的粗体星标锚点（点击任意标牌同样聚焦该星与周边节点）
-                  for (var i = 0; i < positions.length; i++)
-                    _buildStarLabelChip(i, positions[i], size, i == focusIdx, neighbors.contains(i)),
-                ],
+                    for (var i = 0; i < positions.length; i++)
+                      _buildStarLabelChip(i, chipOrigins[i], i == focusIdx, neighbors.contains(i)),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
 
-  Widget _buildStarLabelChip(int idx, Offset pos, Size size, bool isFocus, bool isNeighbor) {
+  Widget _buildStarLabelChip(int idx, Offset origin, bool isFocus, bool isNeighbor) {
     final s = _steles[idx];
-    final rightSide = pos.dx < size.width * 0.56;
-    final left = rightSide ? pos.dx + 16 : math.max(8.0, pos.dx - 164);
-    final top = (pos.dy - 14).clamp(8.0, size.height - 34);
+    final left = origin.dx;
+    final top = origin.dy;
     final dimmed = !isFocus && !isNeighbor;
 
     return Positioned(

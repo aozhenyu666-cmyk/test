@@ -13,6 +13,7 @@ import '../channels/proactive_state.dart';
 import 'bank_manager_page.dart';
 import 'covenant_page.dart';
 import 'gemini_bridge_page.dart';
+import 'live_core_atlas_page.dart';
 import 'proactive_page.dart';
 import 'review_page.dart';
 import 'seal_page.dart';
@@ -48,6 +49,8 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
   Map<String, dynamic>? _health;
   GuardianPairingStatus? _guardian;
   bool _loading = true;
+  bool _healing = false;
+  bool _autoHealTried = false;
 
   @override
   void initState() {
@@ -72,12 +75,35 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
     unawaited(_loadGuardian());
     final r = await Future.wait<Object?>([_channel.status(), _channel.healthStatus()]);
     if (!mounted) return;
+    final st = r[0] as ProactiveStatus?;
+    final h = r[1];
+    final parsedHealth = h is Map<String, dynamic> && h['ok'] == true ? h : null;
     setState(() {
       _loading = false;
-      _status = r[0] as ProactiveStatus?;
-      final h = r[1];
-      _health = h is Map<String, dynamic> && h['ok'] == true ? h : null;
+      _status = st;
+      _health = parsedHealth;
     });
+    if (!_autoHealTried && (parsedHealth == null || st?.capabilities['a11y'] == false)) {
+      _autoHealTried = true;
+      unawaited(_channel.runAutoSelfCheck(heal: true, source: 'health_open').catchError((_) => null));
+    }
+  }
+
+  Future<void> _runAutoHeal({bool forceEngine = false}) async {
+    if (_healing) return;
+    setState(() => _healing = true);
+    Map<String, dynamic>? res;
+    try {
+      res = await _channel.runAutoSelfCheck(heal: true, forceEngine: forceEngine, source: 'health_page');
+      unawaited(_channel.tickNow().catchError((_) => false));
+      await _load();
+    } finally {
+      if (mounted) setState(() => _healing = false);
+    }
+    if (!mounted) return;
+    final healed = res?['healed'] is List ? [for (final x in res!['healed'] as List) '$x'] : const <String>[];
+    final msg = healed.isNotEmpty ? '自愈完成：${healed.join('、')}' : '已完成自检与对表刷新';
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
   }
 
   Future<void> _loadGuardian() async {
@@ -100,6 +126,8 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
     switch (fix) {
       case 'capabilities':
         await _channel.openCapability('a11y');
+      case 'notificationListener':
+        await _channel.openCapability('notificationListener');
       case 'lock-shadow':
         final ok = await showDialog<bool>(
           context: context,
@@ -128,6 +156,8 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
         await _go(CovenantPage(channel: _channel));
       case 'bridge':
         await _go(GeminiBridgePage(channel: _channel));
+      case 'live_core':
+        await _go(LiveCoreAtlasPage(channel: _channel));
     }
   }
 
@@ -177,6 +207,16 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
           title: '手机',
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
           children: [
+            ListPageRow(
+              key: const ValueKey('health-auto-heal-btn'),
+              icon: AppIcons.automation,
+              iconColor: colors.info,
+              title: '一键自动体检并修复',
+              subtitle: _healing ? '正在自检并拉起引擎/无障碍…' : '拉起已停引擎、自愈无障碍并刷新对表',
+              subtitleMaxLines: 2,
+              chevron: true,
+              onTap: _healing ? null : () => unawaited(_runAutoHeal(forceEngine: true)),
+            ),
             for (final c in kPhoneChecks)
               if (caps.containsKey(c.$1))
                 ListPageRow(
@@ -187,8 +227,12 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
                   subtitle: caps[c.$1] == true ? null : c.$3,
                   subtitleMaxLines: 2,
                   badge: StatusChip(tone: caps[c.$1] == true ? StatusTone.ok : StatusTone.error, label: caps[c.$1] == true ? '正常' : '断了'),
-                  chevron: caps[c.$1] != true && c.$1 != 'keeper',
-                  onTap: caps[c.$1] != true && c.$1 != 'keeper' ? () => unawaited(_channel.openCapability(c.$1)) : null,
+                  chevron: caps[c.$1] != true,
+                  onTap: caps[c.$1] != true
+                      ? () => c.$1 == 'keeper'
+                          ? unawaited(_runAutoHeal(forceEngine: true))
+                          : unawaited(_channel.openCapability(c.$1))
+                      : null,
                 ),
             ListPageRow(
               key: const ValueKey('health-autostart'),

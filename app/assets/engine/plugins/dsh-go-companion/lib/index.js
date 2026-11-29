@@ -120,7 +120,7 @@ import { createPresetRuntime } from './presetwire.js'
 // 行为大脑第一版（K1 记录 / K2 发现 / K3 模式卡）与法典视图。
 import { createBrainRuntime } from './brainwire.js'
 import { buildCodex } from './codex.js'
-import { classify as classifyAnswer } from './reply.js'
+import { classify as classifyAnswer, mechanicalPerfunctoryGate } from './reply.js'
 import { JUDGE_FILE, SELF_FILE, appendDiceThought, appendVerdictDaily, buildHandoffPacket, collectVaultMemoryFacts, ensureStarterVaultFiles, kbDir, kbWrite, knowledgeBlocks, knowledgeLines, longPlanDigest, scanUnfinished, syncVerdicts, vaultRecentNotes, vaultSearch, vaultPick } from './notes.js'
 import { rollDiceCard } from './six_dice.js'
 import { MORNING_CAP_MS, NIGHT_LOCK_TO, REVIEW_CAP_MS, ROLL_MS, absentAnchors, closeGate, localMinute, rhythmLines, trackRhythm } from './rhythm.js'
@@ -272,7 +272,17 @@ import { classifyApp, isDualUseApp, isPureGame, resolveAppNames } from './app_re
 import { evalBehaviorRadar } from './behavior_radar.js'
 import { cleanBankUnlockState } from './bank_unlock.js'
 import { SUPER_SPARK_DEFAULTS, generateSuperSpark } from './super_spark.js'
-import { LIVE_CORE_DEFAULTS, buildLiveCoreAtlas, buildLiveCoreBrief, buildSisterFeed, evaluateLiveCore, formatLiveCoreHistory } from './live_core.js'
+import {
+  LIVE_CHECK_MODES,
+  LIVE_CORE_DEFAULTS,
+  buildLiveCoreAtlas,
+  buildLiveCoreBrief,
+  buildSisterFeed,
+  evaluateLiveCore,
+  formatLiveCoreHistory,
+  isLiveSignalsSatisfied,
+  trackLiveContinuity,
+} from './live_core.js'
 import { routeHybridMemory } from './memory_router.js'
 import {
   addStagingEntry as v6AddStagingEntry,
@@ -280,25 +290,40 @@ import {
   buildFlawChallenge as v6BuildFlawChallenge,
   buildInterrogationPrompt as v6BuildInterrogationPrompt,
   buildNineGrid as v6BuildNineGrid,
+  buildPlanModalitySpec as v6BuildPlanModalitySpec,
+  buildUnifiedModeSummary as v6BuildUnifiedModeSummary,
+  compileUnifiedSchedule as v6CompileUnifiedSchedule,
+  completeRoutine as v6CompleteRoutine,
   computePoolTelemetry as v6ComputePoolTelemetry,
   declareCurrentActivity as v6DeclareCurrentActivity,
+  deleteRoutine as v6DeleteRoutine,
+  deleteSchedulerRule as v6DeleteSchedulerRule,
   deleteStele as v6DeleteStele,
   deleteStagingEntry as v6DeleteStagingEntry,
+  evaluateSchedulerRules as v6EvaluateSchedulerRules,
   evaluateStubbornGate as v6EvaluateStubbornGate,
   evaluateWindowMode as v6EvaluateWindowMode,
   harvestKnowledgeSources as v6HarvestKnowledgeSources,
   ingestClipboardOrText as v6IngestClipboardOrText,
+  ingestStudyMaterial as v6IngestStudyMaterial,
   loadV6State,
+  drawStudyCard as v6DrawStudyCard,
   normalizeFramework as v6NormalizeFramework,
   promoteStagingEntry as v6PromoteStagingEntry,
   recordMicroQuizAnswer as v6RecordMicroQuizAnswer,
+  resolveModalityPresetPatch as v6ResolveModalityPresetPatch,
   rollNineGridTrigger as v6RollNineGridTrigger,
   sampleKnowledgeItems as v6SampleKnowledgeItems,
   startCadence as v6StartCadence,
   stopCadence as v6StopCadence,
   submitCadenceDelivery as v6SubmitCadenceDelivery,
+  submitStudyCardAnswer as v6SubmitStudyCardAnswer,
   sweepForgetting as v6SweepForgetting,
   tickCadence as v6TickCadence,
+  toggleRoutine as v6ToggleRoutine,
+  toggleSchedulerRule as v6ToggleSchedulerRule,
+  upsertRoutine as v6UpsertRoutine,
+  upsertSchedulerRule as v6UpsertSchedulerRule,
   upsertStele as v6UpsertStele,
   verifyFlawAnswer as v6VerifyFlawAnswer,
 } from './v6_engine.js'
@@ -441,13 +466,13 @@ export function apply(ctx) {
     const fun = Math.max(0, Math.round(Number(pc.entertainmentMinutes) || 0))
     return `PC:${app} 专注${focus}m${fun > 0 ? ' 娱乐' + fun + 'm' : ''}`
   }
-  const matchActiveLorebook = (role, mainStateId, now = Date.now()) => {
+  const matchActiveLorebookItems = (role, mainStateId, now = Date.now()) => {
     const db = openMemoryDb(memoryPath())
-    if (!db) return ''
+    if (!db) return []
     try {
       const sid = role === 'strategist' ? config.strategistSessionId : config.sessionId
       const facts = loadLorebookFacts(db, { sessionId: sid })
-      if (!facts.length) return ''
+      if (!facts.length) return []
       const sceneTags = [
         'state:' + String(mainStateId || 'standby'),
         live?.department ? 'dept:' + String(live.department) : '',
@@ -464,11 +489,19 @@ export function apply(ctx) {
         query,
         historyText: recentTexts.join('\n'),
         sceneTags,
-        limit: 3,
+        limit: 4,
       }, now)
-      return (res.items || []).map((f) => '- ' + String(f.text || '').slice(0, 140)).join('\n')
+      return (res.items || []).map((f) => ({
+        id: f.id || `lore-${Math.random().toString(36).slice(2, 6)}`,
+        text: String(f.text || '').slice(0, 140),
+        kind: 'lorebook',
+        importance: Number(f.importance) || 3,
+        pinned: Number(f.pinned) === 1 || f.pinned === true,
+        at: Number(f.updatedAt || f.updated_at || now),
+        tags: Array.isArray(f.tags) ? f.tags : [],
+      })).filter((x) => x.text)
     } catch {
-      return ''
+      return []
     } finally {
       try {
         db.close()
@@ -477,6 +510,8 @@ export function apply(ctx) {
       }
     }
   }
+  const matchActiveLorebook = (role, mainStateId, now = Date.now()) =>
+    matchActiveLorebookItems(role, mainStateId, now).slice(0, 3).map((f) => '- ' + f.text).join('\n')
   // 预判账本：模型只写 claim，verdict 由墙的遥测填（predict.js 里 settle 是唯一出口）。
   const loadPredict = () => cleanLedger(readState(stateFile('predict.json'), null))
   const savePredict = (p) => writeJson(stateFile('predict.json'), p)
@@ -5871,6 +5906,15 @@ export function apply(ctx) {
     const tz = zoneOr(config.timeZone)
     const thought = String(input?.thought || input?.text || '').replace(/\s+/g, ' ').trim().slice(0, 300)
     if (!thought) return { v: 1, ok: false, error: { code: 'empty', message: 'thought is empty' } }
+    const gate = mechanicalPerfunctoryGate(thought, {
+      mode: 'dice',
+      prompt: String(input?.ask || ''),
+      minChars: 8,
+    })
+    if (!gate.ok) {
+      record({ state: 'dice-thought-rejected', at: now, code: gate.code, text: thought.slice(0, 80) })
+      return { v: 1, ok: false, rejected: true, error: { code: gate.code, message: gate.why, hint: gate.hint } }
+    }
     const dice = Number(input?.dice) || lastRolledDice || 1
     const name = String(input?.name || '').trim()
     const appLabel = String(input?.appLabel || lastPhone?.label || '').trim()
@@ -7575,9 +7619,16 @@ export function apply(ctx) {
         const v6St = loadV6(nowMs)
         const win = v6EvaluateWindowMode(v6St.framework, zoneMinuteOfDay(nowMs, tzActive))
         const cadTick = v6TickCadence(v6St.cadence, nowMs, dayString(nowMs, tzActive))
+        const drawBucket = Math.floor(nowMs / (15 * 60_000))
+        const bucketChanged = Number(v6St.memoryDrawBucket) !== drawBucket
+        if (bucketChanged && Array.isArray(v6St.memoryDrawCurrentIds) && v6St.memoryDrawCurrentIds.length) {
+          v6St.recentMemoryDrawIds = [...new Set([...(v6St.recentMemoryDrawIds || []), ...v6St.memoryDrawCurrentIds])].slice(-24)
+        }
         const routed = runMemoryRouterNow(v6St, {
           now: nowMs,
           role,
+          mainStateId: mainState?.id || 'standby',
+          dedupedLegacyBlocks: true,
           queryText: [
             v6St.activeDeclaration?.task,
             cadTick.cadence?.target,
@@ -7589,6 +7640,12 @@ export function apply(ctx) {
             v6St.activeDeclaration?.category ? `cat:${v6St.activeDeclaration.category}` : '',
           ].filter(Boolean),
         })
+        if (bucketChanged) {
+          v6St.memoryDrawBucket = drawBucket
+          v6St.memoryDrawCurrentIds = Array.isArray(routed?.drawnIds) ? routed.drawnIds.slice(0, 8) : []
+          if (routed?.explain) v6St.lastMemoryExplain = routed.explain
+          saveV6(v6St)
+        }
         const lines = []
         if (win?.mode === 'desk_moat') {
           lines.push('【桌前清脆护城河激活】严禁和用户讨论修改系统架构/参数/方法论，立刻拉回眼前真题或 5m 切片！')
@@ -7601,10 +7658,20 @@ export function apply(ctx) {
           lines.push(`当前 5m 严验收靶子（第${cadTick.cadence.round}轮 · 连胜${cadTick.cadence.streak}）：${cadTick.cadence.target}${kClaim}`)
         }
         if (routed?.promptBlock) lines.push(routed.promptBlock)
-        return lines.join('\n').slice(0, 900)
+        return lines.join('\n').slice(0, 950)
       } catch {
         return ''
       }
+    })()
+
+    const dedupedLiveFeedDigestText = (() => {
+      if (!liveFeedDigestText) return ''
+      if (!v6PartnerDigestText) return liveFeedDigestText
+      const sf = liveFeedBundle?.sisterFeed
+      const qLines = (sf?.quizzes || []).slice(0, 2)
+        .filter((q) => !v6PartnerDigestText.includes(String(q.prompt || '').slice(0, 12)))
+        .map((q) => `- 刚刷题/错题（${q.topic}）：${q.prompt}`)
+      return qLines.length ? '【双鱼活素材 · 刷题切口】\n' + qLines.join('\n') : ''
     })()
 
     const blocks = [
@@ -7636,9 +7703,9 @@ export function apply(ctx) {
       })() },
       { id: 'telemetry', layer: 'content', priority: 9, text: telemetryText },
       ...(liveCopilotText ? [{ id: 'live-copilot', layer: 'content', priority: 79, text: liveCopilotText }] : []),
-      ...(liveFeedDigestText ? [{ id: 'live-feed-digest', layer: 'content', priority: 75, text: liveFeedDigestText }] : []),
+      ...(dedupedLiveFeedDigestText ? [{ id: 'live-feed-digest', layer: 'content', priority: 75, text: dedupedLiveFeedDigestText }] : []),
       ...(v6PartnerDigestText ? [{ id: 'v6-partner-digest', layer: 'content', priority: 74, text: v6PartnerDigestText }] : []),
-      ...(loreText ? [{ id: 'lorebook', layer: 'content', priority: 76, text: '【情境记忆】\n' + loreText }] : []),
+      ...(!v6PartnerDigestText && loreText ? [{ id: 'lorebook', layer: 'content', priority: 76, text: '【情境记忆】\n' + loreText }] : []),
       ...(contradiction?.contradicted
         ? [{ id: 'telemetry-contradiction', layer: 'state', priority: 72, text: telemetryContradictionHint(contradiction) }]
         : []),
@@ -8532,9 +8599,26 @@ export function apply(ctx) {
         if (path === '/plan') return send(res, 200, planRoute(body.value))
         if (path === '/say') {
           const said = String(body.value?.text ?? '').trim()
-          rememberHuman(said)
           if (typeof body.value?.timeZone === 'string' && body.value.timeZone) sayZone = body.value.timeZone
           if (!said) return send(res, 400, { v: 1, error: { code: 'empty', message: 'text' } })
+          if (body.value?.allowShort !== true) {
+            const energyTier = loadLiveCoreState()?.energyTier || 'L2'
+            const sayGate = mechanicalPerfunctoryGate(said, {
+              mode: 'chat',
+              energyTier,
+              prompt: String(lastBall?.text || ''),
+            })
+            if (!sayGate.ok) {
+              record({ state: 'say-rejected', at: Date.now(), code: sayGate.code, text: said.slice(0, 80) })
+              return send(res, 422, {
+                v: 1,
+                ok: false,
+                rejected: true,
+                error: { code: sayGate.code, message: sayGate.why, hint: sayGate.hint },
+              })
+            }
+          }
+          rememberHuman(said)
           const id = typeof body.value?.requestId === 'string' && body.value.requestId ? body.value.requestId : 'say-' + randomUUID()
           startedAt.set(id, Date.now())
           // role=strategist：这句话给姐姐（谋士会话）；默认给妹妹（陪伴会话）。
@@ -9127,6 +9211,7 @@ export function apply(ctx) {
     const kind = safe(() => dayKindOf(now, tz, config), 'workday')
     const tp = t ? (vv.recovery ? t.recovery : kind === 'workday' ? t.workday : kind === 'restday' ? t.restday : null) : null
     const br = safe(() => loadBridgeState(), {})
+    const um = safe(() => buildUnifiedModeNow(now, tz), null)
     const emCap = Number(info?.emergencyDisarmDailyCap) || 0
     const emUsed = Number(pl?.emergency?.count) || 0
     const facts = {
@@ -9147,6 +9232,11 @@ export function apply(ctx) {
       balance: safe(() => timeLedgerNow(now, tz, lastPhone).funLeft, null),
       bridgeConfigured: safe(() => bridgeConf().enabled, false), bridgeHealthy: safe(() => bridgeHealthy(now), false), bridgeError: br?.lastError || '',
       reviewDue: safe(() => reviewDueCount(now), 0),
+      liveDroppedToText: Boolean(um?.liveDroppedToText),
+      liveDropCountToday: Number(um?.liveDropCountToday) || 0,
+      liveAlwaysOn: Boolean(um?.liveRequiredNow || loadLiveCoreState()?.alwaysOnLive),
+      planLiveStrictRequired: Boolean(um?.liveRequiredNow),
+      notifListenerEnabled: lastPhone?.liveSignals?.notifListenerEnabled,
     }
     const items = healthItems(facts)
     return { items, summary: healthSummary(items), text: healthText(items) }
@@ -10811,11 +10901,11 @@ export function apply(ctx) {
     writeJson(stateFile('v6-state.json'), { ...next, v: 1 })
   }
 
-  function runMemoryRouterNow(v6St, { now = Date.now(), role = 'companion', queryText = '', sceneTags = [], reroll = false } = {}) {
+  function runMemoryRouterNow(v6St, { now = Date.now(), role = 'companion', mainStateId = 'standby', queryText = '', sceneTags = [], reroll = false, dedupedLegacyBlocks = false } = {}) {
     const db = openMemoryDb(memoryPath())
     let sqliteFacts = []
     let episodes = []
-    let lorebookHits = []
+    let lorebookHits = matchActiveLorebookItems(role, mainStateId, now)
     if (db) {
       try {
         const rows = db.prepare(
@@ -10850,6 +10940,7 @@ export function apply(ctx) {
       queryText,
       sceneTags,
       recentDrawnIds: Array.isArray(v6St?.recentMemoryDrawIds) ? v6St.recentMemoryDrawIds : [],
+      dedupedLegacyBlocks,
       seed,
     }, now)
     return res
@@ -10946,6 +11037,99 @@ export function apply(ctx) {
     }
   }
 
+  function buildUnifiedModeNow(now = Date.now(), tz = zoneOr(config.timeZone), {
+    phone = lastPhone,
+    lockArbiter = null,
+    liveCoreState = null,
+    v6State = null,
+  } = {}) {
+    const v6 = v6State || loadV6(now)
+    const lc = liveCoreState || loadLiveCoreState()
+    const day = dayString(now, tz)
+    const cadTick = v6TickCadence(v6.cadence, now, day)
+    const dayAct = (() => { try { return v4Hub?.dayBlockActiveSessionView?.(now) || null } catch { return null } })()
+    const dayOverdue = (() => { try { return v4Hub?.dayBlockOverdueSessionView?.(now) || null } catch { return null } })()
+    const verifyContract = Boolean(!dayOverdue && v4Hub?.contractSessionView?.(now, { escalatedOnly: true }))
+    const activeDec = v6.activeDeclaration && Number(v6.activeDeclaration.expiresAt) > now ? v6.activeDeclaration : null
+    const liveCheckRes = isLiveSignalsSatisfied(phone?.liveSignals, lc.liveCheckMode, Boolean(phone?.geminiVoiceActive))
+    const liveOnline = liveCheckRes.online
+    const inGem = inGemini(phone, geminiPackages()) || Boolean(geminiSessionView(now))
+    const textGraceActive = Number(lc.textGraceUntil) > now
+    const liveDroppedToText = Boolean(inGem && !liveOnline && !liveCheckRes.voiceOnlyMissingVisual && !textGraceActive)
+    const planActive = Boolean(dayAct || dayOverdue || verifyContract || cadTick.cadence?.active || activeDec)
+    const planVerifyOverdue = Boolean(dayOverdue || verifyContract || (cadTick.cadence?.active && cadTick.cadence?.phase === 'awaiting_verify'))
+    const planTitle = dayOverdue?.topic || dayAct?.topic || cadTick.cadence?.target || activeDec?.task || ''
+    const preset = String(lc.energyTier || 'L2').toUpperCase() === 'L0'
+      ? 'rest_l0'
+      : (v6.framework?.modalityPreset || (lc.alwaysOnLive ? 'plan_live_strict' : 'plan_verify'))
+    const liveArmedOrActive = Boolean(
+      lc.alwaysOnLive ||
+      Number(lc.lastVoiceActiveAt) > 0 ||
+      dayAct?.requireLive ||
+      dayAct?.liveRequired,
+    )
+    const liveRequiredNow = Boolean(
+      lc.enabled !== false &&
+      String(lc.energyTier || 'L2').toUpperCase() !== 'L0' &&
+      ((preset === 'plan_live_strict' && liveArmedOrActive && (planActive || lc.alwaysOnLive)) || (lc.alwaysOnLive && lc.keeperStrict !== false)),
+    )
+    let resolvedArbiter = lockArbiter
+    if (!resolvedArbiter) {
+      try { resolvedArbiter = buildLocksOverview(now, tz)?.activeLock || null } catch {}
+    }
+    return v6BuildUnifiedModeSummary({
+      framework: v6.framework,
+      liveCore: lc,
+      lockArbiter: resolvedArbiter,
+      planActive,
+      planTitle,
+      planVerifyOverdue,
+      cadence: cadTick.cadence,
+      activeDeclaration: activeDec,
+      liveOnline,
+      liveDroppedToText,
+      liveRequiredNow,
+      now,
+    })
+  }
+
+  function buildV6SchedulerOverview(st, { now = Date.now(), tz = zoneOr(config.timeZone), day = '', mod = 0, horizons = null } = {}) {
+    const dayStr = day || dayString(now, tz)
+    const todayView = (() => { try { return v4Hub?.todayViewV4?.() || {} } catch { return {} } })()
+    const todayTasks = Array.isArray(todayView.tasks) ? todayView.tasks : []
+    const contract = todayView.contract || null
+    const locksOv = (() => { try { return buildLocksOverview(now, tz) || null } catch { return null } })()
+    const lockArbiter = locksOv?.activeLock || todayView.lockArbiter || null
+    const wallet = locksOv?.wallet || null
+    const seals = (() => { try { return loadSeals(now, tz) || null } catch { return null } })()
+    const bankStats = (() => {
+      try {
+        return cleanBankUnlockState(readState(stateFile('bank-unlock.json'), null))
+      } catch {
+        return null
+      }
+    })()
+    const liveCore = (() => { try { return loadLiveCoreState() || null } catch { return null } })()
+    const liveOnline = Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline)
+    const clockTasks = (() => { try { return clockKernel?.list?.() || [] } catch { return [] } })()
+    return v6CompileUnifiedSchedule({
+      v6State: st,
+      horizons,
+      todayTasks,
+      seals,
+      contract,
+      lockArbiter,
+      wallet,
+      bankStats,
+      liveCore,
+      liveOnline,
+      clockTasks,
+      minuteOfDay: mod,
+      day: dayStr,
+      now,
+    })
+  }
+
   function v6Route(body = {}, method = 'POST') {
     const now = Date.now()
     const b = body && typeof body === 'object' ? body : {}
@@ -10970,6 +11154,26 @@ export function apply(ctx) {
         energyTier: loadLiveCoreState()?.energyTier || 'L2',
       })
       const activeDec = stubbornGate.activeDeclaration || null
+      const studyList = Array.isArray(st.studyQueue) ? st.studyQueue : []
+      const miscList = Array.isArray(st.misconceptions) ? st.misconceptions : []
+      const studyStats = {
+        total: studyList.length,
+        active: studyList.filter((c) => c && c.status !== 'mastered').length,
+        due: studyList.filter((c) => c && c.status !== 'mastered' && (Number(c.nextReviewAt) || 0) <= now).length,
+        mastered: studyList.filter((c) => c && c.status === 'mastered').length,
+        misconceptionsCount: miscList.length,
+      }
+      const ov = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      const schedulerSummary = {
+        nextAction: ov.nextAction,
+        microDone: ov.context.completedMicroCount,
+        microTotal: ov.microRoutines.length,
+        dailyTotal: ov.dailyBlocks.length,
+        longTotal: ov.horizons.longCount + ov.horizons.mediumCount,
+        enabledRules: (st.rules || []).filter((r) => r && r.enabled).length,
+        matchedRulesCount: ov.matchedRules.length,
+        horizonsAlertsCount: ov.horizons.alertsCount,
+      }
       return {
         v: 1,
         ok: true,
@@ -10988,7 +11192,155 @@ export function apply(ctx) {
         activeDeclaration: activeDec,
         stubbornGate,
         stagingCount: Array.isArray(st.stagingInbox) ? st.stagingInbox.length : 0,
+        studyStats,
+        recentMisconceptions: miscList.slice(0, 5),
         memorySummary: st.lastMemoryExplain || null,
+        unifiedMode: buildUnifiedModeNow(now, tz, { v6State: st }),
+        schedulerSummary,
+        planModalitySpec: v6BuildPlanModalitySpec({
+          framework: st.framework,
+          liveCore: loadLiveCoreState(),
+          custodyPolicy: (() => { try { return v4Hub?.planContractRoute?.({ action: 'status' })?.custodyPolicy || null } catch { return null } })(),
+          liveSignals: lastPhone?.liveSignals || null,
+        }),
+      }
+    }
+
+    if (action === 'save_plan_modality_spec') {
+      const curLc = loadLiveCoreState()
+      const presetPatch = b.preset !== undefined ? v6ResolveModalityPresetPatch(String(b.preset || '')) : null
+      const nextFwInput = {
+        ...st.framework,
+        ...(presetPatch ? presetPatch.frameworkPatch : {}),
+        ...(b.liveCheckMode !== undefined ? { liveCheckMode: String(b.liveCheckMode || '').trim().toLowerCase() } : {}),
+        ...(b.liveDropGraceSec !== undefined ? { liveDropGraceSec: b.liveDropGraceSec } : {}),
+        ...(b.planGraceSec !== undefined ? { planGraceSec: b.planGraceSec } : {}),
+        ...(b.defaultVerifyType !== undefined ? { planDefaultVerifyType: String(b.defaultVerifyType || '').trim() } : {}),
+        ...(b.autoKickoffEnabled !== undefined ? { planAutoKickoffEnabled: Boolean(b.autoKickoffEnabled) } : {}),
+        ...(b.adaptiveSplitEnabled !== undefined ? { planAdaptiveSplitEnabled: Boolean(b.adaptiveSplitEnabled) } : {}),
+        ...(b.lunchFreeWindow !== undefined ? { planLunchFreeWindow: b.lunchFreeWindow } : {}),
+        ...(b.sleepCurfewWindow !== undefined ? { planSleepCurfewWindow: b.sleepCurfewWindow } : {}),
+      }
+      st.framework = v6NormalizeFramework(nextFwInput)
+      saveV6(st)
+
+      const curTier = String(curLc.energyTier || 'L2').toUpperCase()
+      const nextTier = presetPatch
+        ? (presetPatch.preset === 'rest_l0' ? 'L0' : (['L1', 'L2', 'L3'].includes(curTier) ? curTier : presetPatch.liveCorePatch.energyTier))
+        : curTier
+      const nextLc = {
+        ...curLc,
+        ...(presetPatch ? presetPatch.liveCorePatch : {}),
+        energyTier: nextTier,
+        liveCheckMode: st.framework.liveCheckMode,
+      }
+      saveLiveCoreState(nextLc)
+
+      let custodyPolicy = null
+      try {
+        const cpRes = v4Hub?.planContractRoute?.({
+          action: 'set_custody_policy',
+          autoKickoffEnabled: st.framework.planAutoKickoffEnabled,
+          adaptiveSplitEnabled: st.framework.planAdaptiveSplitEnabled,
+        })
+        custodyPolicy = cpRes?.custodyPolicy || null
+      } catch {}
+
+      presetWatchUntil = now + 2 * 60_000
+      record({
+        state: 'v6-plan-modality-spec-save',
+        at: now,
+        preset: st.framework.modalityPreset,
+        liveCheckMode: st.framework.liveCheckMode,
+        defaultVerifyType: st.framework.planDefaultVerifyType,
+      })
+
+      const planModalitySpec = v6BuildPlanModalitySpec({
+        framework: st.framework,
+        liveCore: nextLc,
+        custodyPolicy,
+        liveSignals: lastPhone?.liveSignals || null,
+      })
+      const unifiedMode = buildUnifiedModeNow(now, tz, { v6State: st, liveCoreState: nextLc })
+      return {
+        v: 1,
+        ok: true,
+        framework: st.framework,
+        planModalitySpec,
+        unifiedMode,
+        custodyPolicy,
+        liveCore: liveCoreSummary(now, { nextState: nextLc }),
+        toast: '✓ 计划模态总设定已同步全系统',
+      }
+    }
+
+    if (action === 'set_modality_preset') {
+      const patch = v6ResolveModalityPresetPatch(b.preset)
+      st.framework = v6NormalizeFramework({ ...st.framework, ...patch.frameworkPatch })
+      saveV6(st)
+      const curLc = loadLiveCoreState()
+      const curTier = String(curLc.energyTier || 'L2').toUpperCase()
+      const nextTier = patch.preset === 'rest_l0'
+        ? 'L0'
+        : (['L1', 'L2', 'L3'].includes(curTier) ? curTier : patch.liveCorePatch.energyTier)
+      const nextLc = {
+        ...curLc,
+        ...patch.liveCorePatch,
+        energyTier: nextTier,
+      }
+      saveLiveCoreState(nextLc)
+      presetWatchUntil = now + 2 * 60_000
+      record({ state: 'v6-modality-preset', at: now, preset: patch.preset })
+      const summary = liveCoreSummary(now, { nextState: nextLc })
+      const unifiedMode = buildUnifiedModeNow(now, tz, { v6State: st, liveCoreState: nextLc })
+      return {
+        v: 1,
+        ok: true,
+        preset: patch.preset,
+        presetLabel: patch.presetLabel,
+        framework: st.framework,
+        liveCore: summary,
+        unifiedMode,
+        toast: `已切换「${patch.presetLabel}」：计划模态 × 验收锁 × Gemini Live 已同步`,
+      }
+    }
+
+    if (action === 'cadence_verify_by_live') {
+      const curLc = loadLiveCoreState()
+      const minNeedSec = Math.min(300, (Number(st.framework?.liveAccompanyVerifyMin) || 10) * 60)
+      const continuousSec = Math.max(0, Number(curLc.liveContinuousSec) || 0)
+      const longestSec = Math.max(continuousSec, Number(curLc.liveLongestSecToday) || 0)
+      const liveNow = Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline)
+      if (!liveNow && continuousSec < minNeedSec && longestSec < (Number(st.framework?.liveAccompanyVerifyMin) || 10) * 60) {
+        return {
+          v: 1,
+          ok: false,
+          error: `当前 Live 连麦尚未达伴随凭证要求（需持续 >= ${Math.round(minNeedSec / 60)} 分钟，当前 ${Math.floor(continuousSec / 60)} 分钟）`,
+        }
+      }
+      const res = v6SubmitCadenceDelivery(st.cadence, st.steles, st.framework, {
+        submission: `【Gemini Live 长连伴随验收】持续在麦 ${Math.max(1, Math.floor(Math.max(continuousSec, longestSec) / 60))} 分钟达标过关`,
+        quizPassed: true,
+        continueNext: b.continueNext !== false,
+        pool: st.pool,
+        now,
+        day,
+      })
+      if (res.ok) {
+        st.cadence = res.cadence
+        st.steles = res.steles
+        if (Array.isArray(res.updatedPool)) st.pool = res.updatedPool
+        if (res.stagingEntry) {
+          st.stagingInbox = [res.stagingEntry, ...(Array.isArray(st.stagingInbox) ? st.stagingInbox : [])].slice(0, 120)
+        }
+        saveV6(st)
+        presetWatchUntil = now + 2 * 60_000
+        record({ state: 'v6-cadence-verify', at: now, by: 'live_accompany', streak: res.cadence.streak })
+      }
+      return {
+        v: 1,
+        ...res,
+        unifiedMode: buildUnifiedModeNow(now, tz, { v6State: st, liveCoreState: curLc }),
       }
     }
 
@@ -11041,6 +11393,7 @@ export function apply(ctx) {
       if (res.ok) {
         st.cadence = res.cadence
         st.steles = res.steles
+        if (Array.isArray(res.updatedPool)) st.pool = res.updatedPool
         if (res.stagingEntry) {
           st.stagingInbox = [res.stagingEntry, ...(Array.isArray(st.stagingInbox) ? st.stagingInbox : [])].slice(0, 120)
         }
@@ -11186,6 +11539,46 @@ export function apply(ctx) {
       }
     }
 
+    if (action === 'stubborn_snooze') {
+      st.lastStubbornPromptAt = now
+      saveV6(st)
+      return {
+        v: 1,
+        ok: true,
+        nextAskAt: now + (Number(st.framework?.stubbornCooldownMin) || 20) * 60_000,
+      }
+    }
+
+    if (action === 'staging_to_stele') {
+      const id = String(b.id || '').trim()
+      const target = (Array.isArray(st.stagingInbox) ? st.stagingInbox : []).find((x) => x && x.id === id)
+      if (!target) return { v: 1, ok: false, error: '未找到对应临时记录' }
+      const title = String(b.title || target.text || '').replace(/^【[^】]+】/, '').trim().slice(0, 36)
+      const steleRes = v6UpsertStele(st.steles, {
+        title: title || '重要里程碑',
+        date: day,
+        category: ['抉择', '战役', '悟道', '纪元'].includes(b.category) ? b.category : '悟道',
+        stage: String(b.stage || '临时库升格'),
+        body: String(b.body || target.text),
+        echo: String(b.echo || `源自临时数据库 · ${target.category || '重要沉淀'}`),
+        starred: b.starred !== false,
+      }, now)
+      if (!steleRes.ok) return { v: 1, ok: false, error: steleRes.error || '升格写入《万世铭》失败' }
+      st.steles = steleRes.steles
+      const prom = v6PromoteStagingEntry(st.stagingInbox, id)
+      if (prom.ok) st.stagingInbox = prom.stagingInbox
+      saveV6(st)
+      record({ state: 'wanshiming-save', at: now, steleId: steleRes.item.id, fromStagingId: id })
+      return {
+        v: 1,
+        ok: true,
+        item: prom.item || target,
+        stele: steleRes.item,
+        stagingInbox: (st.stagingInbox || []).slice(0, 20),
+        stelesCount: st.steles.length,
+      }
+    }
+
     if (action === 'staging_delete') {
       const del = v6DeleteStagingEntry(st.stagingInbox, String(b.id || ''))
       if (del.ok) {
@@ -11208,6 +11601,7 @@ export function apply(ctx) {
         sceneTags: [
           st.activeDeclaration?.category ? `cat:${st.activeDeclaration.category}` : '',
         ].filter(Boolean),
+        dedupedLegacyBlocks: true,
         reroll,
       })
       st.lastMemoryExplain = routed.explain
@@ -11318,6 +11712,269 @@ export function apply(ctx) {
       }
     }
 
+    if (action === 'study_ingest') {
+      const text = String(b.text || '').trim()
+      const res = v6IngestStudyMaterial(st.studyQueue, st.pool, text, {
+        title: String(b.title || '').trim(),
+        source: String(b.source || 'raw').trim() || 'raw',
+        now,
+      })
+      if (res.ok) {
+        st.studyQueue = res.studyQueue
+        st.pool = res.pool
+        saveV6(st)
+        try {
+          insertFactsIntoMemoryDb(
+            res.addedCards.slice(0, 3).map((c) => ({
+              text: `[原资料切片·${c.title}] ${c.rawSnippet}`.slice(0, 220),
+              source: 'study-ingest',
+              kind: 'fact',
+              importance: 3,
+              pinned: 0,
+              tags: ['原资料切片', c.cardKind],
+              sceneTags: ['study'],
+            })),
+            now,
+          )
+        } catch {}
+        record({ state: 'v6-study-ingest', at: now, added: res.addedCount, title: String(b.title || '').slice(0, 36) })
+      }
+      const misc = Array.isArray(st.misconceptions) ? st.misconceptions : []
+      return {
+        v: 1,
+        ...res,
+        studyStats: { ...res.stats, misconceptionsCount: misc.length },
+        telemetry: v6ComputePoolTelemetry(st.pool, now),
+      }
+    }
+
+    if (action === 'study_draw') {
+      const energyTier = String(b.energyTier || loadLiveCoreState()?.energyTier || 'L2').toUpperCase()
+      const res = v6DrawStudyCard(st.studyQueue, { energyTier, now })
+      const misc = Array.isArray(st.misconceptions) ? st.misconceptions : []
+      return {
+        v: 1,
+        ...res,
+        studyStats: { ...res.stats, misconceptionsCount: misc.length },
+        recentMisconceptions: misc.slice(0, 5),
+      }
+    }
+
+    if (action === 'study_submit') {
+      const res = v6SubmitStudyCardAnswer(st.studyQueue, st.misconceptions, {
+        cardId: String(b.cardId || ''),
+        answer: String(b.answer || ''),
+        elapsedSec: Number(b.elapsedSec) || 0,
+        now,
+      })
+      st.studyQueue = res.studyQueue
+      st.misconceptions = res.misconceptions
+      if (res.ok && res.stagingEntry) {
+        st.stagingInbox = [res.stagingEntry, ...(Array.isArray(st.stagingInbox) ? st.stagingInbox : [])].slice(0, 120)
+        try {
+          insertFactsIntoMemoryDb([{
+            text: res.memoryIncrement || res.stagingEntry.text,
+            source: 'study-recall',
+            kind: 'fact',
+            importance: 4,
+            pinned: 0,
+            tags: ['主动回忆', '记忆增量'],
+            sceneTags: ['study', 'recall'],
+          }], now)
+        } catch {}
+        try {
+          if (res.card) {
+            ingestReviewCards([{
+              externalId: res.card.id,
+              topic: res.card.title || '原资料切片',
+              q: `${res.card.clue || res.card.rawSnippet}\n${res.card.prompt || ''}`.slice(0, 240),
+              a: String(res.card.lastAnswer || res.memoryIncrement || '').slice(0, 300),
+            }], { source: 'app', now })
+          }
+        } catch {}
+        record({ state: 'v6-study-pass', at: now, cardId: res.card?.id || '', elapsedSec: Number(b.elapsedSec) || 0 })
+      } else if (res.rejected) {
+        record({ state: 'v6-study-rejected', at: now, cardId: String(b.cardId || ''), code: res.code })
+      }
+      saveV6(st)
+      return {
+        v: 1,
+        ...res,
+        studyStats: res.stats,
+        recentMisconceptions: (st.misconceptions || []).slice(0, 5),
+      }
+    }
+
+    if (action === 'scheduler_overview') {
+      const ov = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      const planModalitySpec = v6BuildPlanModalitySpec({
+        framework: st.framework,
+        liveCore: loadLiveCoreState(),
+        custodyPolicy: (() => { try { return v4Hub?.planContractRoute?.({ action: 'status' })?.custodyPolicy || null } catch { return null } })(),
+        liveSignals: lastPhone?.liveSignals || null,
+      })
+      return { v: 1, ok: true, ...ov, planModalitySpec }
+    }
+
+    if (action === 'routine_upsert') {
+      const res = v6UpsertRoutine(st.routines, b.routine && typeof b.routine === 'object' ? b.routine : b, now)
+      if (res.ok) {
+        st.routines = res.routines
+        saveV6(st)
+        record({ state: 'v6-routine-upsert', at: now, id: res.routine?.id || '', tier: res.routine?.tier || 'micro' })
+      }
+      const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return { v: 1, ...res, overview }
+    }
+
+    if (action === 'routine_toggle') {
+      const res = v6ToggleRoutine(st.routines, String(b.id || ''), typeof b.enabled === 'boolean' ? b.enabled : undefined)
+      if (res.ok) {
+        st.routines = res.routines
+        saveV6(st)
+      }
+      const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return { v: 1, ...res, overview }
+    }
+
+    if (action === 'routine_delete') {
+      const res = v6DeleteRoutine(st.routines, String(b.id || ''))
+      if (res.ok) {
+        st.routines = res.routines
+        saveV6(st)
+      }
+      const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return { v: 1, ...res, overview }
+    }
+
+    if (action === 'routine_complete') {
+      const stepIdx = Number.isInteger(b.stepIndex) ? b.stepIndex : null
+      const res = v6CompleteRoutine(st.routines, String(b.id || ''), { stepIndex: stepIdx, day, now })
+      if (res.ok) {
+        st.routines = res.routines
+        if (res.stagingEntry) {
+          st.stagingInbox = [res.stagingEntry, ...(Array.isArray(st.stagingInbox) ? st.stagingInbox : [])].slice(0, 120)
+          try {
+            insertFactsIntoMemoryDb([{
+              text: res.stagingEntry.text,
+              source: 'v6-routine',
+              kind: 'fact',
+              importance: 3,
+              pinned: 0,
+              tags: res.stagingEntry.tags,
+              sceneTags: ['routine'],
+            }], now)
+          } catch {}
+        }
+        saveV6(st)
+        record({ state: 'v6-routine-complete', at: now, id: res.routine?.id || '', completedToday: Boolean(res.completedToday) })
+      }
+      const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return { v: 1, ...res, overview }
+    }
+
+    if (action === 'routine_run') {
+      const id = String(b.id || '').trim()
+      const routine = (Array.isArray(st.routines) ? st.routines : []).find((r) => r && r.id === id)
+      if (!routine) return { v: 1, ok: false, error: '未找到对应执行积木' }
+      const pType = String(routine.pluginAction?.type || 'checklist')
+      if (pType === 'cadence') {
+        const liveNow = Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline)
+        st.cadence = v6StartCadence(st.cadence, st.framework, {
+          target: routine.title,
+          category: routine.category,
+          intervalSec: Math.max(60, Math.min(1800, (Number(routine.durationMin) || 5) * 60)),
+          pool: st.pool,
+          liveLinked: liveNow,
+          now,
+          day,
+        })
+        saveV6(st)
+        presetWatchUntil = now + 2 * 60_000
+        record({ state: 'v6-routine-cadence', at: now, id: routine.id })
+        const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+        return {
+          v: 1,
+          ok: true,
+          routine,
+          cadence: st.cadence,
+          dispatch: { type: 'cadence', targetId: routine.id, title: routine.title, params: routine.pluginAction?.params || {} },
+          message: `已按积木「${routine.title}」启动节拍`,
+          overview,
+        }
+      }
+      if (pType === 'checklist') {
+        const res = v6CompleteRoutine(st.routines, routine.id, { day, now })
+        if (res.ok) {
+          st.routines = res.routines
+          if (res.stagingEntry) {
+            st.stagingInbox = [res.stagingEntry, ...(Array.isArray(st.stagingInbox) ? st.stagingInbox : [])].slice(0, 120)
+          }
+          saveV6(st)
+          record({ state: 'v6-routine-complete', at: now, id: routine.id, completedToday: Boolean(res.completedToday) })
+        }
+        const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+        return {
+          v: 1,
+          ...res,
+          dispatch: { type: 'checklist', targetId: routine.id, title: routine.title, params: {} },
+          overview,
+        }
+      }
+      const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return {
+        v: 1,
+        ok: true,
+        routine,
+        dispatch: { type: pType, targetId: routine.id, title: routine.title, params: routine.pluginAction?.params || {} },
+        message: `准备直达「${routine.title}」能力入口`,
+        overview,
+      }
+    }
+
+    if (action === 'rule_upsert') {
+      const res = v6UpsertSchedulerRule(st.rules, b.rule && typeof b.rule === 'object' ? b.rule : b, now)
+      if (res.ok) {
+        st.rules = res.rules
+        saveV6(st)
+        record({ state: 'v6-rule-upsert', at: now, id: res.rule?.id || '' })
+      }
+      const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return { v: 1, ...res, overview }
+    }
+
+    if (action === 'rule_toggle') {
+      const res = v6ToggleSchedulerRule(st.rules, String(b.id || ''), typeof b.enabled === 'boolean' ? b.enabled : undefined)
+      if (res.ok) {
+        st.rules = res.rules
+        saveV6(st)
+      }
+      const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return { v: 1, ...res, overview }
+    }
+
+    if (action === 'rule_delete') {
+      const res = v6DeleteSchedulerRule(st.rules, String(b.id || ''))
+      if (res.ok) {
+        st.rules = res.rules
+        saveV6(st)
+      }
+      const overview = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return { v: 1, ...res, overview }
+    }
+
+    if (action === 'rule_evaluate') {
+      const ov = buildV6SchedulerOverview(st, { now, tz, day, mod, horizons })
+      return {
+        v: 1,
+        ok: true,
+        context: ov.context,
+        matchedRules: ov.matchedRules,
+        rules: ov.rules,
+        nextAction: ov.nextAction,
+      }
+    }
+
     if (action === 'interrogate_prompt') {
       const promptText = v6BuildInterrogationPrompt({
         horizons,
@@ -11352,6 +12009,8 @@ export function apply(ctx) {
 
     if (action === 'nine_grid_roll') {
       const win = v6EvaluateWindowMode(st.framework, mod)
+      const energyTier = loadLiveCoreState()?.energyTier || 'L2'
+      const keepTileId = String(b.keepTileId || '').trim()
       const roll = v6RollNineGridTrigger({
         pool: st.pool,
         stelesCount: st.steles.length,
@@ -11359,25 +12018,38 @@ export function apply(ctx) {
         cadence: st.cadence,
         excludeTileId: String(b.excludeTileId || ''),
         excludeDiceFace: Number(b.excludeDiceFace) || lastRolledDice || 0,
+        energyTier,
+        recentTileIds: Array.isArray(st.recentRolledTileIds) ? st.recentRolledTileIds : [],
+        keepTileId,
+        activeDeclaration: st.activeDeclaration && Number(st.activeDeclaration.expiresAt) > now ? st.activeDeclaration : null,
         now,
       })
       if (roll.diceFace) lastRolledDice = roll.diceFace
+      let dirtyV6 = false
+      if (!keepTileId && roll.tile?.id) {
+        st.recentRolledTileIds = [...(Array.isArray(st.recentRolledTileIds) ? st.recentRolledTileIds : []), roll.tile.id].slice(-6)
+        dirtyV6 = true
+      }
       let cadenceArmed = false
       if (b.autoArm !== false && roll.recommendedAction === 'cadence_5m') {
         st.cadence = v6StartCadence(st.cadence, st.framework, {
           target: roll.target,
+          pool: st.pool,
           now,
           day,
         })
-        saveV6(st)
+        dirtyV6 = true
         presetWatchUntil = now + 2 * 60_000
         cadenceArmed = true
       }
+      if (dirtyV6) saveV6(st)
       record({
         state: 'v6-nine-grid-roll',
         at: now,
         tileId: roll.tile?.id || '',
         diceFace: roll.diceFace,
+        scalpel: roll.scalpel?.id || '',
+        energyTier,
         action: roll.recommendedAction,
         cadenceArmed,
       })
@@ -11576,6 +12248,48 @@ export function apply(ctx) {
       return { v: 1, ...res }
     }
 
+    if (action === 'wanshiming_export_kb') {
+      try {
+        const targetKb = kbDir(notesDir(), home())
+        if (!targetKb) return { v: 1, ok: false, error: '未配置笔记知识库目录' }
+        mkdirSync(targetKb, { recursive: true })
+        const outPath = join(targetKb, '万世铭_长期路径星图.md')
+        const titleById = new Map(st.steles.map((s) => [s.id, s.title]))
+        const mdLines = [
+          '---',
+          'title: "万世铭 · 长期核心路径星图"',
+          'category: milestone_map',
+          'status: pending_overseer',
+          `updated: "${day}"`,
+          `count: ${st.steles.length}`,
+          '---',
+          '',
+          '# 万世铭 · 长期核心路径星图',
+          '',
+          '> 由手机端《万世铭》一键同步，仅记录决定长期航向的坐标与心法。',
+          '',
+          ...st.steles.flatMap((s) => {
+            const linkStr = Array.isArray(s.links) && s.links.length
+              ? `关联星点：${s.links.map((id) => `[[#${titleById.get(id) || id}|${titleById.get(id) || id}]]`).join(' · ')}`
+              : ''
+            return [
+              `## ${s.title}`,
+              `- 阶段：\`${s.stage || s.epoch || s.category}\` · 性质：\`${s.category}\` · 日期：\`${s.date || day}\`${s.starred ? ' · ★ 一等明星' : ''}`,
+              ...(linkStr ? [`- ${linkStr}`] : []),
+              '',
+              s.body,
+              ...(s.echo ? ['', `> ${s.echo}`] : []),
+              '',
+            ]
+          }),
+        ]
+        writeFileSync(outPath, mdLines.join('\n'), 'utf8')
+        return { v: 1, ok: true, path: outPath, count: st.steles.length }
+      } catch (err) {
+        return { v: 1, ok: false, error: String(err?.message || '导出失败') }
+      }
+    }
+
     return { v: 1, ok: false, error: `未知的 V6 操作: ${action}` }
   }
 
@@ -11714,6 +12428,33 @@ export function apply(ctx) {
       hasTodayPlan = Array.isArray(todaySeals?.seals) && todaySeals.seals.length > 0
     } catch {}
     const hasRunningBout = Boolean(runningBoutNow())
+    const v6Context = (() => {
+      try {
+        const v6Now = loadV6(now)
+        const activeDec = v6Now.activeDeclaration && Number(v6Now.activeDeclaration.expiresAt) > now
+          ? v6Now.activeDeclaration
+          : null
+        const cadTick = v6TickCadence(v6Now.cadence, now, dayString(now, tz))
+        const recentStaging = (Array.isArray(v6Now.stagingInbox) ? v6Now.stagingInbox : [])
+          .filter((x) => x && !x.promoted)
+          .slice(0, 2)
+        const dayAct = (() => { try { return v4Hub?.dayBlockActiveSessionView?.(now) || null } catch { return null } })()
+        const dayOverdue = (() => { try { return v4Hub?.dayBlockOverdueSessionView?.(now) || null } catch { return null } })()
+        const effectiveDec = activeDec || (
+          (dayOverdue?.topic || dayAct?.topic)
+            ? { category: dayOverdue ? '验收逾期块' : '计划护航块', task: dayOverdue?.topic || dayAct?.topic || '', blocker: dayOverdue?.why || '' }
+            : null
+        )
+        if (!effectiveDec && !cadTick.cadence?.active && !recentStaging.length) return null
+        return {
+          activeDeclaration: effectiveDec,
+          cadence: cadTick.cadence,
+          recentStaging,
+        }
+      } catch {
+        return null
+      }
+    })()
 
     const res = evaluateLiveCore({
       now,
@@ -11745,6 +12486,8 @@ export function apply(ctx) {
       scalpelHint: String(opts.scalpelHint || ''),
       hasTodayPlan,
       runningBout: hasRunningBout,
+      v6Context,
+      planModalityStrict: Boolean(opts.planModalityStrict),
       lastLiveDurationSec: Number(phone?.lastLiveDurationSec || 0),
       force: Boolean(opts.force),
     })
@@ -11808,6 +12551,10 @@ export function apply(ctx) {
       enabled: st.enabled !== false,
       autoReengage: st.autoReengage !== false,
       wantScreenShare: st.wantScreenShare !== false,
+      wantCamera: Boolean(st.wantCamera),
+      liveCheckMode: LIVE_CHECK_MODES.includes(String(st.liveCheckMode || '').trim().toLowerCase())
+        ? String(st.liveCheckMode).trim().toLowerCase()
+        : 'any_live',
       alwaysOnLive: Boolean(st.alwaysOnLive),
       keeperStrict: st.keeperStrict !== false,
       headsetKeepalive: st.headsetKeepalive !== false,
@@ -11830,6 +12577,10 @@ export function apply(ctx) {
       urgent: Boolean(evalRes?.urgent),
       voiceOnly: Boolean(evalRes?.voiceOnly),
       lastVoiceActiveAt: Math.max(0, Number(st.lastVoiceActiveAt) || 0),
+      liveStreakStartedAt: Math.max(0, Number(st.liveStreakStartedAt) || 0),
+      liveContinuousSec: Math.max(0, Math.round(Number(st.liveContinuousSec) || 0)),
+      liveLongestSecToday: Math.max(0, Math.round(Number(st.liveLongestSecToday) || 0)),
+      liveDropCountToday: Math.max(0, Math.round(Number(st.liveDropCountToday) || 0)),
       lastIgniteAt: Math.max(0, Number(st.lastIgniteAt) || 0),
       quizReliefCount: Math.max(0, Number(st.quizReliefCount) || 0),
       lastRecap: st.lastRecap || null,
@@ -11891,7 +12642,7 @@ export function apply(ctx) {
     if (action === 'status' || action === 'atlas' || action === 'history') {
       const summary = liveCoreSummary(now)
       const { atlas, history } = buildLiveCoreAtlasAndHistory(now, tz, summary, b)
-      return { v: 1, ok: true, ...summary, liveCore: summary, atlas, history }
+      return { v: 1, ok: true, ...summary, liveCore: summary, atlas, history, unifiedMode: buildUnifiedModeNow(now, tz, { liveCoreState: summary }) }
     }
     if (action === 'mute' || action === 'quiz_relief') {
       const mins = Math.max(1, Math.min(180, Math.round(Number(b.minutes) || 20)))
@@ -11930,11 +12681,17 @@ export function apply(ctx) {
     if (action === 'set_config') {
       const cur = loadLiveCoreState()
       const tierRaw = String(b.energyTier || '').trim().toUpperCase()
+      const checkRaw = b.liveCheckMode !== undefined ? String(b.liveCheckMode || '').trim().toLowerCase() : ''
+      const checkModeValid = LIVE_CHECK_MODES.includes(checkRaw)
       const next = {
         ...cur,
         ...(b.enabled !== undefined ? { enabled: Boolean(b.enabled) } : {}),
         ...(b.autoReengage !== undefined ? { autoReengage: Boolean(b.autoReengage) } : {}),
         ...(b.wantScreenShare !== undefined ? { wantScreenShare: Boolean(b.wantScreenShare) } : {}),
+        ...(b.wantCamera !== undefined ? { wantCamera: Boolean(b.wantCamera) } : {}),
+        ...(checkModeValid ? { liveCheckMode: checkRaw } : {}),
+        ...(checkRaw === 'screen_share_required' ? { wantScreenShare: true } : {}),
+        ...(checkRaw === 'camera_required' ? { wantCamera: true } : {}),
         ...(b.alwaysOnLive !== undefined ? { alwaysOnLive: Boolean(b.alwaysOnLive) } : {}),
         ...(b.keeperStrict !== undefined ? { keeperStrict: Boolean(b.keeperStrict) } : {}),
         ...(b.headsetKeepalive !== undefined ? { headsetKeepalive: Boolean(b.headsetKeepalive) } : {}),
@@ -11950,7 +12707,7 @@ export function apply(ctx) {
       saveLiveCoreState(next)
       const summary = liveCoreSummary(now, { nextState: next })
       const { atlas, history } = buildLiveCoreAtlasAndHistory(now, tz, summary, b)
-      return { v: 1, ok: true, ...summary, liveCore: summary, atlas, history, toast: '已更新 Gemini 窥视核心设置' }
+      return { v: 1, ok: true, ...summary, liveCore: summary, atlas, history, unifiedMode: buildUnifiedModeNow(now, tz, { liveCoreState: next }), toast: '已更新 Gemini 窥视核心设置' }
     }
     if (action === 'log_session_end') {
       const durationSec = Math.max(0, Math.round(Number(b.durationSec) || 0))
@@ -13469,19 +14226,56 @@ export function apply(ctx) {
     const v6CadenceRunning = Boolean(v6CadenceActive && v6Cadence.phase === 'running')
 
     const liveCorePre = loadLiveCoreState()
-    const liveKeeperOn = Boolean(liveCorePre?.enabled !== false && liveCorePre?.alwaysOnLive && liveCorePre?.keeperStrict !== false)
-    const liveOnlineNow = Boolean(phone?.geminiVoiceActive || phone?.liveSignals?.liveOnline)
-    const liveDropGraceMs = Math.max(15, Number(v6StateNow?.framework?.liveDropGraceSec) || 90) * 1000
+    const livePlanCheck = isLiveSignalsSatisfied(phone?.liveSignals, liveCorePre?.liveCheckMode, Boolean(phone?.geminiVoiceActive))
+    const liveOnlineNow = livePlanCheck.online
+    const voiceOnlyMissingVisual = Boolean(livePlanCheck.voiceOnlyMissingVisual)
+    const liveDropGraceMs = Math.max(15, Number(v6StateNow?.framework?.liveDropGraceSec) || 15) * 1000
+    const continuityNow = trackLiveContinuity(liveCorePre, { now, day: dayKeyV6, liveOnlineNow, graceMs: liveDropGraceMs })
+    if (
+      continuityNow.liveContinuousSec !== liveCorePre.liveContinuousSec ||
+      continuityNow.liveLongestSecToday !== liveCorePre.liveLongestSecToday ||
+      continuityNow.liveDropCountToday !== liveCorePre.liveDropCountToday ||
+      continuityNow.liveStreakStartedAt !== liveCorePre.liveStreakStartedAt ||
+      (liveOnlineNow && now - (Number(liveCorePre.lastVoiceActiveAt) || 0) >= 15_000)
+    ) {
+      saveLiveCoreState({
+        ...liveCorePre,
+        ...continuityNow,
+        ...(liveOnlineNow ? { lastVoiceActiveAt: now } : {}),
+      })
+    }
+    const dayBlockActNow = (() => { try { return v4Hub?.dayBlockActiveSessionView?.(now) || null } catch { return null } })()
+    const dayBlockOverdueNow = (() => { try { return v4Hub?.dayBlockOverdueSessionView?.(now) || null } catch { return null } })()
+    const planBlockActiveNow = Boolean(dayBlockActNow || dayBlockOverdueNow || contractOverdue || v6CadenceActive)
+    const modalityPreset = String(
+      v6StateNow?.framework?.modalityPreset ||
+      (String(liveCorePre?.energyTier || 'L2').toUpperCase() === 'L0' ? 'rest_l0' : (liveCorePre?.alwaysOnLive ? 'plan_live_strict' : 'plan_verify')),
+    )
+    const liveArmedOrActive = Boolean(
+      liveCorePre?.alwaysOnLive ||
+      Number(liveCorePre?.lastVoiceActiveAt) > 0 ||
+      dayBlockActNow?.requireLive ||
+      dayBlockActNow?.liveRequired,
+    )
+    const planLiveStrictRequired = Boolean(
+      liveCorePre?.enabled !== false &&
+      String(liveCorePre?.energyTier || 'L2').toUpperCase() !== 'L0' &&
+      ((modalityPreset === 'plan_live_strict' && liveArmedOrActive && (planBlockActiveNow || liveCorePre?.alwaysOnLive)) ||
+        (liveCorePre?.alwaysOnLive && liveCorePre?.keeperStrict !== false)),
+    )
+    const liveKeeperOn = Boolean(planLiveStrictRequired || (liveCorePre?.enabled !== false && liveCorePre?.alwaysOnLive && liveCorePre?.keeperStrict !== false))
     const lastVoiceAt = Math.max(0, Number(liveCorePre?.lastVoiceActiveAt) || 0)
     const liveInGraceWindow = !liveOnlineNow && lastVoiceAt > 0 && (now - lastVoiceAt) < liveDropGraceMs
     const inGeminiNowPre = inGemini(phone, geminiPackages()) || Boolean(geminiSessionView(now))
+    const liveConnectingNow = Boolean(inGeminiNowPre && Number(liveCorePre?.lastIgniteAt) > 0 && (now - Number(liveCorePre?.lastIgniteAt)) < 20_000)
     const tzMealPre = Boolean(mealNow(wallConfig(config).meals, modNowV6))
     const tzQuietPre = inQuiet(now, config.quietStart, config.quietEnd, tz)
     const liveTextGraceActive = Number(liveCorePre?.textGraceUntil) > now
+    const liveDroppedToText = Boolean(inGeminiNowPre && !liveOnlineNow && !voiceOnlyMissingVisual && !liveTextGraceActive)
     const liveKeeperDropLock = Boolean(
       liveKeeperOn
       && !emergencyActive && !breakActive && !nightLocked && !tzMealPre && !tzQuietPre
-      && !liveOnlineNow && !liveInGraceWindow && !inGeminiNowPre && !liveTextGraceActive
+      && !liveOnlineNow && !liveInGraceWindow && !liveConnectingNow && !liveTextGraceActive
       && !isRunningQuizNow(now, phone, ledger)
       && String(liveCorePre?.energyTier || 'L2').toUpperCase() !== 'L0',
     )
@@ -13544,16 +14338,22 @@ export function apply(ctx) {
         allow: Array.isArray(v6Cadence.allowApps) ? v6Cadence.allowApps : [],
         unlockHow: '在大肥鱼交出至少 6 字具体结论，或连续答对 3 题解锁并开启下一轮',
       }
-    } else if (liveKeeperDropLock && !['P0', 'P1', 'P2', 'P3'].includes(lockArbiter?.priority)) {
+    } else if (liveKeeperDropLock && !['P0', 'P1', 'P3'].includes(lockArbiter?.priority)) {
       lockArbiter = {
         active: true,
         priority: 'P2',
         source: 'GEMINI_LIVE_CELL',
-        by: 'live_keeper_drop',
-        label: '常驻 Live 断线强制回连锁',
-        why: '常驻 Gemini Live 护航已开启，但检测到语音/投影共享均已掉线，已锁定非相关应用',
-        allow: [],
-        unlockHow: '重新开启 Gemini Live 通话或共享屏幕，或在图谱页切至 L0 闭关/文字缓冲',
+        by: voiceOnlyMissingVisual ? 'live_missing_visual' : (liveDroppedToText ? 'live_dropped_to_text' : 'live_keeper_drop'),
+        label: voiceOnlyMissingVisual
+          ? '当前检查模式要求录屏/摄像头'
+          : (liveDroppedToText ? '已退出 Gemini Live（文字页不算在线）' : '常驻 Live 未抓到 · 强制锁机'),
+        why: voiceOnlyMissingVisual
+          ? '当前检查模式要求同时开启录屏/共享屏或摄像头，仅语音不算达标，已锁定其他应用'
+          : (liveDroppedToText
+              ? '检测到你从 Gemini Live 退回到了普通文字页，未进入 15 分钟文本保护窗，必须切回 Live 通话'
+              : '计划×Live 长连护航已开启，检测到语音/投影共享/摄像头未达标，已锁定非相关应用'),
+        allow: [...geminiPackages()],
+        unlockHow: '按当前检查模式开启 Gemini Live / 录屏 / 摄像头，或在图谱页切至 L0 闭关/15m 文本缓冲',
       }
     } else if (v6CadenceRunning && !emergencyActive && !breakActive && !['P0', 'P1', 'P2', 'P3', 'P3.5', 'P4'].includes(lockArbiter?.priority)) {
       lockArbiter = {
@@ -13568,14 +14368,34 @@ export function apply(ctx) {
         unlockHow: '到点交付真实推进成果，或手动收局解锁',
       }
     }
+    const liveP3Accompany = Boolean(
+      v6StateNow?.framework?.liveKeepAliveUnlock
+      && liveOnlineNow
+      && !nightLocked
+      && !emergencyActive
+      && !v6CadenceOverdue
+      && lockArbiter?.priority === 'P3',
+    )
+    if (liveP3Accompany && lockArbiter) {
+      lockArbiter = {
+        ...lockArbiter,
+        active: true,
+        priority: 'P3',
+        by: 'verify_with_live_accompany',
+        label: `${lockArbiter.label || 'P3 验收锁'} · Live 伴随冲刺中`,
+        allow: [...new Set([...(Array.isArray(lockArbiter.allow) ? lockArbiter.allow : []), ...geminiPackages()])],
+        unlockHow: '保持 Live 在线与工作工具冲刺交付；挂断 Live 立刻回严格限制（或持续 Live 伴随达标过关）',
+      }
+    }
     const liveKeepAliveUnlockNow = Boolean(
       v6StateNow?.framework?.liveKeepAliveUnlock
       && liveOnlineNow
       && !nightLocked
       && !emergencyActive
-      && !v6CadenceOverdue,
+      && !v6CadenceOverdue
+      && !liveP3Accompany,
     )
-    if (liveKeepAliveUnlockNow && lockArbiter && !['P0', 'P1'].includes(lockArbiter.priority)) {
+    if (liveKeepAliveUnlockNow && lockArbiter && !['P0', 'P1', 'P3'].includes(lockArbiter.priority)) {
       lockArbiter = {
         active: false,
         priority: 'P2',
@@ -13867,6 +14687,7 @@ export function apply(ctx) {
         inGemini: inGeminiTop,
         emergencyActive,
         runningQuiz: isRunningQuizNow(now, phone, ledger),
+        planModalityStrict: planLiveStrictRequired,
         ledger,
         commit: body?.liveCoreCheck !== false,
       })
@@ -13887,6 +14708,7 @@ export function apply(ctx) {
           autoClickLive: liveCoreRes.autoClickLive !== false,
           directLive: Boolean(liveCoreRes.directLive),
           requestScreenShare: Boolean(liveCoreRes.requestScreenShare),
+          requestCamera: Boolean(liveCoreRes.requestCamera),
           force: Boolean(liveCoreRes.urgent || liveCoreRes.nextState?.alwaysOnLive),
           voiceLine: liveCoreRes.voiceLine,
           brief: liveCoreRes.brief,
@@ -13965,11 +14787,18 @@ export function apply(ctx) {
         return null
       }
     })()
+    const unifiedModeOut = buildUnifiedModeNow(now, tz, {
+      phone,
+      lockArbiter: lockArbiterOut,
+      liveCoreState: liveCoreOut,
+      v6State: v6StateNow,
+    })
     return {
       v: 1, ...out, silence, sessionId, speaker: speakerOut,
       planModal,
       liveCore: liveCoreOut,
-      ...(v6Snap ? { v6: v6Snap } : {}),
+      unifiedMode: unifiedModeOut,
+      ...(v6Snap ? { v6: { ...v6Snap, unifiedMode: unifiedModeOut } } : {}),
       ...(superSpark ? { superSpark } : {}),
       boutId: liveBoutId,
       sealId: liveSealId,

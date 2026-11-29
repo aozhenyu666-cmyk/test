@@ -121,7 +121,7 @@ test('两个会话各挂各的人设；/say 带 role=strategist 就发给姐姐'
     assert.equal(big.contexts[1].name, 'dafeiyu-lock-truth')
     assert.match(sis.contexts[0].text(), /你是鱼丸/)
     assert.match(big.contexts[0].text(), /你是鲸澜，.*谋士/)
-    const a = await call(h.handler(), 'POST', '/dsh-go-companion/v1/say', { v: 1, requestId: 'say-to-sister-1', text: '在吗' })
+    const a = await call(h.handler(), 'POST', '/dsh-go-companion/v1/say', { v: 1, requestId: 'say-to-sister-1', text: '鱼丸在吗，刚坐回桌前' })
     assert.equal(a.status, 202)
     assert.equal(sis.sent.length, 1)
     const b = await call(h.handler(), 'POST', '/dsh-go-companion/v1/say', { v: 1, requestId: 'say-to-big-001', text: '我该考研还是工作', role: 'strategist' })
@@ -231,7 +231,7 @@ test('浮层里他刚回了一句：/plan 马上来问也不再发球（不把�
     // 晚上对账时段：不聊的时候这一问一定开口（姐姐对账），用来确认是"正在聊"把它压住的
     const phone = { app: 'com.tencent.mm', minutes: 1, screenOn: true, local: '21:40' }
     // 他发了一句；user/message 事件还没回来，手机的 /plan 就先到了
-    const say = await call(h.handler(), 'POST', '/dsh-go-companion/v1/say', { v: 1, requestId: 'say-race-0001', text: '哈哈哈' })
+    const say = await call(h.handler(), 'POST', '/dsh-go-companion/v1/say', { v: 1, requestId: 'say-race-0001', text: '刚刷完两道行测题歇口气' })
     assert.equal(say.status, 202)
     const plan = await call(h.handler(), 'POST', '/dsh-go-companion/v1/plan', { roll: 100, timeZone: 'Asia/Shanghai', phone })
     assert.equal(plan.body.speak, false, JSON.stringify(plan.body))

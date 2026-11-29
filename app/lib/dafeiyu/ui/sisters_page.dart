@@ -49,6 +49,7 @@ class _SistersPageState extends State<SistersPage> {
   Map<String, dynamic>? _memoryXray;
   List<Map<String, dynamic>> _stagingInbox = const [];
   bool _xrayBusy = false;
+  bool _hidePromotedStaging = false;
 
   @override
   void initState() {
@@ -141,9 +142,65 @@ class _SistersPageState extends State<SistersPage> {
     await _loadMemoryXray();
   }
 
+  Future<void> _promoteStagingToStele(String id) async {
+    await _channel.v6Op({'action': 'staging_to_stele', 'id': id});
+    await _loadMemoryXray();
+  }
+
   Future<void> _deleteStagingItem(String id) async {
     await _channel.v6Op({'action': 'staging_delete', 'id': id});
     await _loadMemoryXray();
+  }
+
+  Future<void> _openStagingActionSheet(Map<String, dynamic> item) async {
+    final id = '${item['id'] ?? ''}';
+    if (id.isEmpty) return;
+    final promoted = item['promoted'] == true;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Text(
+                '${item['text'] ?? ''}',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const Divider(height: 1),
+            if (!promoted)
+              ListTile(
+                leading: const Icon(Icons.memory_outlined),
+                title: const Text('转入永久记忆 + 导出 Obsidian'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_promoteStagingItem(id));
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.auto_awesome),
+              title: const Text('升格镌刻进《万世铭》长卷星图'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                unawaited(_promoteStagingToStele(id));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('移除此条临时记录'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                unawaited(_deleteStagingItem(id));
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _refresh() async {
@@ -350,6 +407,8 @@ class _SistersPageState extends State<SistersPage> {
     final budget = (x['budgetTokens'] as num?)?.round() ?? 900;
     final savedPct = (x['savedPct'] as num?)?.round() ?? 0;
     final totalPool = (x['totalPoolCount'] as num?)?.round() ?? 0;
+    final loreHits = (x['lorebookHitCount'] as num?)?.round() ?? 0;
+    final deduped = x['dedupedLegacyBlocks'] == true;
     final precise = x['preciseHits'] is List ? (x['preciseHits'] as List) : const [];
     final sparks = x['randomSparks'] is List ? (x['randomSparks'] as List) : const [];
 
@@ -361,7 +420,7 @@ class _SistersPageState extends State<SistersPage> {
           icon: AppIcons.info,
           iconColor: DshColors.of(context).info,
           title: '本轮注入 $injected / $budget tokens（比全量省 $savedPct%）',
-          subtitle: '总记忆原料 $totalPool 条 · 层0稳定底稿 + 层1精准Top3 + 层2确定性15m随机抽卡',
+          subtitle: '总记忆原料 $totalPool 条 · 情境命中 $loreHits 条${deduped ? ' · 已合并去重旧记忆块' : ''} · 15m 确定性随机抽卡',
           subtitleMaxLines: 2,
           value: _xrayBusy ? '重抽中' : '试抽下一轮',
           onTap: _xrayBusy ? null : () => unawaited(_loadMemoryXray(reroll: true)),
@@ -390,6 +449,9 @@ class _SistersPageState extends State<SistersPage> {
 
   Widget _stagingDbCard() {
     final colors = DshColors.of(context);
+    final visibleList = _hidePromotedStaging
+        ? _stagingInbox.where((item) => item['promoted'] != true).toList()
+        : _stagingInbox;
     return ListPageCard(
       key: const ValueKey('sisters-staging-db-card'),
       title: '临时信息投喂箱（临时数据库 · 先沉淀再转正）',
@@ -398,11 +460,19 @@ class _SistersPageState extends State<SistersPage> {
           icon: AppIcons.edit,
           iconColor: colors.info,
           title: '+ 随手丢 1 条进临时数据库',
-          subtitle: '固执申报与 5m 验收产出会自动留痕于此；重要内容点右侧转入永久/Obsidian',
+          subtitle: '固执申报与 5m 验收产出会自动留痕于此；点条目可转正进永久记忆 / 升格万世铭',
           subtitleMaxLines: 2,
           onTap: () => unawaited(_openAddStagingDialog()),
         ),
-        if (_stagingInbox.isEmpty)
+        if (_stagingInbox.isNotEmpty)
+          ListPageRow(
+            key: const ValueKey('sisters-staging-toggle-promoted'),
+            icon: AppIcons.history,
+            title: _hidePromotedStaging ? '仅看未转正条目（点击显示全部）' : '显示全部临时记录（点击隐藏已转正）',
+            value: '${visibleList.length}/${_stagingInbox.length}',
+            onTap: () => setState(() => _hidePromotedStaging = !_hidePromotedStaging),
+          ),
+        if (visibleList.isEmpty)
           const ListPageRow(
             icon: AppIcons.info,
             title: '临时数据库暂无条目',
@@ -410,23 +480,15 @@ class _SistersPageState extends State<SistersPage> {
             subtitleMaxLines: 2,
           )
         else
-          for (final item in _stagingInbox.take(5))
+          for (final item in visibleList.take(5))
             ListPageRow(
               icon: item['promoted'] == true ? AppIcons.allowed : AppIcons.history,
               iconColor: item['promoted'] == true ? colors.success : null,
               title: '${item['text'] ?? ''}',
               titleMaxLines: 2,
-              subtitle: '${item['category'] ?? '临时'} · ${item['promoted'] == true ? '已转正永久记忆' : '点击可转正进永久记忆 / 导出 Obsidian'}',
-              value: item['promoted'] == true ? '删除' : '转正',
-              onTap: () {
-                final id = '${item['id'] ?? ''}';
-                if (id.isEmpty) return;
-                if (item['promoted'] == true) {
-                  unawaited(_deleteStagingItem(id));
-                } else {
-                  unawaited(_promoteStagingItem(id));
-                }
-              },
+              subtitle: '${item['category'] ?? '临时'} · ${item['promoted'] == true ? '已转正永久记忆（可升格万世铭）' : '点击可转正永久记忆 / 升格万世铭'}',
+              value: '操作',
+              onTap: () => unawaited(_openStagingActionSheet(item)),
             ),
       ],
     );

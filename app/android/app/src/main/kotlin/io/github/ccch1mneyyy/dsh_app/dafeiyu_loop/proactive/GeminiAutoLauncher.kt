@@ -139,6 +139,7 @@ object GeminiAutoLauncher {
         mode: String = "instant",
         autoClickLive: Boolean = true,
         requestScreenShare: Boolean = false,
+        requestCamera: Boolean = false,
         directLive: Boolean = false,
         onResult: ((Boolean) -> Unit)? = null,
     ) {
@@ -152,6 +153,7 @@ object GeminiAutoLauncher {
                 mode = mode,
                 autoClickLive = autoClickLive,
                 requestScreenShare = requestScreenShare,
+                requestCamera = requestCamera,
                 directLive = directLive,
                 onResult = onResult,
             )
@@ -171,6 +173,7 @@ object GeminiAutoLauncher {
         mode: String,
         autoClickLive: Boolean,
         requestScreenShare: Boolean,
+        requestCamera: Boolean,
         directLive: Boolean,
         onResult: ((Boolean) -> Unit)?,
     ) {
@@ -201,7 +204,9 @@ object GeminiAutoLauncher {
         val effectiveVoice = voiceLine.ifBlank {
             if (directLive) "已切回语音 Live，直接开口说出你眼前这一步" else ""
         }
-        if (effectiveVoice.isNotBlank()) {
+        val speakAfterVerifiedLive = directLive && autoClickLive && PhoneA11yService.isConnected()
+        fun speakEffectiveVoice() {
+            if (effectiveVoice.isBlank()) return
             val spoken = VoicePlan.brief(effectiveVoice) ?: effectiveVoice.trim().take(VoicePlan.MAX_CHARS)
             if (spoken.isNotEmpty()) {
                 runCatching {
@@ -209,6 +214,9 @@ object GeminiAutoLauncher {
                     VoiceOut.speak(VoicePlan(spoken, VoicePlan.DEFAULT_RATE, VoicePlan.DEFAULT_PITCH)) {}
                 }
             }
+        }
+        if (!speakAfterVerifiedLive) {
+            speakEffectiveVoice()
         }
         copyBriefToClipboard(app, brief)
 
@@ -219,11 +227,20 @@ object GeminiAutoLauncher {
                     app,
                     brief,
                     requestScreenShare = requestScreenShare,
+                    requestCamera = requestCamera,
                     directLive = directLive,
                 ) { autoOk, _ ->
+                    if (speakAfterVerifiedLive) {
+                        if (autoOk) {
+                            main.postDelayed({ speakEffectiveVoice() }, 500L)
+                        } else {
+                            speakEffectiveVoice()
+                        }
+                    }
                     onResult?.invoke(autoOk)
                 }
             } else {
+                if (speakAfterVerifiedLive) speakEffectiveVoice()
                 onResult?.invoke(opened)
             }
         }

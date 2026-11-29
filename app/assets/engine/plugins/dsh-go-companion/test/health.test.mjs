@@ -35,3 +35,22 @@ test('常见的坏法：手机没对表、测试模式开着、没笔记库、�
   assert.doesNotMatch(t, /✓ 公约/)
   assert.match(t, /✗ 测试模式开着：锁只提示、不真锁/)
 })
+
+test('Live 掉回文字页与高频掉麦预警带直修入口 live_core', () => {
+  const dropped = healthItems({ ...GOOD, liveDroppedToText: true })
+  const dropItem = dropped.find((x) => x.id === 'live-drop')
+  assert.equal(dropItem?.level, 'warn')
+  assert.equal(dropItem?.fix, 'live_core')
+  assert.match(dropItem?.label, /退回 Gemini 文字页/)
+
+  const freq = healthItems({ ...GOOD, liveDroppedToText: false, liveDropCountToday: 4 })
+  const freqItem = freq.find((x) => x.id === 'live-drop')
+  assert.equal(freqItem?.level, 'warn')
+  assert.equal(freqItem?.fix, 'live_core')
+  assert.match(freqItem?.label, /已达 4 次/)
+
+  const noNotifPerm = healthItems({ ...GOOD, liveAlwaysOn: true, notifListenerEnabled: false })
+  const notifItem = noNotifPerm.find((x) => x.id === 'notif-listener')
+  assert.equal(notifItem?.level, 'warn')
+  assert.equal(notifItem?.fix, 'notificationListener')
+})

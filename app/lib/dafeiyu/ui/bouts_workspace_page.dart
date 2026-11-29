@@ -80,6 +80,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
   /// 今天的时间轴验收点（单独在后台读，慢了不挡局页）。
   Map<String, dynamic>? _seals;
   Map<String, dynamic> _bouts = const {};
+  Map<String, dynamic> _scheduler = const {};
   List<Map<String, dynamic>> _clocks = const [];
   Timer? _poller;
 
@@ -231,6 +232,9 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     if (!silent && mounted) setState(() => _loading = true);
     unawaited(_channel.sealsOp({'action': 'list'}).then((r) {
       if (mounted && r != null && r['ok'] == true) setState(() => _seals = r);
+    }).catchError((_) {}));
+    unawaited(_channel.v6Op({'action': 'scheduler_overview'}).then((r) {
+      if (mounted && r != null && r['ok'] == true) setState(() => _scheduler = r);
     }).catchError((_) {}));
     final results = await Future.wait([
       _channel.todayStatus().catchError((_) => null),
@@ -791,6 +795,75 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
 
 
 
+  Widget _buildSchedulerCockpitCard(DshColors colors) {
+    final nextAct = _scheduler['nextAction'] is Map
+        ? Map<String, dynamic>.from(_scheduler['nextAction'] as Map)
+        : const <String, dynamic>{};
+    final ctx = _scheduler['context'] is Map
+        ? Map<String, dynamic>.from(_scheduler['context'] as Map)
+        : const <String, dynamic>{};
+    final horizons = _scheduler['horizons'] is Map
+        ? Map<String, dynamic>.from(_scheduler['horizons'] as Map)
+        : const <String, dynamic>{};
+    final microList = _scheduler['microRoutines'] is List ? _scheduler['microRoutines'] as List : const [];
+    final dailyList = _scheduler['dailyBlocks'] is List ? _scheduler['dailyBlocks'] as List : const [];
+    final matchedRules = _scheduler['matchedRules'] is List ? _scheduler['matchedRules'] as List : const [];
+    final longCount = ((horizons['longCount'] as num?)?.toInt() ?? 0) + ((horizons['mediumCount'] as num?)?.toInt() ?? 0);
+    final microDone = (ctx['completedMicroCount'] as num?)?.toInt() ?? 0;
+    final microTotal = microList.length;
+    final title = '${nextAct['title'] ?? '统一灵活调度核 · 一眼总览'}';
+    final reason = '${nextAct['reason'] ?? ''}'.trim();
+    final pulse = '长线 $longCount · 今日 ${dailyList.length} 块 · 内务 $microDone/$microTotal · 规则 ${matchedRules.length} 命中';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: OverviewCard(
+        key: const ValueKey('today-scheduler-cockpit-card'),
+        leading: const OverviewGlyph(AppIcons.planMode, tint: 2),
+        title: Text(title),
+        subtitle: Text(reason.isNotEmpty ? '$reason\n$pulse' : pulse, maxLines: 2, overflow: TextOverflow.ellipsis),
+        trailing: StatusChip(
+          tone: matchedRules.isNotEmpty ? StatusTone.warn : StatusTone.ok,
+          label: '调度核',
+        ),
+        onTap: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.scheduler)),
+        footer: Padding(
+          padding: const EdgeInsets.only(left: OverviewCard.inset),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              ActionChip(
+                label: const Text('调度核'),
+                onPressed: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.scheduler)),
+              ),
+              ActionChip(
+                label: const Text('🔒 锁'),
+                onPressed: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
+              ),
+              ActionChip(
+                label: const Text('📝 题库'),
+                onPressed: () => unawaited(BankManagerPage.open(context, channel: _channel)),
+              ),
+              ActionChip(
+                label: const Text('🧠 复习'),
+                onPressed: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.poolAndBus)),
+              ),
+              ActionChip(
+                label: const Text('🎙 Live'),
+                onPressed: () => unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop)),
+              ),
+              ActionChip(
+                label: const Text('📅 计划'),
+                onPressed: () => unawaited(PlanModalityPage.open(context, channel: _channel, loopChannel: _loop)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildLiveKeeperEntryCard(DshColors colors) {
     final lcRaw = _today['liveCore'];
     final lc = lcRaw is Map ? Map<String, dynamic>.from(lcRaw) : const <String, dynamic>{};
@@ -1037,6 +1110,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
           child: Center(child: CircularProgressIndicator()),
         )
       else ...[
+        inset(_buildSchedulerCockpitCard(colors)),
         inset(_buildLiveKeeperEntryCard(colors)),
         inset(_buildFocusHeroCard(colors), bottom: 16),
         ?_buildActiveContractCard(colors),

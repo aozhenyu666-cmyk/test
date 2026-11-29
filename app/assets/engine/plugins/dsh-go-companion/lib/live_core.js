@@ -143,9 +143,18 @@ export const THINKING_SCALPELS = Object.freeze([
   { id: 'feynman', name: '⑦ 闭卷回想 & 费曼讲解', rule: '遮住原文 30 秒口述骨架，用 3 句大白话讲给外行听（术语堆砌=假懂重讲）' },
 ])
 
+export const LIVE_CHECK_MODES = Object.freeze([
+  'any_live',
+  'visual_live',
+  'screen_share_required',
+  'camera_required',
+])
+
 export const LIVE_REASON_LABELS = Object.freeze({
   always_on_keeper: '常驻 Live 护航自动拉回',
   live_early_bailout: '进入 Live 秒退 · 严格强拉回',
+  live_dropped_to_text: '退回 Gemini 文字页（非 Live 通话）· 强制拉回',
+  live_missing_visual: '仅语音未开录屏/摄像头 · 按检查模式强制拉回',
   headset_live_dropped: '息屏戴耳机掉麦 · 语音唤醒拉回',
   pulse_super_downclock: '5分钟声学节拍 · 打破不碰手机降频',
   no_plan_acoustic_ignite: '未定计划超时 · 声学破冰接管',
@@ -248,11 +257,14 @@ function normalizeRecap(raw) {
 
 function normalizeLiveState(raw) {
   const s = raw && typeof raw === 'object' ? raw : {}
+  const checkRaw = String(s.liveCheckMode || '').trim().toLowerCase()
   return {
     v: 1,
     enabled: s.enabled !== false,
     autoReengage: s.autoReengage !== false,
     wantScreenShare: s.wantScreenShare !== false,
+    wantCamera: Boolean(s.wantCamera),
+    liveCheckMode: LIVE_CHECK_MODES.includes(checkRaw) ? checkRaw : 'any_live',
     alwaysOnLive: Boolean(s.alwaysOnLive),
     keeperStrict: s.keeperStrict !== false,
     headsetKeepalive: s.headsetKeepalive !== false,
@@ -271,6 +283,11 @@ function normalizeLiveState(raw) {
     mutedUntil: Math.max(0, Number(s.mutedUntil) || 0),
     lastVoiceActiveAt: Math.max(0, Number(s.lastVoiceActiveAt) || 0),
     lastVoiceDropHandledAt: Math.max(0, Number(s.lastVoiceDropHandledAt) || 0),
+    liveStreakStartedAt: Math.max(0, Number(s.liveStreakStartedAt) || 0),
+    liveContinuousSec: Math.max(0, Math.round(Number(s.liveContinuousSec) || 0)),
+    liveLongestSecToday: Math.max(0, Math.round(Number(s.liveLongestSecToday) || 0)),
+    liveContinuousDay: String(s.liveContinuousDay || ''),
+    liveDropCountToday: Math.max(0, Math.round(Number(s.liveDropCountToday) || 0)),
     lastIgniteAt: Math.max(0, Number(s.lastIgniteAt) || 0),
     lastQuizReliefAt: Math.max(0, Number(s.lastQuizReliefAt) || 0),
     receiptSinceLastLive: Boolean(s.receiptSinceLastLive),
@@ -284,6 +301,106 @@ function normalizeLiveState(raw) {
     lastYieldLoggedAt: Math.max(0, Number(s.lastYieldLoggedAt) || 0),
     lastYieldLoggedReason: String(s.lastYieldLoggedReason || ''),
     quizReliefCount: Math.max(0, Number(s.quizReliefCount) || 0),
+  }
+}
+
+/**
+ * 统一判定当前 Live 硬件/实名通知信号是否满足所选 [liveCheckMode]。
+ */
+export function isLiveSignalsSatisfied(signals = null, liveCheckMode = 'any_live', voiceFallback = false) {
+  const mode = LIVE_CHECK_MODES.includes(String(liveCheckMode || '').trim().toLowerCase())
+    ? String(liveCheckMode).trim().toLowerCase()
+    : 'any_live'
+  const sig = signals && typeof signals === 'object' ? signals : null
+  const kernelDenied = Boolean(
+    sig &&
+    sig.shizukuKernelAvailable === true &&
+    !sig.kernelMicRunning &&
+    !sig.kernelCameraRunning &&
+    !sig.kernelScreenRunning &&
+    !sig.voicePlayback &&
+    !sig.virtualDisplayActive &&
+    !sig.screenCastNotifActive,
+  )
+  const screenShare = Boolean(
+    sig && (sig.kernelScreenRunning || sig.screenShareActive || sig.virtualDisplayActive || sig.screenCastNotifActive || sig.screenShareText),
+  )
+  const camera = Boolean(sig && (sig.kernelCameraRunning || sig.cameraLiveActive || sig.cameraInUse || sig.cameraNotifActive))
+  const fgsWithEvidence = Boolean(
+    sig && sig.geminiFgsActive && (sig.micRecording || sig.voicePlayback || sig.geminiNetActive),
+  )
+  const voiceActive = kernelDenied
+    ? false
+    : Boolean(
+        voiceFallback ||
+        (sig && (
+          sig.kernelMicRunning ||
+          sig.voiceLiveActive ||
+          sig.liveOnline ||
+          sig.geminiNotifActive ||
+          fgsWithEvidence ||
+          screenShare ||
+          camera
+        )),
+      )
+  let online = voiceActive
+  if (mode === 'screen_share_required') online = screenShare
+  else if (mode === 'camera_required') online = camera
+  else if (mode === 'visual_live') online = screenShare || camera
+  return {
+    mode,
+    online,
+    voiceActive,
+    screenShare,
+    camera,
+    voiceOnlyMissingVisual: Boolean(voiceActive && !online),
+    probeTier: String(sig?.probeTier || 'hardware_notif'),
+    liveMutedOrIdleSuspect: Boolean(sig?.liveMutedOrIdleSuspect || kernelDenied),
+  }
+}
+
+/**
+ * 追踪同一自然日内 Gemini Live 真通话的连续在麦时长与退出次数（纯函数可测）。
+ */
+export function trackLiveContinuity(
+  stateRaw = null,
+  { now = Date.now(), day = '', liveOnlineNow = false, graceMs = 25_000 } = {},
+) {
+  const st = normalizeLiveState(stateRaw)
+  const dayKey = String(day || '').trim() || new Date(now).toISOString().slice(0, 10)
+  const sameDay = !st.liveContinuousDay || st.liveContinuousDay === dayKey
+  let longest = sameDay ? st.liveLongestSecToday : 0
+  let drops = sameDay ? st.liveDropCountToday : 0
+  let startedAt = st.liveStreakStartedAt
+  let continuousSec = st.liveContinuousSec
+  const effGrace = Math.max(15_000, Number(graceMs) || 25_000)
+
+  if (liveOnlineNow) {
+    if (startedAt <= 0 || (st.lastVoiceActiveAt > 0 && now - st.lastVoiceActiveAt > effGrace)) {
+      startedAt = now
+    }
+    continuousSec = Math.max(1, Math.floor((now - startedAt) / 1000))
+    longest = Math.max(longest, continuousSec)
+    return {
+      liveContinuousDay: dayKey,
+      liveStreakStartedAt: startedAt,
+      liveContinuousSec: continuousSec,
+      liveLongestSecToday: longest,
+      liveDropCountToday: drops,
+    }
+  }
+
+  if (startedAt > 0 && st.lastVoiceActiveAt > 0 && now - st.lastVoiceActiveAt >= effGrace) {
+    drops += 1
+    startedAt = 0
+    continuousSec = 0
+  }
+  return {
+    liveContinuousDay: dayKey,
+    liveStreakStartedAt: startedAt,
+    liveContinuousSec: startedAt > 0 ? continuousSec : 0,
+    liveLongestSecToday: longest,
+    liveDropCountToday: drops,
   }
 }
 
@@ -426,6 +543,7 @@ export function buildLiveCoreBrief({
   customFeed = '',
   scalpelHint = '',
   department = null,
+  v6Context = null,
 } = {}) {
   const face = dice || LIVE_DICE_FACES[0]
   const tierKey = LIVE_ENERGY_TIERS[String(energyTier || '').toUpperCase()] ? String(energyTier).toUpperCase() : 'L2'
@@ -436,6 +554,22 @@ export function buildLiveCoreBrief({
     ? department
     : resolveLiveDepartmentFlow({ customFeed, dice: face, anchor, energyTier: tierKey, reason })
   const customText = String(customFeed || '').replace(/\r/g, '').trim().slice(0, 900)
+  const v6Dec = v6Context?.activeDeclaration && typeof v6Context.activeDeclaration === 'object' ? v6Context.activeDeclaration : null
+  const v6Cad = v6Context?.cadence && typeof v6Context.cadence === 'object' ? v6Context.cadence : null
+  const v6Staging = Array.isArray(v6Context?.recentStaging) ? v6Context.recentStaging.slice(0, 2) : []
+  const v6FocusLines = []
+  if (v6Dec?.task) {
+    v6FocusLines.push(`- 刚申报正事：【${cleanLine(v6Dec.category || '推进', 20)}】${cleanLine(v6Dec.task, 120)}${v6Dec.blocker ? `（卡点：${cleanLine(v6Dec.blocker, 80)}）` : ''}`)
+  }
+  if (v6Cad?.active && v6Cad?.knowledgeAnchor?.claim) {
+    v6FocusLines.push(`- 5m 知识锚点（第${v6Cad.round || 1}轮）：${cleanLine(v6Cad.knowledgeAnchor.claim, 110)}｜追问：${cleanLine(v6Cad.knowledgeAnchor.question || '', 90)}`)
+  } else if (v6Cad?.active && v6Cad?.target) {
+    v6FocusLines.push(`- 当前 5m 节拍靶子（第${v6Cad.round || 1}轮）：${cleanLine(v6Cad.target, 110)}`)
+  }
+  for (const stg of v6Staging) {
+    const t = cleanLine(typeof stg === 'string' ? stg : stg?.text || '', 90)
+    if (t) v6FocusLines.push(`- 临时库近期笔记：${t}`)
+  }
   const setting = settingLines(settingText || DEFAULT_GEMINI_SETTING, 6)
   const frontLabel = cleanLine(phone?.label || phone?.app || '当前桌面/未知界面', 40)
   const frontMin = Math.max(0, Math.round(Number(phone?.minutes) || 0))
@@ -453,6 +587,7 @@ export function buildLiveCoreBrief({
       `【四部门自动值班：${dept.label} → 下一跳：${dept.nextLabel}】${dept.sopHint}`,
       ...(dept.redFlagAlert ? [`- 🚨 红旗防骗预警：${dept.redFlagAlert}`] : []),
       ...(dept.mainlineAlert ? [`- ⚠️ 主航道提醒：${dept.mainlineAlert}`] : []),
+      ...(v6FocusLines.length ? ['', '【当下已申报靶子与 5m 知识锚点（第一优先级）】', ...v6FocusLines] : []),
       ...(customText ? ['', '【用户即时投喂素材（剪贴板/链接/思考 · 文本模式可直接读取深拆）】', customText] : []),
       '',
       '【双鱼已备好的刷题与经历素材】',
@@ -509,6 +644,7 @@ export function buildLiveCoreBrief({
     `- 部门动作：${dept.sopHint}`,
     ...(dept.redFlagAlert ? [`- 🚨 红旗防骗预警：${dept.redFlagAlert}`] : []),
     ...(dept.mainlineAlert ? [`- ⚠️ 主航道提醒：${dept.mainlineAlert}`] : []),
+    ...(v6FocusLines.length ? ['', '【当下已申报靶子与 5m 知识锚点（第一优先级）】', ...v6FocusLines] : []),
     ...(customText
       ? [
           '',
@@ -626,19 +762,30 @@ export function evaluateLiveCore({
   hasTodayPlan = true,
   runningBout = false,
   lastLiveDurationSec = 0,
+  v6Context = null,
+  planModalityStrict = false,
   force = false,
   rng = Math.random,
 } = {}) {
-  const ts = Math.max(0, Number(now) || Date.now())
-  const st = normalizeLiveState(state)
-    const voiceActiveNow = Boolean(phone?.geminiVoiceActive || phone?.liveSignals?.liveOnline)
+    const ts = Math.max(0, Number(now) || Date.now())
+    const tzName = zoneOr(config?.timeZone || 'Asia/Shanghai')
+    const st = normalizeLiveState(state)
+    const liveCheckRes = isLiveSignalsSatisfied(phone?.liveSignals, st.liveCheckMode, Boolean(phone?.geminiVoiceActive))
+    const voiceActiveNow = liveCheckRes.online
+    const voiceOnlyMissingVisual = Boolean(liveCheckRes.voiceOnlyMissingVisual)
     const explicitDropAgoMs = Math.max(0, Number(phone?.liveDroppedAgoMs) || 0)
     const inferredDropAgoMs = (!voiceActiveNow && st.lastVoiceActiveAt > 0) ? Math.max(0, ts - st.lastVoiceActiveAt) : 0
     const dropAgoMs = explicitDropAgoMs > 0 ? explicitDropAgoMs : inferredDropAgoMs
     const resolvedTargetMode = targetMode === 'text' ? 'text' : (targetMode === 'live' ? 'live' : 'live')
+    const continuity = trackLiveContinuity(st, {
+      now: ts,
+      day: zoneYmd(ts, tzName),
+      liveOnlineNow: voiceActiveNow,
+    })
 
     const nextBase = {
       ...st,
+      ...continuity,
       lastVoiceActiveAt: voiceActiveNow ? ts : st.lastVoiceActiveAt,
       receiptSinceLastLive: voiceActiveNow ? false : st.receiptSinceLastLive,
     }
@@ -681,11 +828,12 @@ export function evaluateLiveCore({
       if (planModal?.active && !modalStale) return yieldWith('plan_modal_priority', 'yielded_plan_modal')
       if (mealOrQuiet) return yieldWith('meal_or_quiet', 'standby')
       const inTextGrace = st.textGraceUntil > ts && (st.preferredMode === 'text' || (inGemini && !voiceActiveNow))
+      const effectiveAlwaysOn = Boolean(st.alwaysOnLive || planModalityStrict)
       if (voiceActiveNow) return yieldWith('live_running', 'live_active')
       if (inTextGrace) return yieldWith('text_mode_grace', 'text_mode')
-      if (inGemini && !st.alwaysOnLive) return yieldWith('live_running', 'live_active')
-      if (inGemini && st.alwaysOnLive && !st.keeperStrict) return yieldWith('live_running', 'live_active')
-      if (inGemini && st.alwaysOnLive && st.keeperStrict && st.lastIgniteAt > 0 && ts - st.lastIgniteAt < 20_000) {
+      if (inGemini && !effectiveAlwaysOn) return yieldWith('live_running', 'live_active')
+      if (inGemini && effectiveAlwaysOn && !st.keeperStrict) return yieldWith('live_running', 'live_active')
+      if (inGemini && effectiveAlwaysOn && st.keeperStrict && st.lastIgniteAt > 0 && ts - st.lastIgniteAt < 20_000) {
         return yieldWith('live_running', 'live_active')
       }
     if (phone?.screenOn === false) {
@@ -730,6 +878,7 @@ export function evaluateLiveCore({
           arbiter,
           hasTodayPlan,
           runningBout,
+          v6Context,
           rng,
         })
         return res
@@ -775,6 +924,7 @@ export function evaluateLiveCore({
           arbiter,
           hasTodayPlan,
           runningBout,
+          v6Context,
           rng,
         })
       }
@@ -799,11 +949,32 @@ export function evaluateLiveCore({
 
     if (st.mutedUntil > ts || Number(config?.muteUntil) > ts) return yieldWith('muted', 'muted')
 
+    const effectiveAlwaysOnNow = Boolean(st.alwaysOnLive || planModalityStrict)
     const liveDurSec = Math.max(0, Number(phone?.lastLiveDurationSec ?? lastLiveDurationSec) || 0)
     const minDropForBailout = st.keeperStrict ? LIVE_CORE_DEFAULTS.strictReengageMinDropMs : LIVE_CORE_DEFAULTS.reengageMinDropMs
-    const isEarlyBailout = Boolean(
+    const isDroppedToText = Boolean(
       st.energyTier !== 'L0' &&
-      st.alwaysOnLive &&
+      effectiveAlwaysOnNow &&
+      st.keeperStrict &&
+      inGemini &&
+      !voiceActiveNow &&
+      !voiceOnlyMissingVisual &&
+      !(st.textGraceUntil > ts) &&
+      (st.lastVoiceActiveAt > 0 ? dropAgoMs >= minDropForBailout : true),
+    )
+    const isMissingVisual = Boolean(
+      st.energyTier !== 'L0' &&
+      effectiveAlwaysOnNow &&
+      st.keeperStrict &&
+      voiceOnlyMissingVisual &&
+      !(st.textGraceUntil > ts) &&
+      (st.lastVoiceActiveAt > 0 ? dropAgoMs >= minDropForBailout : true),
+    )
+    const isEarlyBailout = Boolean(
+      !isDroppedToText &&
+      !isMissingVisual &&
+      st.energyTier !== 'L0' &&
+      effectiveAlwaysOnNow &&
       st.autoReengage &&
       st.lastVoiceActiveAt > 0 &&
       st.lastVoiceActiveAt > st.lastVoiceDropHandledAt &&
@@ -816,25 +987,31 @@ export function evaluateLiveCore({
     )
 
     const canReengage = Boolean(
+      !isDroppedToText &&
+      !isMissingVisual &&
       !isEarlyBailout &&
       st.autoReengage &&
       st.lastVoiceActiveAt > 0 &&
       st.lastVoiceActiveAt > st.lastVoiceDropHandledAt &&
       !voiceActiveNow &&
       !st.receiptSinceLastLive &&
-      dropAgoMs >= (st.alwaysOnLive && st.keeperStrict ? LIVE_CORE_DEFAULTS.strictReengageMinDropMs : LIVE_CORE_DEFAULTS.reengageMinDropMs) &&
+      dropAgoMs >= (effectiveAlwaysOnNow && st.keeperStrict ? LIVE_CORE_DEFAULTS.strictReengageMinDropMs : LIVE_CORE_DEFAULTS.reengageMinDropMs) &&
       dropAgoMs <= LIVE_CORE_DEFAULTS.reengageMaxDropMs,
     )
 
-    const keeperCooldownMs = st.alwaysOnLive
+    const keeperCooldownMs = effectiveAlwaysOnNow
       ? (st.keeperStrict ? LIVE_CORE_DEFAULTS.strictAutoCooldownMs : Math.min(st.autoCooldownMs, 120_000))
       : st.autoCooldownMs
-    if (!canReengage && !isEarlyBailout && st.lastIgniteAt > 0 && ts - st.lastIgniteAt < keeperCooldownMs) {
+    if (!isDroppedToText && !isMissingVisual && !canReengage && !isEarlyBailout && st.lastIgniteAt > 0 && ts - st.lastIgniteAt < keeperCooldownMs) {
       return yieldWith('cooldown', 'standby')
     }
 
     let triggerReason = ''
-    if (isEarlyBailout) {
+    if (isMissingVisual) {
+      triggerReason = 'live_missing_visual'
+    } else if (isDroppedToText) {
+      triggerReason = 'live_dropped_to_text'
+    } else if (isEarlyBailout) {
       triggerReason = 'live_early_bailout'
     } else if (canReengage) {
       triggerReason = 'live_reengage'
@@ -850,24 +1027,28 @@ export function evaluateLiveCore({
       (['fun', 'game', 'other'].includes(fgTierNorm) && idleMin >= LIVE_CORE_DEFAULTS.idleTriggerMin)
     ) {
       triggerReason = 'dice_spark_live'
-    } else if (st.alwaysOnLive && st.energyTier !== 'L0') {
+    } else if (effectiveAlwaysOnNow && st.energyTier !== 'L0') {
       triggerReason = 'always_on_keeper'
     }
 
     if (!triggerReason) return yieldWith('standby', 'standby')
 
     const urgent = triggerReason === 'live_early_bailout' ||
+      triggerReason === 'live_dropped_to_text' ||
+      triggerReason === 'live_missing_visual' ||
       (triggerReason === 'always_on_keeper' && Boolean(st.keeperStrict)) ||
-      (triggerReason === 'live_reengage' && Boolean(st.alwaysOnLive && st.keeperStrict))
+      (triggerReason === 'live_reengage' && Boolean(effectiveAlwaysOnNow && st.keeperStrict))
 
     return buildTriggeredResult({
       ts,
       nextBase,
       reason: triggerReason,
-      action: (triggerReason === 'live_reengage' || triggerReason === 'live_early_bailout') ? 'reengage' : 'ignite',
+      action: (triggerReason === 'live_reengage' || triggerReason === 'live_early_bailout' || triggerReason === 'live_dropped_to_text' || triggerReason === 'live_missing_visual') ? 'reengage' : 'ignite',
       urgent,
       playChime: Boolean(
         triggerReason === 'live_early_bailout' ||
+        triggerReason === 'live_dropped_to_text' ||
+        triggerReason === 'live_missing_visual' ||
         (st.pulseIntervalMin > 0 && (triggerReason === 'always_on_keeper' || triggerReason === 'gaze_ignite_under_lock' || triggerReason === 'live_reengage')),
       ),
       targetMode: 'live',
@@ -891,6 +1072,7 @@ export function evaluateLiveCore({
       arbiter,
       hasTodayPlan,
       runningBout,
+      v6Context,
       rng,
     })
   }
@@ -922,6 +1104,7 @@ export function evaluateLiveCore({
     arbiter,
     hasTodayPlan,
     runningBout,
+    v6Context,
     rng,
   })
 }
@@ -955,6 +1138,7 @@ function buildTriggeredResult({
   arbiter = null,
   hasTodayPlan = true,
   runningBout = false,
+  v6Context = null,
   rng,
 }) {
   const mergedSnippets = [
@@ -1015,6 +1199,7 @@ function buildTriggeredResult({
     customFeed,
     scalpelHint,
     department,
+    v6Context,
   })
   const dualTrackNext = pickDualTrackNextStep({
     horizons,
@@ -1022,28 +1207,50 @@ function buildTriggeredResult({
     reviewCards,
     vaultRecent: mergedSnippets,
   })
-  const shortAsk = cleanLine(anchor?.prompt || dice.ask, 64)
+  const v6TaskHint = !customFeed && v6Context?.activeDeclaration?.task
+    ? cleanLine(v6Context.activeDeclaration.task, 38)
+    : ''
+  const v6AnchorClaim = !customFeed && v6Context?.cadence?.active && v6Context?.cadence?.knowledgeAnchor?.claim
+    ? cleanLine(v6Context.cadence.knowledgeAnchor.claim, 38)
+    : ''
+  const shortAsk = cleanLine(v6AnchorClaim || anchor?.prompt || dice.ask, 64)
   const voiceLine = reason === 'pulse_super_downclock'
     ? dualTrackNext.voiceCue
     : (reason === 'headset_live_dropped'
         ? '耳机里的 Gemini Live 刚才断了，别滑进发呆，按一下耳机或亮屏点回到 Live 继续聊'
         : (targetMode === 'text'
             ? '已切至 Gemini 文本模式并带上双鱼素材，直接粘贴发消息调 MCP 沉淀'
-            : (reason === 'live_early_bailout'
-                ? `刚才进 Live 秒退了，回来看屏直接接招：${cleanLine(dice.ask, 48)}`
-                : (reason === 'live_reengage'
-                    ? `刚才连麦断了，别直接散掉，回 Live 接一句：${cleanLine(dice.ask, 54)}`
-                    : `骰${dice.face}${dice.name}。${shortAsk}`))))
+            : (reason === 'live_missing_visual'
+                ? '当前检查模式要求打开录屏或摄像头，仅语音不算达标，正在补开画面'
+                : (reason === 'live_dropped_to_text'
+                    ? `你退回 Gemini 文字页了，文字页不算 Live 在线，${v6TaskHint ? `立刻点回 Live 继续「${v6TaskHint}」` : '立刻点回 Live 继续通话'}`
+                    : (reason === 'live_early_bailout'
+                        ? `刚才进 Live 秒退了，${v6TaskHint ? `继续刚才的「${v6TaskHint}」` : `回来看屏直接接招：${cleanLine(dice.ask, 48)}`}`
+                        : (reason === 'live_reengage'
+                            ? `刚才连麦断了，别直接散掉，${v6TaskHint ? `回 Live 咬住「${v6TaskHint}」` : `回 Live 接一句：${cleanLine(dice.ask, 54)}`}`
+                            : (v6TaskHint && reason === 'always_on_keeper'
+                                ? `常驻 Live 护航：继续推进「${v6TaskHint}」，直接开说`
+                                : `骰${dice.face}${dice.name}。${shortAsk}`)))))))
   const topic = targetMode === 'text'
-    ? `文本沉淀：${cleanLine(anchor?.topic || '双鱼喂料与 MCP 落库', 40)}`
+    ? `文本沉淀：${cleanLine(v6TaskHint || anchor?.topic || '双鱼喂料与 MCP 落库', 40)}`
     : (reason === 'pulse_super_downclock'
         ? `5m 声学节拍：${cleanLine(dualTrackNext.microTask, 40)}`
         : (reason === 'headset_live_dropped'
             ? '息屏耳机 Live 掉线唤醒'
-            : `骰${dice.face}·${dice.name}：${cleanLine(anchor?.topic || '高密度拆题', 40)}`))
+            : (reason === 'live_missing_visual'
+                ? '仅语音未达标 · 自动补开录屏/摄像头'
+                : (reason === 'live_dropped_to_text'
+                    ? `文字页防退·回 Live：${cleanLine(v6TaskHint || '保持长连', 36)}`
+                    : `骰${dice.face}·${dice.name}：${cleanLine(v6TaskHint || anchor?.topic || '高密度拆题', 40)}`))))
   const autoClickLive = !voiceOnly && targetMode !== 'text'
-  const directLive = autoClickLive && ['always_on_keeper', 'live_early_bailout', 'headset_live_dropped', 'live_reengage'].includes(reason)
-  const requestScreenShare = !voiceOnly && targetMode !== 'text' && Boolean(nextBase.wantScreenShare)
+  const directLive = autoClickLive && ['always_on_keeper', 'live_early_bailout', 'live_dropped_to_text', 'live_missing_visual', 'headset_live_dropped', 'live_reengage'].includes(reason)
+  const requestScreenShare = !voiceOnly && targetMode !== 'text' && (
+    nextBase.liveCheckMode === 'screen_share_required' ||
+    (nextBase.liveCheckMode !== 'camera_required' && Boolean(nextBase.wantScreenShare))
+  )
+  const requestCamera = !voiceOnly && targetMode !== 'text' && (
+    nextBase.liveCheckMode === 'camera_required' || Boolean(nextBase.wantCamera)
+  )
   const payload = {
     id: `live-${ts.toString(36)}-${dice.face}`,
     at: ts,
@@ -1066,6 +1273,7 @@ function buildTriggeredResult({
     feedPreview: sisterFeed,
     autoClickLive,
     requestScreenShare,
+    requestCamera,
     pullMode: 'instant',
   }
   const nextPhase = voiceOnly ? 'voice_nudge' : (targetMode === 'text' ? 'text_mode' : 'ignited')
@@ -1073,10 +1281,10 @@ function buildTriggeredResult({
     ...nextBase,
     lastIgniteAt: ts,
     lastPulseAt: reason === 'pulse_super_downclock' ? ts : nextBase.lastPulseAt,
-    lastVoiceDropHandledAt: (reason === 'live_reengage' || reason === 'live_early_bailout' || reason === 'headset_live_dropped')
+    lastVoiceDropHandledAt: (reason === 'live_reengage' || reason === 'live_early_bailout' || reason === 'live_dropped_to_text' || reason === 'live_missing_visual' || reason === 'headset_live_dropped')
       ? ts
       : nextBase.lastVoiceDropHandledAt,
-    earlyBailoutCount: reason === 'live_early_bailout' ? (nextBase.earlyBailoutCount + 1) : nextBase.earlyBailoutCount,
+    earlyBailoutCount: (reason === 'live_early_bailout' || reason === 'live_dropped_to_text') ? (nextBase.earlyBailoutCount + 1) : nextBase.earlyBailoutCount,
     lastFeedPreview: sisterFeed,
     lastDepartment: department,
     recentAnchorIds: cleanIdList([...nextBase.recentAnchorIds, anchor?.id], LIVE_CORE_DEFAULTS.recentMax),
@@ -1106,6 +1314,7 @@ function buildTriggeredResult({
     brief,
     autoClickLive,
     requestScreenShare,
+    requestCamera,
     pullMode: 'instant',
     payload,
     nextState,

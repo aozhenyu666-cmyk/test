@@ -77,3 +77,23 @@ test('三层省 Token 混合记忆路由：预算硬上限 + 精准命中临时�
   }, now)
   assert.notDeepEqual(res2.drawnIds, res.drawnIds)
 })
+
+test('三层混合记忆路由：Lorebook 情境命中计入 Layer 1 并透传去重标记', () => {
+  const now = 1_700_250_000_000
+  const res = routeHybridMemory({
+    lorebookHits: [
+      { id: 'lb-1', text: '遇到判断推理削弱题优先排查另有他因与因果倒置', kind: 'lorebook', importance: 4, at: now - 3600_000 },
+    ],
+    sqliteFacts: [
+      { id: 'f-1', text: '通用背景条', kind: 'fact', importance: 1, at: now - 48 * 3600_000 },
+    ],
+    dedupedLegacyBlocks: true,
+    queryText: '削弱题',
+    seed: 1001,
+  }, now)
+
+  assert.equal(res.explain.lorebookHitCount, 1)
+  assert.equal(res.explain.dedupedLegacyBlocks, true)
+  assert.equal(res.explain.preciseHits[0].kind, 'lorebook')
+  assert.match(res.promptBlock, /Lorebook触发/)
+})

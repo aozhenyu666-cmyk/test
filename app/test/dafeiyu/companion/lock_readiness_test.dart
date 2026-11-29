@@ -12,6 +12,17 @@ class _FakeChannel extends ProactiveChannel {
   bool? shadow;
   final List<String> opened = [];
   final List<Map<String, Object?>> patches = [];
+  final List<Map<String, Object?>> selfChecks = [];
+
+  @override
+  Future<Map<String, dynamic>?> runAutoSelfCheck({
+    bool heal = true,
+    bool forceEngine = false,
+    String source = 'flutter',
+  }) async {
+    selfChecks.add({'heal': heal, 'forceEngine': forceEngine, 'source': source});
+    return {'ok': true, 'healed': ['已拉起引擎']};
+  }
 
   @override
   Future<ProactiveStatus?> status() async => ProactiveStatus(capabilities: {'a11y': a11y});
@@ -63,5 +74,18 @@ void main() {
     await settlePhone(tester);
     expect(find.text('锁机就绪'), findsOneWidget);
     expect(find.text('锁机现在落不下来'), findsNothing);
+  });
+
+  testWidgets('点击引擎没应答触发前台自检拉起', (tester) async {
+    final ch = _FakeChannel(a11y: true, shadow: null);
+    await pumpPhone(tester, _host(ch));
+    await settlePhone(tester);
+    expect(ch.selfChecks.any((c) => c['source'] == 'today_auto'), isTrue);
+    await tester.tap(find.byKey(const ValueKey('lock-fix-engine')));
+    await settlePhone(tester);
+    expect(
+      ch.selfChecks.any((c) => c['forceEngine'] == true && c['source'] == 'today_tap'),
+      isTrue,
+    );
   });
 }

@@ -200,6 +200,14 @@ object ArbiterShadow {
         receivedAt = System.currentTimeMillis()
     }
 
+    /** 重连 Live 达标时毫秒级清除端侧武装的 P2 断线锁。 */
+    fun clearLocalLiveDropLock() {
+        if (current?.source == "GEMINI_LIVE_CELL") {
+            current = null
+            receivedAt = 0L
+        }
+    }
+
     fun current(): ArbiterDecision? = current
 
     fun currentFresh(now: Long = System.currentTimeMillis()): ArbiterDecision? =

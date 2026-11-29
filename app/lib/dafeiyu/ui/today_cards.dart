@@ -229,6 +229,7 @@ class _LockReadinessCardState extends State<LockReadinessCard> with WidgetsBindi
   bool? _a11y;
   bool? _shadow;
   bool _busy = false;
+  bool _autoHealTried = false;
   Timer? _poll;
 
   @override
@@ -264,6 +265,22 @@ class _LockReadinessCardState extends State<LockReadinessCard> with WidgetsBindi
       _shadow = results[1] as bool?;
       _loaded = true;
     });
+    if (!_autoHealTried && (_a11y == false || _shadow == null)) {
+      _autoHealTried = true;
+      unawaited(widget.channel.runAutoSelfCheck(heal: true, source: 'today_auto').catchError((_) => null));
+    }
+  }
+
+  Future<void> _healEngine() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await widget.channel.runAutoSelfCheck(heal: true, forceEngine: true, source: 'today_tap');
+      unawaited(widget.channel.tickNow().catchError((_) => false));
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _setShadow(bool on) async {
@@ -347,9 +364,9 @@ class _LockReadinessCardState extends State<LockReadinessCard> with WidgetsBindi
                 icon: AppIcons.warning,
                 iconColor: colors.warning,
                 title: '引擎没应答',
-                subtitle: '新开的局、接管、超额封禁都要引擎判；现在只按上次缓存的规则锁。点这里重查',
+                subtitle: '新开的局、接管、超额封禁都要引擎判；点这里自动拉起引擎并重查',
                 subtitleMaxLines: 3,
-                onTap: () => unawaited(_load()),
+                onTap: _busy ? null : () => unawaited(_healEngine()),
               ),
             if (shadowOn)
               ListPageRow(

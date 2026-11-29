@@ -212,4 +212,167 @@ class SuperDafeiyuOverlayPolicyTest {
         assertTrue(blockedWhenEarned.second.contains("逾期验收锁"))
         assertFalse(blockedWhenEarned.second.contains("可直接花余额放行"))
     }
+
+    @Test
+    fun stubbornGatePolicyParsesValidatesAndRespectsMutexAndCooldown() {
+        val spec = StubbornGatePolicy.parseSpec(
+            mapOf(
+                "required" to true,
+                "reason" to "missing_declaration",
+                "cooldownMin" to 20,
+                "suggestedAnchors" to listOf(
+                    mapOf("id" to "k-1", "claim" to "削弱论证优先看另有他因", "source" to "quiz"),
+                ),
+            ),
+        )
+        assertNotNull(spec)
+        assertEquals(1, spec!!.suggestedAnchors.size)
+
+        val t0 = 1_800_000_000_000L
+        assertTrue(
+            StubbornGatePolicy.shouldShow(
+                spec = spec,
+                lastShownAtMs = 0L,
+                nowMs = t0,
+                interceptHeld = false,
+                planModalShowing = false,
+                wakeQuizShowing = false,
+                alreadyShowing = false,
+                chattingActive = false,
+                autoPulledNow = false,
+                liveOnline = false,
+            ),
+        )
+        assertFalse(
+            StubbornGatePolicy.shouldShow(
+                spec = spec,
+                lastShownAtMs = t0,
+                nowMs = t0 + 60_000L,
+                interceptHeld = false,
+                planModalShowing = false,
+                wakeQuizShowing = false,
+                alreadyShowing = false,
+                chattingActive = false,
+                autoPulledNow = false,
+                liveOnline = false,
+            ),
+        )
+        assertFalse(
+            StubbornGatePolicy.shouldShow(
+                spec = spec,
+                lastShownAtMs = 0L,
+                nowMs = t0,
+                interceptHeld = false,
+                planModalShowing = false,
+                wakeQuizShowing = false,
+                alreadyShowing = false,
+                chattingActive = false,
+                autoPulledNow = false,
+                liveOnline = true,
+            ),
+        )
+
+        assertFalse(StubbornGatePolicy.isTaskValid("刷题", "刷题"))
+        assertFalse(StubbornGatePolicy.isTaskValid("刷题", "12"))
+        assertTrue(StubbornGatePolicy.isTaskValid("刷题", "粉笔判断推理削弱15题"))
+        assertTrue(StubbornGatePolicy.isTaskValid("休息回血", ""))
+    }
+
+    @Test
+    fun liveDropGuardPolicyRespectsConditionsAndCooldown() {
+        val t0 = 1_800_000_000_000L
+        assertTrue(
+            LiveDropGuardPolicy.shouldShow(
+                droppedToText = true,
+                planLiveRequired = true,
+                liveOnline = false,
+                inTextGrace = false,
+                interceptHeld = false,
+                emergencyActive = false,
+                lastShownAtMs = 0L,
+                nowMs = t0,
+                alreadyShowing = false,
+            ),
+        )
+        assertFalse(
+            LiveDropGuardPolicy.shouldShow(
+                droppedToText = true,
+                planLiveRequired = true,
+                liveOnline = true,
+                inTextGrace = false,
+                interceptHeld = false,
+                emergencyActive = false,
+                lastShownAtMs = 0L,
+                nowMs = t0,
+                alreadyShowing = false,
+            ),
+        )
+        assertFalse(
+            LiveDropGuardPolicy.shouldShow(
+                droppedToText = true,
+                planLiveRequired = true,
+                liveOnline = false,
+                inTextGrace = true,
+                interceptHeld = false,
+                emergencyActive = false,
+                lastShownAtMs = 0L,
+                nowMs = t0,
+                alreadyShowing = false,
+            ),
+        )
+        assertFalse(
+            LiveDropGuardPolicy.shouldShow(
+                droppedToText = true,
+                planLiveRequired = true,
+                liveOnline = false,
+                inTextGrace = false,
+                interceptHeld = false,
+                emergencyActive = false,
+                lastShownAtMs = t0,
+                nowMs = t0 + 10_000L,
+                alreadyShowing = false,
+            ),
+        )
+        assertTrue(
+            LiveDropGuardPolicy.shouldShow(
+                droppedToText = true,
+                planLiveRequired = true,
+                liveOnline = false,
+                inTextGrace = false,
+                interceptHeld = false,
+                emergencyActive = false,
+                lastShownAtMs = t0,
+                nowMs = t0 + LiveDropGuardPolicy.MIN_SHOW_INTERVAL_MS,
+                alreadyShowing = false,
+            ),
+        )
+    }
+
+    @Test
+    fun replyGatePolicyRejectsPerfunctoryGibberishAndPromptCopy() {
+        assertEquals("empty", ReplyGatePolicy.check("").code)
+        assertEquals("empty", ReplyGatePolicy.check("   ").code)
+        assertEquals("gibberish", ReplyGatePolicy.check("111111").code)
+        assertEquals("gibberish", ReplyGatePolicy.check("asdfghjkl", strict = true).code)
+        assertEquals("perfunctory_phrase", ReplyGatePolicy.check("嗯").code)
+        assertEquals("perfunctory_phrase", ReplyGatePolicy.check("对对对", strict = true).code)
+        assertEquals("perfunctory_phrase", ReplyGatePolicy.check("哈哈哈").code)
+        assertEquals("perfunctory_phrase", ReplyGatePolicy.check("知道了").code)
+        assertEquals("too_short", ReplyGatePolicy.check("做题中", strict = false).code)
+        assertTrue(ReplyGatePolicy.check("累了", strict = false, allowL0Short = true).ok)
+
+        val prompt = "混合增长率为什么总是偏向基期权重更大的一方，如果两期体量颠倒会怎样？"
+        assertEquals("prompt_copy", ReplyGatePolicy.check(prompt, strict = true, prompt = prompt).code)
+        assertEquals(
+            "missing_substance",
+            ReplyGatePolicy.check("这个问题差不多就是那样吧没啥好说的", strict = true).code,
+        )
+        assertTrue(
+            ReplyGatePolicy.check(
+                "因为基期体量越大的那一部分权重大，所以混合增速必然更靠近基期大的一侧",
+                strict = true,
+                prompt = prompt,
+            ).ok,
+        )
+    }
 }

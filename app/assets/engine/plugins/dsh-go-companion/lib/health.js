@@ -46,6 +46,14 @@ export function healthItems(f = {}) {
     else out.push(warn('bridge', 'Gemini', 'Gemini 桥断了', f.bridgeError || '电脑没开 / 桥没跑 / funnel 没开', 'bridge'))
   }
   if (f.reviewDue > 0) out.push(warn('review', '复习', '有 ' + f.reviewDue + ' 张复习卡到期', '锁屏刷题会先出它们', 'review'))
+  if ((f.liveAlwaysOn || f.planLiveStrictRequired) && f.notifListenerEnabled === false) {
+    out.push(warn('notif-listener', 'Live', '未开「通知使用权」，无法实名锁定 Gemini Live 通知', '开启后可 24h 实名抓死 Gemini 通话和录屏常驻通知，不怕息屏切页误判', 'notificationListener'))
+  }
+  if (f.liveDroppedToText) {
+    out.push(warn('live-drop', 'Live', '当前退回 Gemini 文字页（非 Live 在线）', '点一下直接切回语音 Live，避免触发 P2 防退锁', 'live_core'))
+  } else if (Number(f.liveDropCountToday) >= 3) {
+    out.push(warn('live-drop', 'Live', '今日退出 Gemini Live 已达 ' + f.liveDropCountToday + ' 次', '建议检查后台保活或切 15m 文本沉淀窗', 'live_core'))
+  }
   return out
 }
 

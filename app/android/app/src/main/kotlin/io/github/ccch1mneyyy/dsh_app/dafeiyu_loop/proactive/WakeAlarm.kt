@@ -105,6 +105,12 @@ class ProactiveWakeReceiver : BroadcastReceiver() {
         }
         // 开机 / 更新 / 时钟闹钟醒：引擎不在跑、他也没点停止，就拉回来（开机和精确闹钟允许后台起前台服务）。
         try {
+            if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                runCatching {
+                    io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yWatchdogService.schedule(context)
+                    io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yWatchdogService.start(context)
+                }
+            }
             io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.guardian.EngineKeeper.ensureIfWanted(context, action.substringAfterLast('.'))
         } catch (t: Throwable) {
             Log.w("DshProactive", "engine keep", t)

@@ -29,9 +29,57 @@ class _FakePlanModalityChannel extends ProactiveChannel {
   final Map<String, dynamic>? custodyPolicy;
   final List<Map<String, dynamic>>? adaptiveLog;
   final List<Map<String, Object?>> planOps = [];
+  final List<Map<String, Object?>?> v6Ops = [];
   final List<Map<String, Object?>> todayStarts = [];
   final List<Map<String, Object?>> geminiLaunches = [];
   int tickCalls = 0;
+
+  @override
+  Future<Map<String, dynamic>?> v6LiveSignals() async => {
+        'probeTier': 'kernel_shizuku',
+        'shizukuKernelAvailable': true,
+        'liveMutedOrIdleSuspect': true,
+        'summary': 'Gemini 实名通话通知 · 疑似静音/挂机',
+      };
+
+  @override
+  Future<Map<String, dynamic>?> v6Op([Map<String, Object?>? body]) async {
+    v6Ops.add(body);
+    final action = '${body?['action'] ?? 'status'}';
+    final preset = action == 'set_modality_preset' || action == 'save_plan_modality_spec'
+        ? '${body?['preset'] ?? 'plan_verify'}'
+        : 'plan_verify';
+    final checkMode = '${body?['liveCheckMode'] ?? 'any_live'}';
+    final verifyType = '${body?['defaultVerifyType'] ?? 'causal_text'}';
+    return {
+      'ok': true,
+      'presetLabel': preset == 'plan_live_strict' ? '🔴 计划×Live长连' : '🟡 计划验收',
+      'toast': '计划模态总设定已同步全系统',
+      'planModalitySpec': {
+        'preset': preset,
+        'liveCheckMode': checkMode,
+        'defaultVerifyType': verifyType,
+        'planGraceSec': 60,
+        'liveDropGraceSec': 15,
+        'lunchFreeWindow': '12:00-14:00',
+        'sleepCurfewWindow': '23:00-07:00',
+        'supervision': {
+          'probeTier': 'kernel_shizuku',
+          'shizukuKernelAvailable': true,
+          'liveMutedOrIdleSuspect': true,
+        },
+      },
+      'unifiedMode': {
+        'preset': preset,
+        'presetLabel': preset == 'plan_live_strict' ? '🔴 计划×Live长连' : '🟡 计划验收',
+        'planActive': true,
+        'liveOnline': false,
+        'liveDroppedToText': false,
+        'liveRequiredNow': preset == 'plan_live_strict',
+        'interactionSummary': '计划块与 Live 长连接通测试摘要',
+      },
+    };
+  }
 
   @override
   Future<Map<String, dynamic>?> planContractOp([Map<String, Object?>? body]) async {
@@ -75,32 +123,38 @@ class _FakePlanModalityChannel extends ProactiveChannel {
             'moved': false,
           },
         ],
-        'dayBlocks': [
-          {
-            'id': 'blk-1',
-            'slot': 'morning',
-            'startMin': 540,
-            'endMin': 585,
-            'title': '行测资料分析 30 题',
-            'deliverable': '完成 30 题并录错因',
-            'lockMode': 'strict',
-            'allowedApps': ['md.obsidian'],
-            'status': 'pending',
-            'isBreak': false,
-          },
-          {
-            'id': 'blk-lunch',
-            'slot': 'lunch',
-            'startMin': 720,
-            'endMin': 840,
-            'title': '午休合法放风（12:00–14:00 自动免锁）',
-            'deliverable': '14:00 准时回工位',
-            'lockMode': 'gentle',
-            'allowedApps': ['md.obsidian', 'com.tencent.mm'],
-            'status': 'done',
-            'isBreak': true,
-          },
-        ],
+        'dayBlocks': () {
+          final nowDt = DateTime.now();
+          final nowMin = nowDt.hour * 60 + nowDt.minute;
+          // Avoid real wall-clock falling into moved carryover slot [start+60, start+120] during CI/local runs.
+          final blk1Start = (nowMin >= 540 && nowMin <= 690) ? 180 : 540;
+          return [
+            {
+              'id': 'blk-1',
+              'slot': 'morning',
+              'startMin': blk1Start,
+              'endMin': blk1Start + 45,
+              'title': '行测资料分析 30 题',
+              'deliverable': '完成 30 题并录错因',
+              'lockMode': 'strict',
+              'allowedApps': ['md.obsidian'],
+              'status': 'pending',
+              'isBreak': false,
+            },
+            {
+              'id': 'blk-lunch',
+              'slot': 'lunch',
+              'startMin': 720,
+              'endMin': 840,
+              'title': '午休合法放风（12:00–14:00 自动免锁）',
+              'deliverable': '14:00 准时回工位',
+              'lockMode': 'gentle',
+              'allowedApps': ['md.obsidian', 'com.tencent.mm'],
+              'status': 'done',
+              'isBreak': true,
+            },
+          ];
+        }(),
       },
     };
   }
@@ -345,5 +399,54 @@ void main() {
       isTrue,
     );
     expect(ch.tickCalls, greaterThanOrEqualTo(3));
+  });
+
+  testWidgets('PlanModalityPage 准备态联动条可直接切换计划×Live长连预设', (tester) async {
+    final ch = _FakePlanModalityChannel();
+    await pumpPhone(tester, PlanModalityPage(channel: ch, loopChannel: _FakeLoop()));
+    await settlePhone(tester);
+
+    expect(find.byKey(const ValueKey('plan-unified-live-bar')), findsOneWidget);
+    await tester.tap(find.text('🔴 计划×Live长连'));
+    await settlePhone(tester);
+    expect(
+      ch.v6Ops.any((op) => op?['action'] == 'set_modality_preset' && op?['preset'] == 'plan_live_strict'),
+      isTrue,
+    );
+  });
+
+  testWidgets('PlanModalityPage 展示四项硬设定总控、Shizuku实名标识、静音挂机预警并可直改要求', (tester) async {
+    final ch = _FakePlanModalityChannel();
+    await pumpPhone(tester, PlanModalityPage(channel: ch, loopChannel: _FakeLoop()));
+    await settlePhone(tester);
+
+    final specCard = find.byKey(const ValueKey('plan-modality-spec-card'));
+    await tester.scrollUntilVisible(
+      specCard,
+      180,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(specCard, findsOneWidget);
+    expect(find.byKey(const ValueKey('plan-live-probe-tier-chip')), findsOneWidget);
+    expect(find.textContaining('Shizuku内核实名'), findsOneWidget);
+    expect(find.byKey(const ValueKey('plan-live-muted-warning')), findsOneWidget);
+
+    final screenChip = find.byKey(const ValueKey('plan-spec-check-screen_share_required'));
+    await tester.ensureVisible(screenChip);
+    await tester.tap(screenChip);
+    await settlePhone(tester);
+    expect(
+      ch.v6Ops.any((op) => op?['action'] == 'save_plan_modality_spec' && op?['liveCheckMode'] == 'screen_share_required'),
+      isTrue,
+    );
+
+    final quizChip = find.byKey(const ValueKey('plan-spec-verify-quiz_10'));
+    await tester.ensureVisible(quizChip);
+    await tester.tap(quizChip);
+    await settlePhone(tester);
+    expect(
+      ch.v6Ops.any((op) => op?['action'] == 'save_plan_modality_spec' && op?['defaultVerifyType'] == 'quiz_10'),
+      isTrue,
+    );
   });
 }

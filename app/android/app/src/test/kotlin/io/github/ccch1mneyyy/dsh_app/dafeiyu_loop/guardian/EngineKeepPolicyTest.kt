@@ -32,4 +32,24 @@ class EngineKeepPolicyTest {
         val old = listOf(t0 - 3 * 60 * 60_000L, t0 - 2 * 60 * 60_000L, t0 - 61 * 60_000L)
         assertEquals(EngineKeepPolicy.Decision.START, EngineKeepPolicy.decide("error", t0, t0 - 61 * 60_000L, old))
     }
+
+    @Test fun foregroundBypassSkipsCooldownButRespectsBusyAndErrorCap() {
+        assertEquals(
+            EngineKeepPolicy.Decision.START,
+            EngineKeepPolicy.decide("installed", t0, t0 - 5_000L, emptyList(), bypassCooldown = true),
+        )
+        assertEquals(
+            EngineKeepPolicy.Decision.START,
+            EngineKeepPolicy.decide("error", t0, t0 - 5_000L, listOf(t0 - 5_000L), bypassCooldown = true),
+        )
+        assertEquals(
+            EngineKeepPolicy.Decision.BUSY,
+            EngineKeepPolicy.decide("running", t0, t0 - 5_000L, emptyList(), bypassCooldown = true),
+        )
+        val three = listOf(t0 - 50 * 60_000L, t0 - 35 * 60_000L, t0 - 20 * 60_000L)
+        assertEquals(
+            EngineKeepPolicy.Decision.ERROR_CAP,
+            EngineKeepPolicy.decide("error", t0, t0 - 20 * 60_000L, three, bypassCooldown = true),
+        )
+    }
 }

@@ -524,6 +524,33 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                     result.success(true)
                 }
             }
+            "launchGeminiLive" -> {
+                val share = call.argument<Boolean>("requestScreenShare") ?: false
+                val camera = call.argument<Boolean>("requestCamera") ?: false
+                val topic = call.argument<String>("topic")?.trim().orEmpty()
+                ProactiveRuntime.launchGeminiLiveNow(
+                    requestScreenShare = share,
+                    requestCamera = camera,
+                    topic = topic,
+                )
+                result.success(true)
+            }
+            "runAutoSelfCheck" -> {
+                val heal = call.argument<Boolean>("heal") ?: true
+                val forceEngine = call.argument<Boolean>("forceEngine") ?: false
+                val source = call.argument<String>("source")?.trim().orEmpty().ifEmpty { "manual_ui" }
+                Thread({
+                    val out = runCatching {
+                        io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.guardian.EngineKeeper.runAutoSelfCheck(
+                            context,
+                            source = source,
+                            heal = heal,
+                            forceEngine = forceEngine,
+                        )
+                    }.getOrElse { linkedMapOf("ok" to false, "error" to (it.message ?: "self_check_failed")) }
+                    main.post { result.success(out) }
+                }, "dsh-manual-selfcheck").start()
+            }
             else -> result.notImplemented()
         }
     }
@@ -565,8 +592,13 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
             "battery" to (pm?.isIgnoringBatteryOptimizations(context.packageName) == true),
             "shizukuRunning" to shizukuRunning,
             "shizuku" to shizukuGranted,
+            "notificationListener" to NotificationShield.isListenerEnabled(context),
             // 2026-11-21 体检：引擎保活想不想要（他点过「停止」就是 false，之后不会自动拉起）。
             "keeper" to io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.guardian.EngineKeeper.shouldKeep(context),
+            "engineRunning" to runCatching {
+                io.github.ccch1mneyyy.dsh_app.runtime.RuntimeController.get(context).phase ==
+                    io.github.ccch1mneyyy.dsh_app.runtime.RuntimeController.Phase.RUNNING
+            }.getOrDefault(false),
         )
     }
 
@@ -591,6 +623,7 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
         }
         val intent = when (kind) {
             "a11y" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            "notificationListener" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.packageName))
             "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)

@@ -111,6 +111,7 @@ void main() {
     expect(find.textContaining('本轮注入 420 / 900 tokens（比全量省 65%）'), findsOneWidget);
     expect(find.textContaining('精准命中：正在做粉笔判断推理削弱题'), findsOneWidget);
     expect(find.byKey(const ValueKey('sisters-staging-db-card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sisters-staging-toggle-promoted')), findsOneWidget);
     expect(find.textContaining('【正在刷题】粉笔削弱论证15题'), findsOneWidget);
   });
 }
