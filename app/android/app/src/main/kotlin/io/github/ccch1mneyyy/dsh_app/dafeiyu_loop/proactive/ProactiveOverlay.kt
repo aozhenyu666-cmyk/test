@@ -79,7 +79,9 @@ object ReplyGatePolicy {
     private val ZH_CHAR_RE = Regex("""[\u4e00-\u9fa5]""")
     private val ASCII_WORD_RE = Regex("""[a-zA-Z]{2,}""")
     private val PUNCT_SPACE_RE = Regex("""[\s\p{P}\p{S}]""")
-    private val STRICT_ABSTRACT_ONLY = setOf("问题", "事情", "东西", "情况", "方面", "过程", "方法", "差不多", "无所谓")
+    private val STRICT_VAGUE_STRIP_RE = Regex(
+        """(?:问题|事情|东西|情况|方面|过程|方法|差不多|无所谓|没啥好说的|不好说|说不清|不知道|这个|那个|这些|那些|就是|那样|这样|这事|那事|还行|都行|一般|感觉|觉得|其实|应该|可能|什么|怎样|吧|啊|嘛|呢|哦|呃|了|的)""",
+    )
 
     private fun bigramOverlap(a: String, b: String): Double {
         fun grams(s: String): Set<String> {
@@ -147,7 +149,8 @@ object ReplyGatePolicy {
             return GateVerdict(false, "prompt_copy", "不能直接照抄题干凑字数，请用自己的话作答", "换个说法写出你自己的判断或卡点")
         }
         if (strict) {
-            val zhWords = ZH_WORD_RE.findAll(raw).map { it.value }.filter { it !in STRICT_ABSTRACT_ONLY }.toList()
+            val residual = noPunct.replace(STRICT_VAGUE_STRIP_RE, "")
+            val zhWords = ZH_WORD_RE.findAll(residual).toList()
             if (zhWords.isEmpty() && !hasAsciiWord) {
                 return GateVerdict(false, "missing_substance", "缺少具体对象或判断词，不能只写虚词", "点出具体题目、事件或原因")
             }
