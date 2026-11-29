@@ -593,6 +593,12 @@ export function recall(doc, input = {}, now = Date.now()) {
   const scopes = visibleScopes(scope)
   const ftsIds = new Set(Array.isArray(input.ftsIds) ? input.ftsIds : [])
 
+  const isSaturated = (f) =>
+    !f.pinned &&
+    Number(f.hits) >= 3 &&
+    Number(f.lastHitAt) > 0 &&
+    (now - Number(f.lastHitAt)) < 6 * 3_600_000
+
   let facts = activeFacts(doc, scopes).filter((f) => !isExpired(f, now))
   if (query) {
     facts = facts
@@ -606,25 +612,32 @@ export function recall(doc, input = {}, now = Date.now()) {
       .map((x) => x.f)
   } else {
     facts = facts.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) ||
+      (isSaturated(a) ? 1 : 0) - (isSaturated(b) ? 1 : 0) ||
       (b.updatedAt || 0) - (a.updatedAt || 0))
   }
   let picked = facts.slice(0, limit)
   // 线索对不上时（「嗯」「好烦」「在干嘛」——他大多数时候就是这么说话的）以前一条都不带，
-  // 她们就像失忆。对不上的空位用最近更新的条目补，保证每轮至少有点东西可接。
+  // 她们就像失忆。对不上的空位用最近更新的条目补，保证每轮至少有点东西可接；刚连提 >=3 次的非钉住记忆让位给新鲜条目。
   const minFill = clampInt(input.minFacts, 0, limit, Math.min(3, limit))
   if (query && picked.length < minFill) {
     const have = new Set(picked.map((f) => f.id))
     const recent = activeFacts(doc, scopes)
       .filter((f) => !isExpired(f, now) && !have.has(f.id) && (f.importance ?? 1) >= 1)
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .sort((a, b) => (isSaturated(a) ? 1 : 0) - (isSaturated(b) ? 1 : 0) ||
+        (b.updatedAt || 0) - (a.updatedAt || 0))
     picked = [...picked, ...recent.slice(0, minFill - picked.length)]
   }
   // 常驻档案：钉住的和重要的，不管这一句说了什么都带上——称呼、忌讳、承诺、他正在为什么事焦虑。
+  // 自动抽取的短期口头计划超过 24h 不再霸占常驻位，避免反复念叨同一句。
   const coreLimit = clampInt(input.coreLimit, 0, 8, 5)
   const pickedIds = new Set(picked.map((f) => f.id))
   const core = coreLimit > 0
     ? activeFacts(doc, scopes)
-      .filter((f) => !isExpired(f, now) && !pickedIds.has(f.id) && (f.pinned || f.importance === 2))
+      .filter((f) =>
+        !isExpired(f, now) &&
+        !pickedIds.has(f.id) &&
+        (f.pinned || f.importance === 2) &&
+        !(f.source === 'auto-extract' && !f.pinned && (now - Number(f.createdAt || 0)) > 24 * 3_600_000))
       .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
       .slice(0, coreLimit)
     : []
@@ -704,7 +717,7 @@ export function recall(doc, input = {}, now = Date.now()) {
     lines.push(`- ${dateOf(drift.createdAt)} ${drift.text}`)
   }
   if (lines.length) {
-    lines.push('只提相关的，不要逐条复述，也不要说“我记得你说过”；不确定的就先问。')
+    lines.push('只提与当下最贴合的 1 条，不要逐条复述，也不要说“我记得你说过”；已经聊过或过期的旧事严禁连续多轮反复念叨；不确定的就先问。')
   }
   return {
     text: lines.join('\n'),

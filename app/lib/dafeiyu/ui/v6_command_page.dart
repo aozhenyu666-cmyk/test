@@ -196,6 +196,9 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
   int _poolCooldownHours = 18;
   bool _stubbornGateEnabled = true;
   int _stubbornCooldownMin = 20;
+  bool _overdoseEnabled = true;
+  int _overdoseContinuousMin = 25;
+  int _overdoseDailyMin = 120;
   final _fragWindowsCtrl = TextEditingController(text: '11:30-13:30, 17:30-19:30');
   final _deskWindowsCtrl = TextEditingController(text: '09:00-11:30, 14:30-17:30, 20:00-22:00');
 
@@ -279,6 +282,9 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
         _poolCooldownHours = _asInt(fw['poolCooldownHours'], 18);
         _stubbornGateEnabled = fw['stubbornGateEnabled'] != false;
         _stubbornCooldownMin = _asInt(fw['stubbornCooldownMin'], 20);
+        _overdoseEnabled = fw['overdoseEnabled'] != false;
+        _overdoseContinuousMin = _asInt(fw['overdoseContinuousMin'], 25);
+        _overdoseDailyMin = _asInt(fw['overdoseDailyMin'], 120);
         if (fw['fragmentedWindows'] is List) {
           _fragWindowsCtrl.text = (fw['fragmentedWindows'] as List).join(', ');
         }
@@ -303,7 +309,9 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
     if (!mounted) return;
     setState(() {
       _busy = false;
-      if (res?['kind'] == 'contract') {
+      if (res?['kind'] == 'partner_distill') {
+        _banner = '✓ 已收回【伙伴沉淀】写入知识海、临时库并归档 Obsidian 收件箱';
+      } else if (res?['kind'] == 'contract') {
         final target = _asMap(res?['contract'])['target'] ?? '契约';
         _banner = '✓ 已从剪贴板吸纳【今日契约】并武装验收锁：$target';
       } else if (res?['ok'] == true) {
@@ -312,6 +320,31 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
         _banner = '未发现可入库新句子（${res?['error'] ?? '可能已存在'}）';
       }
     });
+  }
+
+  Future<void> _launchPartnerGeminiCoop() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.v6Op({'action': 'partner_gemini_handoff'});
+      final prompt = '${res?['prompt'] ?? ''}'.trim();
+      final topic = '${res?['topic'] ?? '信息收集与机制思考'}'.trim();
+      if (prompt.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: prompt));
+        await _channel.triggerGeminiAutoLive(
+          topic: topic,
+          brief: prompt,
+          voiceLine: '带着刚挑好的思考靶子去找 Gemini 拆透它，聊完复制伙伴沉淀回来。',
+          autoClickLive: false,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _banner = prompt.isNotEmpty ? '✓ 已复制伙伴共脑交接并唤起 Gemini（聊完复制【伙伴沉淀】点收回）' : '拉取伙伴共脑交接失败';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _launchGeminiInterrogation() async {
@@ -911,6 +944,9 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
         'poolCooldownHours': _poolCooldownHours,
         'stubbornGateEnabled': _stubbornGateEnabled,
         'stubbornCooldownMin': _stubbornCooldownMin,
+        'overdoseEnabled': _overdoseEnabled,
+        'overdoseContinuousMin': _overdoseContinuousMin,
+        'overdoseDailyMin': _overdoseDailyMin,
         'fragmentedWindows': splitWins(_fragWindowsCtrl.text),
         'deskMoatWindows': splitWins(_deskWindowsCtrl.text),
       },
@@ -1314,6 +1350,12 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
                   label: const Text('读剪贴板喂鱼 / 吸契约'),
                 ),
                 OutlinedButton.icon(
+                  key: const ValueKey('v6-partner-gemini-coop-btn'),
+                  onPressed: _busy ? null : () => unawaited(_launchPartnerGeminiCoop()),
+                  icon: const Icon(AppIcons.askAi, size: 16),
+                  label: const Text('伙伴共脑去Gemini'),
+                ),
+                OutlinedButton.icon(
                   onPressed: _busy ? null : () => unawaited(_launchGeminiInterrogation()),
                   icon: const Icon(Icons.bolt, size: 16),
                   label: const Text('发3刀追问去Gemini'),
@@ -1683,6 +1725,15 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
               value: _stubbornGateEnabled,
               onChanged: (v) => setState(() => _stubbornGateEnabled = v),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('过量原则 · 连续/累计超限自动接管'),
+              subtitle: Text('连续 $_overdoseContinuousMin 分钟或每日非正事 $_overdoseDailyMin 分钟自动切 P3.5 接管'),
+              value: _overdoseEnabled,
+              onChanged: (v) => setState(() => _overdoseEnabled = v),
+            ),
+            _numSlider('单次连续用机上限（分钟）', _overdoseContinuousMin, 10, 90, (v) => setState(() => _overdoseContinuousMin = v)),
+            _numSlider('每日非正事屏幕上限（分钟）', _overdoseDailyMin, 30, 480, (v) => setState(() => _overdoseDailyMin = v)),
             const Divider(),
             _numSlider('未申报拦问冷却（分钟）', _stubbornCooldownMin, 5, 120, (v) => setState(() => _stubbornCooldownMin = v)),
             _numSlider('亮屏微题冷却（分钟）', _wakeQuizCooldownMin, 1, 60, (v) => setState(() => _wakeQuizCooldownMin = v)),

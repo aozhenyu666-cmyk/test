@@ -45,6 +45,13 @@ export function extractAutoFacts(userText) {
       text: '他亲口提到：' + captured,
       kind: r.kind,
       importance: r.importance,
+      expiresInDays:
+        r.kind === 'promise'
+          ? (/(?:今天|今晚|待会|一会|\d{1,2}[:：]\d{2}|\d{1,2}点)/.test(captured) &&
+              !/(?:明天|后天|这周|周末)/.test(captured)
+            ? 2
+            : 7)
+          : (r.kind === 'fact' ? 14 : 0),
       key: r.key + '.' + captured.slice(0, 12),
       tags: ['自动记录', r.kind],
     })

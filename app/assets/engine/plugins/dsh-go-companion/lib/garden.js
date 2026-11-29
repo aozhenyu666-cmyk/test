@@ -89,9 +89,10 @@ function scoreOf(t, now, lastKind) {
   const base = t.kind === 'continue' ? 100 : t.kind === 'explore' ? 90 : 80
   const interest = Math.max(0, Math.min(2, Number(t.interest) || 1)) * 8
   const attempts = Math.max(0, Number(t.attempts) || 0) * 15
+  const usedPenalty = Math.min(45, Math.max(0, Number(t.usedCount) || 0) * 12)
   const recency = Math.max(0, 14 - (now - (Number(t.lastUsedAt) || 0)) / DAY) * 0.4
   const sameKind = lastKind && lastKind === t.kind ? 8 : 0
-  return base + interest + recency - attempts - sameKind
+  return base + interest + recency - attempts - usedPenalty - sameKind
 }
 
 function addOrMerge(garden, input, now) {
@@ -264,6 +265,16 @@ export function nextTopic(garden, options = {}) {
   eligible.sort((a, b) => scoreOf(b, now, lastKind) - scoreOf(a, now, lastKind))
   const pick = eligible[0] || null
   if (!pick) return null
+  if (
+    eligible.length > 1 &&
+    lastTopicId &&
+    pick.id === lastTopicId &&
+    lastAt > 0 &&
+    now - lastAt < Math.min(cooldownMs, 3 * 3_600_000)
+  ) {
+    const diff = eligible.find((t) => t.id !== lastTopicId)
+    if (diff) return diff
+  }
   // 连续两次追问之后，优先换分享/探索，避免变成问卷。
   if (recent.slice(-2).every((k) => k === 'continue') && pick.kind === 'continue') {
     const alt = eligible.find((t) => t.kind !== 'continue' && t.id !== pick.id)
@@ -314,7 +325,7 @@ export function applyReply(garden, topicId, replyClass, now) {
         t.lastSummary = t.lastSentSummary
         t.lastSentSummary = ''
       }
-      t.nextEligibleAt = now
+      t.nextEligibleAt = (Number(t.usedCount) || 0) >= 2 ? now + 4 * 3_600_000 : now
       break
     case 'refuse':
       t.status = 'done'

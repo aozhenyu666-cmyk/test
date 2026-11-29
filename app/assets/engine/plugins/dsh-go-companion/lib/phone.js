@@ -122,10 +122,18 @@ export function cleanPhone(raw) {
   const totalMinutes = Number.isFinite(Number(raw.totalMinutes)) && Number(raw.totalMinutes) > 0
     ? Math.max(calcTotal, Math.min(1440, Math.round(Number(raw.totalMinutes))))
     : calcTotal
+  const continuousScreenMin = Number.isFinite(Number(raw.continuousScreenMin)) && Number(raw.continuousScreenMin) >= 0
+    ? Math.min(1440, Math.round(Number(raw.continuousScreenMin)))
+    : (app && raw.screenOn !== false ? minutesOf(raw.minutes) : 0)
+  const nonWorkMinutes = Number.isFinite(Number(raw.nonWorkMinutes)) && Number(raw.nonWorkMinutes) >= 0
+    ? Math.min(1440, Math.round(Number(raw.nonWorkMinutes)))
+    : totalMinutes
   const out = {
     app,
     label: app ? labelOf(app, raw.label) : '',
     minutes: app ? minutesOf(raw.minutes) : 0,
+    continuousScreenMin,
+    nonWorkMinutes,
     fun: app ? funOf(app, raw.fun) : false,
     screenOn: raw.screenOn !== false,
     charging: raw.charging === true,

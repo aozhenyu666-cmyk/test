@@ -13,7 +13,7 @@ import '../../ui/theme/theme.dart';
 import '../channels/proactive_state.dart';
 import 'live_core_atlas_page.dart';
 
-enum _GeminiBridgeScene { icebreak, lockBounce, eveningCards, bossAudit }
+enum _GeminiBridgeScene { partnerThink, icebreak, lockBounce, eveningCards, bossAudit }
 
 /// Gemini 桥：电脑上跑 tooling/gemini-bridge（Gemini 的自定义应用 = MCP），手机引擎每 ~20 秒主动去同步。
 ///
@@ -255,6 +255,13 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
         : '（如桥未通请直接基于下列现场数据回答）';
 
     switch (scene) {
+      case _GeminiBridgeScene.partnerThink:
+        return [
+          '【场景：伙伴共脑 · 信息收集与文化/现实机制思考】$bridgeHint',
+          '- 当前现场：${running.isNotEmpty ? '进行中「$running」' : '自由/低电量态'} · 今日专注 ${resolvedWork}m / 娱乐 ${funMin}m',
+          if (tasksText.isNotEmpty) '- 相关主线：$tasksText',
+          '别像老妈子催办，抓 1 条真实信息或社会/工作卡点帮我剥透底层机制，并考我 1 次「变更 1 个要素预测结果」，收尾给【伙伴沉淀】3 行格式方便一键收回大肥鱼。',
+        ].join('\n');
       case _GeminiBridgeScene.icebreak:
         return [
           '【场景：2 分钟破冰规划 · 定下今天第一步】$bridgeHint',
@@ -289,13 +296,22 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
   }
 
   Future<void> _triggerScene(_GeminiBridgeScene scene) async {
-    final topic = switch (scene) {
+    var topic = switch (scene) {
+      _GeminiBridgeScene.partnerThink => '伙伴共脑与机制思考',
       _GeminiBridgeScene.icebreak => '2 分钟破冰规划',
       _GeminiBridgeScene.lockBounce => '30 秒撞锁卡点诊断',
       _GeminiBridgeScene.eveningCards => '晚间笔记压成题库卡',
       _GeminiBridgeScene.bossAudit => '老板全局审视质询',
     };
-    final prompt = _scenePrompt(scene);
+    var prompt = '';
+    if (scene == _GeminiBridgeScene.partnerThink) {
+      final remote = await _channel.v6Op({'action': 'partner_gemini_handoff'}).catchError((_) => null);
+      final rp = '${remote?['prompt'] ?? ''}'.trim();
+      final rt = '${remote?['topic'] ?? ''}'.trim();
+      if (rp.isNotEmpty) prompt = rp;
+      if (rt.isNotEmpty) topic = rt;
+    }
+    if (prompt.isEmpty) prompt = _scenePrompt(scene);
     await Clipboard.setData(ClipboardData(text: prompt));
     final ok = await _channel.launchGeminiProactive(
       topic: topic,
@@ -307,6 +323,33 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(ok ? '已唤起 Gemini「$topic」（上下文已写入剪贴板）' : '已复制「$topic」现场 Prompt（可切去 Gemini 粘贴）'),
+      ),
+    );
+  }
+
+  Future<void> _ingestDistillFromBridge() async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = (clip?.text ?? '').trim();
+    if (raw.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('剪贴板为空：先复制【伙伴沉淀】或【今日契约】')),
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    final res = await _channel.v6Op({'action': 'pool_ingest', 'text': raw, 'source': 'gemini'}).catchError((_) => null);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          res?['kind'] == 'partner_distill'
+              ? '✓ 已收回【伙伴沉淀】存进记忆与 Obsidian 收件箱'
+              : res?['ok'] == true
+                  ? '✓ 已收回 ${res?['addedCount'] ?? 1} 条入知识海'
+                  : '未识别到可入库新沉淀（${res?['error'] ?? '可能已存在'}）',
+        ),
       ),
     );
   }
@@ -462,7 +505,7 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
 
     return ListPageCard(
       key: const ValueKey('gemini-trigger-matrix-card'),
-      title: '主动触发矩阵状态 & 4 场景一键唤起',
+      title: '主动触发矩阵状态 & 5 场景一键唤起',
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
       children: [
         Padding(
@@ -486,13 +529,20 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
                 ],
               ),
               const SizedBox(height: 8),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      _today != null ? '现场：Gemini ${gemMin}m · 娱乐 ${funMin}m' : '点击下方场景自动带入现场上下文并复制/唤起',
-                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                    ),
+                  Text(
+                    _today != null ? '现场：Gemini ${gemMin}m · 娱乐 ${funMin}m' : '点击下方场景自动带入现场上下文并复制/唤起',
+                    style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('gemini-ingest-distill-btn'),
+                    onPressed: _busy ? null : () => unawaited(_ingestDistillFromBridge()),
+                    icon: const Icon(Icons.content_paste_go, size: 15),
+                    label: const Text('收回沉淀'),
                   ),
                   OutlinedButton.icon(
                     key: const ValueKey('gemini-snooze-30m'),
@@ -504,6 +554,16 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
               ),
             ],
           ),
+        ),
+        ListPageRow(
+          key: const ValueKey('gemini-scene-partner-think'),
+          icon: AppIcons.askAi,
+          iconColor: colors.info,
+          title: '伙伴共脑 · 信息与文化思考',
+          subtitle: '带走大肥鱼防复读记忆与今日思考靶子找 Gemini 拆透机制，聊完一键回灌',
+          subtitleMaxLines: 2,
+          chevron: true,
+          onTap: () => unawaited(_triggerScene(_GeminiBridgeScene.partnerThink)),
         ),
         ListPageRow(
           key: const ValueKey('gemini-scene-icebreak'),

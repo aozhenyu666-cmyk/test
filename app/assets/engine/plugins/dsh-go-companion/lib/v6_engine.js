@@ -42,6 +42,10 @@ export const DEFAULT_FRAMEWORK = Object.freeze({
   stubbornGateEnabled: true,
   stubbornCooldownMin: 20,
   autoInscribeWanshiming: false,
+  overdoseEnabled: true,
+  overdoseContinuousMin: 25,
+  overdoseDailyMin: 120,
+  overdoseBreakMin: 15,
   fragmentedWindows: Object.freeze(['11:30-13:30', '17:30-19:30']),
   deskMoatWindows: Object.freeze(['09:00-11:30', '14:30-17:30', '20:00-22:00']),
 })
@@ -331,6 +335,10 @@ export function normalizeFramework(raw = {}) {
     stubbornGateEnabled: s.stubbornGateEnabled !== undefined ? Boolean(s.stubbornGateEnabled) : DEFAULT_FRAMEWORK.stubbornGateEnabled,
     stubbornCooldownMin: clampInt(s.stubbornCooldownMin, 5, 180, DEFAULT_FRAMEWORK.stubbornCooldownMin),
     autoInscribeWanshiming: s.autoInscribeWanshiming !== undefined ? Boolean(s.autoInscribeWanshiming) : DEFAULT_FRAMEWORK.autoInscribeWanshiming,
+    overdoseEnabled: s.overdoseEnabled !== undefined ? Boolean(s.overdoseEnabled) : DEFAULT_FRAMEWORK.overdoseEnabled,
+    overdoseContinuousMin: clampInt(s.overdoseContinuousMin, 10, 90, DEFAULT_FRAMEWORK.overdoseContinuousMin),
+    overdoseDailyMin: clampInt(s.overdoseDailyMin, 30, 480, DEFAULT_FRAMEWORK.overdoseDailyMin),
+    overdoseBreakMin: clampInt(s.overdoseBreakMin, 5, 60, DEFAULT_FRAMEWORK.overdoseBreakMin),
     fragmentedWindows: cleanWindows(s.fragmentedWindows, DEFAULT_FRAMEWORK.fragmentedWindows),
     deskMoatWindows: cleanWindows(s.deskMoatWindows, DEFAULT_FRAMEWORK.deskMoatWindows),
   }
@@ -535,8 +543,31 @@ export function harvestKnowledgeSources(pool = [], sources = {}, now = Date.now(
 }
 
 /**
+ * 解析 Gemini 返回的【伙伴沉淀】或【思维沉淀】区块（3 行结构：切片 / 机制 / 下次动作）。
+ */
+export function parsePartnerDistillBlock(rawText = '') {
+  const txt = String(rawText || '').trim()
+  if (!txt) return null
+  if (!/【\s*(?:伙伴沉淀|思维沉淀)\s*】/.test(txt)) return null
+  const sliceMatch = txt.match(/(?:切片|主题|事件)\s*[：:]\s*([^\n]+)/)
+  const mechMatch = txt.match(/(?:机制|结论|规律|本质)\s*[：:]\s*([^\n]+)/)
+  const nextMatch = txt.match(/(?:下次动作|动作|规则|反例|验证)\s*[：:]\s*([^\n]+)/)
+  const slice = cleanStr(sliceMatch?.[1] || '', 120)
+  const mechanism = cleanStr(mechMatch?.[1] || '', 160)
+  const nextAction = cleanStr(nextMatch?.[1] || '', 120)
+  if (!slice && !mechanism) return null
+  return {
+    slice: slice || mechanism.slice(0, 60),
+    mechanism: mechanism || slice,
+    nextAction,
+    raw: txt.slice(0, 600),
+  }
+}
+
+/**
  * 智能吞吐剪贴板或文本：
  * - 若识别到 【今日契约】 区块，返回 `{ kind: 'contract', contract }`
+ * - 若识别到 【伙伴沉淀】 / 【思维沉淀】 区块，返回 `{ kind: 'partner_distill', distill, added, skipped, pool }`
  * - 否则自动切片并去重入知识海，返回 `{ kind: 'knowledge', added, skipped }`
  */
 export function ingestClipboardOrText(pool = [], rawText = '', { source = 'gemini', now = Date.now() } = {}) {
@@ -549,6 +580,45 @@ export function ingestClipboardOrText(pool = [], rawText = '', { source = 'gemin
       added: [],
       skipped: 0,
       pool,
+    }
+  }
+
+  const distill = parsePartnerDistillBlock(rawText)
+  if (distill) {
+    const existing = Array.isArray(pool) ? pool : []
+    const existingNorm = new Set(existing.map((x) => cleanStr(x.claim, 90).toLowerCase()))
+    const added = []
+    let skipped = 0
+    const candidates = [
+      distill.mechanism && distill.mechanism.length >= 8
+        ? (distill.slice && !distill.mechanism.includes(distill.slice.slice(0, 8))
+            ? `${distill.slice} → ${distill.mechanism}`
+            : distill.mechanism)
+        : distill.slice,
+      distill.nextAction && distill.nextAction.length >= 8 ? `行动规则：${distill.nextAction}` : '',
+    ].filter(Boolean)
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      const key = cleanStr(candidates[i], 90).toLowerCase()
+      if (!key || existingNorm.has(key)) {
+        skipped += 1
+        continue
+      }
+      const card = deriveBinaryCardFromText(candidates[i], i, now, source || 'gemini')
+      if (card) {
+        card.weight = 1.45
+        existingNorm.add(key)
+        added.push(card)
+      }
+    }
+    const nextPool = [...added, ...existing].slice(0, 400)
+    return {
+      ok: true,
+      kind: 'partner_distill',
+      distill,
+      added,
+      skipped,
+      pool: nextPool,
     }
   }
 
@@ -1791,6 +1861,9 @@ export function defaultV6State(now = Date.now()) {
     recentMemoryDrawIds: [],
     memoryDrawBucket: 0,
     memoryDrawCurrentIds: [],
+    recentPreciseIds: [],
+    memoryPreciseCurrentIds: [],
+    lastOverdoseResetAt: 0,
     recentRolledTileIds: [],
     studyQueue: [],
     misconceptions: [],
@@ -1817,9 +1890,12 @@ export function loadV6State(readState, filePath, now = Date.now()) {
     activeDeclaration: raw.activeDeclaration && typeof raw.activeDeclaration === 'object' ? raw.activeDeclaration : null,
     lastStubbornPromptAt: Math.max(0, Number(raw.lastStubbornPromptAt) || 0),
     lastMemoryExplain: raw.lastMemoryExplain && typeof raw.lastMemoryExplain === 'object' ? raw.lastMemoryExplain : null,
-    recentMemoryDrawIds: Array.isArray(raw.recentMemoryDrawIds) ? raw.recentMemoryDrawIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(-24) : [],
+    recentMemoryDrawIds: Array.isArray(raw.recentMemoryDrawIds) ? raw.recentMemoryDrawIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(-32) : [],
     memoryDrawBucket: Math.max(0, Number(raw.memoryDrawBucket) || 0),
     memoryDrawCurrentIds: Array.isArray(raw.memoryDrawCurrentIds) ? raw.memoryDrawCurrentIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(0, 8) : [],
+    recentPreciseIds: Array.isArray(raw.recentPreciseIds) ? raw.recentPreciseIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(-24) : [],
+    memoryPreciseCurrentIds: Array.isArray(raw.memoryPreciseCurrentIds) ? raw.memoryPreciseCurrentIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(0, 8) : [],
+    lastOverdoseResetAt: Math.max(0, Number(raw.lastOverdoseResetAt) || 0),
     recentRolledTileIds: Array.isArray(raw.recentRolledTileIds) ? raw.recentRolledTileIds.map((x) => cleanStr(x, 48)).filter(Boolean).slice(-6) : [],
     studyQueue: Array.isArray(raw.studyQueue) ? raw.studyQueue.filter((x) => x && typeof x === 'object').slice(0, 240) : [],
     misconceptions: Array.isArray(raw.misconceptions) ? raw.misconceptions.filter((x) => x && typeof x === 'object').slice(0, 60) : [],
@@ -3076,5 +3152,186 @@ export function compileUnifiedSchedule({
     matchedRules,
     plugins,
     clockCount: Array.isArray(clockTasks) ? clockTasks.length : 0,
+  }
+}
+
+/**
+ * 过量原则评估器：不靠意志力，仅按「连续用机时长」与「全天非正事屏幕累计时长」触发硬兜底。
+ * - 零主动保护：runningBout / liveOnlineNow / L0 / emergency / break / night / meal 期间豁免；
+ * - 未传 phone 或无使用时长数据时永不误触。
+ */
+export function evaluateOverdoseGuard(frameworkRaw = {}, {
+  phone = null,
+  runningBout = false,
+  liveOnlineNow = false,
+  emergencyActive = false,
+  breakActive = false,
+  nightLocked = false,
+  inMeal = false,
+  energyTier = 'L2',
+  lastResetAt = 0,
+  now = Date.now(),
+} = {}) {
+  const fw = normalizeFramework(frameworkRaw)
+  const continuousCap = fw.overdoseContinuousMin
+  const dailyCap = fw.overdoseDailyMin
+  const breakMin = fw.overdoseBreakMin
+  const hasPhone = Boolean(phone && typeof phone === 'object')
+  const screenOn = hasPhone && phone.screenOn !== false
+  const rawContinuous = !screenOn
+    ? 0
+    : Math.max(0, Math.round(Number(phone?.continuousScreenMin ?? phone?.minutes ?? 0) || 0))
+  const resetTs = Math.max(0, Number(lastResetAt) || 0)
+  const continuousMin = resetTs > 0 && now > resetTs
+    ? Math.min(rawContinuous, Math.floor((now - resetTs) / 60_000))
+    : rawContinuous
+  const dailyMin = hasPhone
+    ? Math.max(0, Math.round(Number(phone?.nonWorkMinutes ?? phone?.totalMinutes ?? 0) || 0))
+    : 0
+
+  const exempt = !fw.overdoseEnabled ||
+    !hasPhone ||
+    emergencyActive ||
+    breakActive ||
+    nightLocked ||
+    inMeal ||
+    liveOnlineNow ||
+    runningBout ||
+    String(energyTier || '').toUpperCase() === 'L0'
+
+  const continuousOver = !exempt && rawContinuous > 0 && continuousMin >= continuousCap
+  const inResetGrace = resetTs > 0 && now > resetTs && (now - resetTs) < breakMin * 60_000
+  const dailyOver = !exempt && screenOn && dailyMin > 0 && dailyMin >= dailyCap && !inResetGrace
+  const triggered = continuousOver || dailyOver
+  const nearContinuous = continuousMin >= Math.round(continuousCap * 0.75)
+  const nearDaily = dailyMin >= Math.round(dailyCap * 0.75)
+
+  const severity = dailyOver
+    ? 'daily_overdose'
+    : (continuousOver
+        ? 'continuous_overdose'
+        : ((nearContinuous || nearDaily) ? 'warning' : 'ok'))
+
+  let reason = `过量守卫在线 · 连续 ${continuousMin}/${continuousCap}m · 今日 ${dailyMin}/${dailyCap}m`
+  if (!fw.overdoseEnabled) {
+    reason = '过量原则已关闭'
+  } else if (dailyOver) {
+    reason = `今日非正事屏幕已达 ${dailyMin} 分钟（上限 ${dailyCap} 分钟），过量原则接管：锁屏切回正事或进 Gemini 共脑`
+  } else if (continuousOver) {
+    reason = `已连续盯屏 ${continuousMin} 分钟（单次上限 ${continuousCap} 分钟），过量原则接管：放下手机 2 分钟或交付 1 个微动作`
+  } else if (nearDaily || nearContinuous) {
+    reason = `临近过量警戒线（连续 ${continuousMin}/${continuousCap}m · 今日 ${dailyMin}/${dailyCap}m）`
+  }
+
+  return {
+    enabled: fw.overdoseEnabled,
+    exempt,
+    triggered,
+    severity,
+    continuousMin,
+    continuousCap,
+    dailyMin,
+    dailyCap,
+    breakMin,
+    continuousOver,
+    dailyOver,
+    reason,
+  }
+}
+
+const PARTNER_CULTURE_LENSES = Object.freeze([
+  { id: 'culture-mechanism', topic: '找 1 个你今天刷到或听过的社会/职场/文化现象，剥开背后的激励机制与受益方' },
+  { id: 'history-counterfactual', topic: '挑 1 个近期经历的卡点或新闻切片：如果只改其中 1 个约束条件，结果会怎么偏？' },
+  { id: 'gongkao-shenlun', topic: '用 10 分钟拆 1 段真实政策/社会材料的核心利益方与基层执行堵点（申论真思维，不背套话）' },
+  { id: 'real-cashflow', topic: '挑 1 个你关心的行业或岗位：看清它真实赚钱链路与最容易被淘汰的体力重复环节' },
+])
+
+/**
+ * 大肥鱼 × Gemini 伙伴共脑交接包生成器：
+ * - 自动避开近期刚提过的 recentPreciseIds，挑选 1 个新鲜信息或思考靶子；
+ * - 强制不走老妈子催办或审讯套路，按「剥机制 → 变更1要素推演 → 输出【伙伴沉淀】3行块」协议协同。
+ */
+export function buildPartnerGeminiHandoff({
+  pool = [],
+  stagingInbox = [],
+  horizons = null,
+  recentFacts = [],
+  recentPreciseIds = [],
+  topicHint = '',
+  now = Date.now(),
+} = {}) {
+  const skipSet = new Set((Array.isArray(recentPreciseIds) ? recentPreciseIds : []).map((x) => cleanStr(x, 64)))
+  const cleanHint = cleanStr(topicHint, 120)
+  let topic = cleanHint
+  let sourceKind = 'manual'
+  let targetId = ''
+
+  if (!topic) {
+    const stagingCands = (Array.isArray(stagingInbox) ? stagingInbox : [])
+      .filter((x) => x && x.promoted !== true && x.text && !skipSet.has(cleanStr(x.id, 64)))
+    if (stagingCands.length > 0) {
+      topic = cleanStr(stagingCands[0].text, 120)
+      sourceKind = 'staging'
+      targetId = cleanStr(stagingCands[0].id, 64)
+    }
+  }
+
+  if (!topic) {
+    const activePool = (Array.isArray(pool) ? pool : [])
+      .filter((c) => c && c.status !== 'archived' && c.status !== 'graduated' && c.claim)
+      .sort((a, b) => (Number(a.seenCount) || 0) - (Number(b.seenCount) || 0) || (Number(a.lastShownAt) || 0) - (Number(b.lastShownAt) || 0))
+    const freshPool = activePool.find((c) => !skipSet.has(cleanStr(c.id, 64))) || activePool[0] || null
+    if (freshPool) {
+      topic = cleanStr(freshPool.claim, 120)
+      sourceKind = 'knowledge'
+      targetId = cleanStr(freshPool.id, 64)
+    }
+  }
+
+  if (!topic) {
+    const idx = Math.floor(now / (30 * 60_000)) % PARTNER_CULTURE_LENSES.length
+    const lens = PARTNER_CULTURE_LENSES[idx]
+    topic = lens.topic
+    sourceKind = 'culture_lens'
+    targetId = lens.id
+  }
+
+  const hLong = (Array.isArray(horizons?.long) ? horizons.long : []).filter((x) => x && x.status !== 'done' && x.title)
+  const hMed = (Array.isArray(horizons?.medium) ? horizons.medium : []).filter((x) => x && x.status !== 'done' && x.title)
+  const bgLines = []
+  if (hLong[0] || hMed[0]) {
+    const g = hMed[0] || hLong[0]
+    bgLines.push(`- 长期航道参考：${cleanStr(g.title, 48)}`)
+  }
+  const seenBg = new Set()
+  for (const f of Array.isArray(recentFacts) ? recentFacts : []) {
+    const txt = cleanStr(typeof f === 'string' ? f : (f?.text || ''), 90)
+    if (!txt || seenBg.has(txt) || topic.includes(txt.slice(0, 12))) continue
+    seenBg.add(txt)
+    bgLines.push(`- 近期底数：${txt}`)
+    if (bgLines.length >= 3) break
+  }
+
+  const prompt = [
+    '【大肥鱼 × Gemini 伙伴共脑交接 · 禁止说教与催办】',
+    '定位：做我的长期信息收集与思考伙伴，别讲大道理、别像老妈子催进度，帮我在 10 分钟内长真脑子。',
+    `本轮信息/思考靶子：${topic}`,
+    ...(bgLines.length ? ['参考背景（已去重防复读，只做锚点勿整段念）：', ...bgLines] : []),
+    '推进纪律（每次只聊 1–2 句，由你先出招）：',
+    '1) 先让我说 1 句直觉判断，或者你直接切开这条靶子背后的真实激励机制 / 利益结构；',
+    '2) 必考我 1 次「变更 1 个要素预测结果会怎么偏」或让我举 1 个反例，含糊应付就当场追问；',
+    '3) 聊完收尾时，请严格按下面 3 行格式输出一段文字，方便我一键复制回大肥鱼存进长期记忆与 Obsidian：',
+    '【伙伴沉淀】',
+    '切片：一句话写清今天抓到的信息或问题',
+    '机制：一句话写透背后的真实规律或因果',
+    '下次动作：一个现实可执行的小规则或验证动作',
+  ].join('\n').slice(0, 1600)
+
+  return {
+    ok: true,
+    topic,
+    sourceKind,
+    targetId,
+    prompt,
   }
 }

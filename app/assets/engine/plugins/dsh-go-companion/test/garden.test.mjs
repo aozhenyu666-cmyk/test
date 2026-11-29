@@ -185,3 +185,18 @@ test('持久化：写入后重新读回', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('防复读：已聊过的多轮话题权重衰减、避开 lastTopicId 并冷却 4h', () => {
+  const g = emptyGarden()
+  addTopic(g, { id: 't-old', title: '昨天说的复习计划', kind: 'continue', interest: 2 }, NOW)
+  addTopic(g, { id: 't-new', title: '今天新看到的一则城市治理案例', kind: 'explore', interest: 1 }, NOW + 1000)
+
+  markUsed(g, 't-old', NOW + 2000)
+  markUsed(g, 't-old', NOW + 3000)
+  applyReply(g, 't-old', 'substantive', NOW + 4000)
+
+  // 即使在冷却前重新扫描，带 lastTopicId 时应优先轮换到另一条，且 t-old 已有 >=2 次实质对话进入 4h 冷却
+  assert.ok(g.topics.find((x) => x.id === 't-old').nextEligibleAt >= NOW + 4 * 3_600_000)
+  const next = nextTopic(g, { now: NOW + 10 * 60_000, lastTopicId: 't-old', lastAt: NOW + 3000 })
+  assert.equal(next?.id, 't-new')
+})

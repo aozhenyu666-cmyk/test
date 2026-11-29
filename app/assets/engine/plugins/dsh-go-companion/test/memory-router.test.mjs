@@ -97,3 +97,27 @@ test('三层混合记忆路由：Lorebook 情境命中计入 Layer 1 并透传�
   assert.equal(res.explain.preciseHits[0].kind, 'lorebook')
   assert.match(res.promptBlock, /Lorebook触发/)
 })
+
+test('三层混合记忆路由：recentPreciseIds 防复读降权 + memoryLimits 账单透明返回', () => {
+  const now = 1_700_300_000_000
+  const stagingItems = [
+    { id: 'stg-repeat', at: now - 10 * 60_000, kind: 'fact', category: '刷题', text: '反复被提及的旧计划条目' },
+    { id: 'stg-fresh', at: now - 20 * 60_000, kind: 'fact', category: '思考', text: '刚记下来的新观察：外卖骑手算法调度悖论' },
+  ]
+  const res = routeHybridMemory({
+    stagingItems,
+    sqliteFacts: [{ id: 'f-1', text: '常规背景条', at: now - 3600_000 }],
+    recentPreciseIds: ['stg-repeat', 'stg-repeat'],
+    sqliteFactsTotal: 42,
+    episodesTotal: 11,
+    seed: 123,
+  }, now)
+
+  assert.equal(res.explain.preciseHits[0].id, 'stg-fresh')
+  assert.ok(res.preciseIds.includes('stg-fresh'))
+  assert.equal(res.explain.memoryLimits.sqliteFactsCount, 42)
+  assert.equal(res.explain.memoryLimits.sqliteFactsMax, 5000)
+  assert.equal(res.explain.memoryLimits.stagingMax, 120)
+  assert.equal(res.explain.memoryLimits.knowledgePoolMax, 400)
+  assert.ok(res.explain.memoryLimits.antiRepeatCooledCount >= 1)
+})

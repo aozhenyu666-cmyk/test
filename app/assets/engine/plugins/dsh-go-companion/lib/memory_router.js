@@ -116,6 +116,13 @@ export function routeHybridMemory(input = {}, now = Date.now()) {
 
   const scoredPrecise = []
   const seenTextNorm = new Set()
+  const recentPreciseCounts = new Map()
+  for (const rid of Array.isArray(input.recentPreciseIds) ? input.recentPreciseIds : []) {
+    const key = clean(rid, 64)
+    if (!key) continue
+    recentPreciseCounts.set(key, (recentPreciseCounts.get(key) || 0) + 1)
+  }
+  let antiRepeatCooledCount = 0
 
   const scoreAndPush = (item, baseBoost, baseReason) => {
     const norm = item.text.toLowerCase()
@@ -134,13 +141,17 @@ export function routeHybridMemory(input = {}, now = Date.now()) {
     const recencyBoost = ageMs <= 4 * 3_600_000 ? 2.4 : (ageMs <= 24 * 3_600_000 ? 1.1 : 0)
     const pinBoost = item.pinned ? 1.6 : 0
     const impBoost = Math.min(4, item.importance) * 0.35
-    const score = baseBoost + recencyBoost + pinBoost + impBoost + kwHits * 1.4 + sceneHits * 1.8
+    const repeatCount = !item.pinned ? (recentPreciseCounts.get(item.id) || 0) : 0
+    const repeatPenalty = repeatCount >= 2 ? 2.6 : (repeatCount === 1 ? 1.2 : 0)
+    if (repeatPenalty > 0) antiRepeatCooledCount += 1
+    const score = baseBoost + recencyBoost + pinBoost + impBoost + kwHits * 1.4 + sceneHits * 1.8 - repeatPenalty
 
     const reasons = [baseReason]
     if (ageMs <= 4 * 3_600_000) reasons.push('近4h即时态')
     if (kwHits > 0) reasons.push('关键词命中')
     if (sceneHits > 0) reasons.push('场景匹配')
     if (item.pinned) reasons.push('钉住核心')
+    if (repeatPenalty > 0) reasons.push('近期刚提降权')
 
     scoredPrecise.push({
       id: item.id,
@@ -224,7 +235,11 @@ export function routeHybridMemory(input = {}, now = Date.now()) {
 
   const sections = [layer0Text]
   if (preciseHits.length) {
-    sections.push('【精准上下文（近态+核心）】\n' + preciseHits.map((x) => `- [${x.reasons.join('·')}] ${x.text}`).join('\n'))
+    sections.push(
+      '【精准上下文（近态+核心）】\n' +
+      preciseHits.map((x) => `- [${x.reasons.join('·')}] ${x.text}`).join('\n') +
+      '\n- [防复读] 仅择 1 条最相关切入，严禁连轮重复念叨同一旧事。',
+    )
   }
   if (randomSparks.length) {
     sections.push('【随机涌现（省Token活人记忆抽卡）】\n' + randomSparks.map((x) => `- [${x.reason}] ${x.text}`).join('\n'))
@@ -235,7 +250,11 @@ export function routeHybridMemory(input = {}, now = Date.now()) {
     randomSparks.pop()
     const nextSections = [layer0Text]
     if (preciseHits.length) {
-      nextSections.push('【精准上下文（近态+核心）】\n' + preciseHits.map((x) => `- [${x.reasons.join('·')}] ${x.text}`).join('\n'))
+      nextSections.push(
+        '【精准上下文（近态+核心）】\n' +
+        preciseHits.map((x) => `- [${x.reasons.join('·')}] ${x.text}`).join('\n') +
+        '\n- [防复读] 仅择 1 条最相关切入，严禁连轮重复念叨同一旧事。',
+      )
     }
     if (randomSparks.length) {
       nextSections.push('【随机涌现（省Token活人记忆抽卡）】\n' + randomSparks.map((x) => `- [${x.reason}] ${x.text}`).join('\n'))
@@ -257,6 +276,7 @@ export function routeHybridMemory(input = {}, now = Date.now()) {
     savedTokens,
     savedPct,
     drawnIds: randomSparks.map((x) => x.id),
+    preciseIds: preciseHits.map((x) => x.id),
     explain: {
       layer0Tokens,
       injectedTokens,
@@ -271,6 +291,19 @@ export function routeHybridMemory(input = {}, now = Date.now()) {
       dedupedLegacyBlocks: Boolean(input.dedupedLegacyBlocks),
       stagingCount: stagingList.length,
       totalPoolCount: stagingList.length + loreList.length + factList.length + episodeList.length + poolList.length,
+      memoryLimits: {
+        sqliteFactsCount: Number(input.sqliteFactsTotal) || factList.length,
+        sqliteFactsMax: 5000,
+        episodesCount: Number(input.episodesTotal) || episodeList.length,
+        episodesMax: 2000,
+        stagingCount: stagingList.length,
+        stagingMax: 120,
+        knowledgePoolActive: poolList.length,
+        knowledgePoolMax: 400,
+        perTurnTokenBudget: budgetTokens,
+        perTurnCharBudget: 5600,
+        antiRepeatCooledCount,
+      },
       updatedAt: now,
     },
   }

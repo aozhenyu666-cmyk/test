@@ -105,3 +105,32 @@ test('召回文本带上原话那一块', () => {
   assert.match(r.text, /他最近说过的话/)
   assert.match(r.text, /不想去面试/)
 })
+
+test('防复读饱和让位 + 超过24h的自动抽取短期计划不长期霸占常驻位', () => {
+  const doc = emptyDoc()
+  remember(doc, {
+    text: '他亲口提到：今晚十点前把错题改完',
+    scope: 'global',
+    importance: 2,
+    source: 'auto-extract',
+  }, T0)
+  remember(doc, {
+    text: '刚反复提过三次的旧事',
+    scope: 'global',
+    importance: 1,
+  }, T0 + 10_000)
+  const sat = doc.facts.find((f) => f.text.includes('旧事'))
+  sat.hits = 4
+  sat.lastHitAt = T0 + 2 * DAY - 30 * 60_000
+  sat.updatedAt = T0 + 2 * DAY - 20_000
+  remember(doc, {
+    text: '新鲜还没怎么聊过的新关注点',
+    scope: 'global',
+    importance: 1,
+  }, T0 + 2 * DAY - 60_000)
+
+  const r = recall(doc, { scope: 'global', query: '今天好累', minFacts: 1, limit: 1 }, T0 + 2 * DAY)
+  assert.ok(!r.core.some((f) => f.text.includes('今晚十点前')), '超过24h的auto-extract不应继续霸占core')
+  assert.equal(r.facts.length, 1)
+  assert.match(r.facts[0].text, /新鲜还没怎么聊过/)
+})

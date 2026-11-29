@@ -304,6 +304,10 @@ object ProactiveRuntime {
     private const val REFUSE_PREFS = "dsh_companion_refuse"
     /** A plan older than its own next-check time by this much is stale; fall back to the local scheduler. */
     private const val PLAN_STALE_MS = 15 * 60_000L
+    /** Overdose guard: screen-off shorter than 2m will not reset continuous phone-use counter. */
+    private const val SCREEN_OFF_RESET_GAP_MS = 2 * 60_000L
+    @Volatile private var screenOnSessionStartMs: Long = 0L
+    @Volatile private var lastScreenOffAtMs: Long = 0L
 
     fun ensure(context: Context): Coordinator {
         coordinator?.let { return it }
@@ -1769,6 +1773,11 @@ object ProactiveRuntime {
 
     /** 亮屏：只记账。晨间门开不开由插件按作息判定，所以顺手问一次 `/plan`。 */
     fun onScreenOn() = postEvent("screen-on") {
+        val nowMs = System.currentTimeMillis()
+        if (screenOnSessionStartMs <= 0L || (lastScreenOffAtMs > 0L && (nowMs - lastScreenOffAtMs) >= SCREEN_OFF_RESET_GAP_MS)) {
+            screenOnSessionStartMs = nowMs
+        }
+        lastScreenOffAtMs = 0L
         updateShakeSensor(true)
         consultPlanSoon(minGapMs = 0L)
     }
@@ -3648,6 +3657,23 @@ object ProactiveRuntime {
             maxOf(nowMins, uRow?.minutes ?: 0L)
         }
         val totalMinutes = today.sumOf { (it["minutes"] as? Number)?.toLong() ?: 0L }
+        if (s.screenOn) {
+            if (screenOnSessionStartMs <= 0L || (lastScreenOffAtMs > 0L && (wall - lastScreenOffAtMs) >= SCREEN_OFF_RESET_GAP_MS)) {
+                screenOnSessionStartMs = (wall - frontMinutes * 60_000L).coerceAtMost(wall)
+            }
+            lastScreenOffAtMs = 0L
+        } else {
+            if (lastScreenOffAtMs <= 0L) lastScreenOffAtMs = wall
+        }
+        val continuousScreenMin = if (s.screenOn && screenOnSessionStartMs > 0L) {
+            maxOf(frontMinutes, ((wall - screenOnSessionStartMs) / 60_000L).toInt().coerceAtLeast(0))
+        } else 0
+        val exemptWorkPkgs = runCatching {
+            setOf(app.packageName, "md.obsidian") + GEMINI_PACKAGES + allowedAppsForFocus().map { it.first }
+        }.getOrElse { setOf(app.packageName, "md.obsidian") + GEMINI_PACKAGES }
+        val nonWorkMinutes = today
+            .filter { (it["app"] as? String) !in exemptWorkPkgs }
+            .sumOf { (it["minutes"] as? Number)?.toLong() ?: 0L }
         val timeSlots = usage?.timeSlots.orEmpty().map { slot ->
             linkedMapOf<String, Any?>(
                 "slot" to slot.slot,
@@ -3686,6 +3712,8 @@ object ProactiveRuntime {
             "local" to String.format(java.util.Locale.US, "%02d:%02d", minuteOfDay(wall) / 60, minuteOfDay(wall) % 60),
             "today" to today,
             "totalMinutes" to totalMinutes,
+            "continuousScreenMin" to continuousScreenMin,
+            "nonWorkMinutes" to nonWorkMinutes,
             "timeSlots" to timeSlots,
             "installedApps" to cachedInstalledApps(wall),
             // 走神前兆：90 秒 / 15 分钟 / 60 分钟内切了几次 App、切过哪些。

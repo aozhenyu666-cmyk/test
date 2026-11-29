@@ -6,6 +6,7 @@ import {
   buildFlawChallenge,
   buildInterrogationPrompt,
   buildNineGrid,
+  buildPartnerGeminiHandoff,
   buildPlanModalitySpec,
   buildUnifiedModeSummary,
   compileUnifiedSchedule,
@@ -19,6 +20,7 @@ import {
   deleteStagingEntry,
   deleteStele,
   drawStudyCard,
+  evaluateOverdoseGuard,
   evaluateSchedulerRules,
   evaluateStubbornGate,
   evaluateWindowMode,
@@ -783,4 +785,70 @@ test('计划模态默认 plan_live_strict 与 buildPlanModalitySpec 输出四项
   assert.equal(spec.supervision.kernelScreenRunning, true)
   assert.equal(spec.rulesSummary.length, 4)
   assert.ok(spec.rulesSummary.some((s) => s.includes('60s')))
+})
+
+test('过量原则 evaluateOverdoseGuard：连续用机与全天累计自动接管、重置豁免与零误触边界', () => {
+  const t0 = 1_700_900_000_000
+  const fw = normalizeFramework({ overdoseContinuousMin: 25, overdoseDailyMin: 120, overdoseBreakMin: 15 })
+
+  // 未传 phone 或低于阈值永不误触
+  assert.equal(evaluateOverdoseGuard(fw, { now: t0 }).triggered, false)
+  assert.equal(evaluateOverdoseGuard(fw, { phone: { screenOn: true, continuousScreenMin: 10, nonWorkMinutes: 30 }, now: t0 }).triggered, false)
+
+  // 连续 25m 未破局 -> continuous_overdose
+  const contHit = evaluateOverdoseGuard(fw, {
+    phone: { screenOn: true, continuousScreenMin: 28, nonWorkMinutes: 45 },
+    now: t0,
+  })
+  assert.equal(contHit.triggered, true)
+  assert.equal(contHit.severity, 'continuous_overdose')
+
+  // L0 / runningBout / liveOnlineNow 豁免
+  assert.equal(evaluateOverdoseGuard(fw, {
+    phone: { screenOn: true, continuousScreenMin: 28, nonWorkMinutes: 140 },
+    runningBout: true,
+    now: t0,
+  }).triggered, false)
+  assert.equal(evaluateOverdoseGuard(fw, {
+    phone: { screenOn: true, continuousScreenMin: 28, nonWorkMinutes: 140 },
+    energyTier: 'L0',
+    now: t0,
+  }).triggered, false)
+
+  // 触发后通过伙伴共脑/交付拿到 lastResetAt -> breakMin 内解除
+  const relieved = evaluateOverdoseGuard(fw, {
+    phone: { screenOn: true, continuousScreenMin: 35, nonWorkMinutes: 135 },
+    lastResetAt: t0 - 5 * 60_000,
+    now: t0,
+  })
+  assert.equal(relieved.triggered, false)
+})
+
+test('大肥鱼 × Gemini 伙伴共脑交接与【伙伴沉淀】一键回灌', () => {
+  const t0 = 1_700_910_000_000
+  const handoff = buildPartnerGeminiHandoff({
+    stagingInbox: [
+      { id: 'stg-old', text: '旧计划：今天做完 30 题', promoted: false },
+      { id: 'stg-fresh', text: '为什么外包研发岗位越干越像体力劳动', promoted: false },
+    ],
+    recentPreciseIds: ['stg-old'],
+    recentFacts: ['正在找兼顾现金流与思考积累的路径'],
+    now: t0,
+  })
+  assert.equal(handoff.ok, true)
+  assert.equal(handoff.sourceKind, 'staging')
+  assert.equal(handoff.targetId, 'stg-fresh')
+  assert.match(handoff.prompt, /【伙伴沉淀】/)
+  assert.ok(!handoff.prompt.includes('旧计划'))
+
+  const ingested = ingestClipboardOrText([], [
+    '【伙伴沉淀】',
+    '切片：把重复岗当现金流外壳，把下班 20 分钟当真正资产积累槽',
+    '机制：技能贬值不是因为岗平庸，而是停掉信息输入和因果复盘',
+    '下次动作：每晚在收件箱留 1 条真实机制卡片',
+  ].join('\n'), { source: 'gemini', now: t0 })
+  assert.equal(ingested.ok, true)
+  assert.equal(ingested.kind, 'partner_distill')
+  assert.ok(ingested.added.length >= 1)
+  assert.match(ingested.distill.mechanism, /信息输入/)
 })

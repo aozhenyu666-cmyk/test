@@ -347,7 +347,10 @@ export function apply(ctx) {
             let changed = false
             const now = Date.now()
             for (const item of autoItems) {
-              const r = remember(s.doc, { ...item, scope: 'global', source: 'auto-extract' }, now)
+              const expiresAt = Number(item.expiresInDays) > 0
+                ? now + Number(item.expiresInDays) * 86_400_000
+                : 0
+              const r = remember(s.doc, { ...item, expiresAt, scope: 'global', source: 'auto-extract' }, now)
               if (r.ok && !r.duplicate) changed = true
             }
             if (changed) persist()

@@ -290,6 +290,7 @@ import {
   buildFlawChallenge as v6BuildFlawChallenge,
   buildInterrogationPrompt as v6BuildInterrogationPrompt,
   buildNineGrid as v6BuildNineGrid,
+  buildPartnerGeminiHandoff as v6BuildPartnerGeminiHandoff,
   buildPlanModalitySpec as v6BuildPlanModalitySpec,
   buildUnifiedModeSummary as v6BuildUnifiedModeSummary,
   compileUnifiedSchedule as v6CompileUnifiedSchedule,
@@ -300,6 +301,7 @@ import {
   deleteSchedulerRule as v6DeleteSchedulerRule,
   deleteStele as v6DeleteStele,
   deleteStagingEntry as v6DeleteStagingEntry,
+  evaluateOverdoseGuard as v6EvaluateOverdoseGuard,
   evaluateSchedulerRules as v6EvaluateSchedulerRules,
   evaluateStubbornGate as v6EvaluateStubbornGate,
   evaluateWindowMode as v6EvaluateWindowMode,
@@ -7622,7 +7624,10 @@ export function apply(ctx) {
         const drawBucket = Math.floor(nowMs / (15 * 60_000))
         const bucketChanged = Number(v6St.memoryDrawBucket) !== drawBucket
         if (bucketChanged && Array.isArray(v6St.memoryDrawCurrentIds) && v6St.memoryDrawCurrentIds.length) {
-          v6St.recentMemoryDrawIds = [...new Set([...(v6St.recentMemoryDrawIds || []), ...v6St.memoryDrawCurrentIds])].slice(-24)
+          v6St.recentMemoryDrawIds = [...new Set([...(v6St.recentMemoryDrawIds || []), ...v6St.memoryDrawCurrentIds])].slice(-32)
+        }
+        if (bucketChanged && Array.isArray(v6St.memoryPreciseCurrentIds) && v6St.memoryPreciseCurrentIds.length) {
+          v6St.recentPreciseIds = [...(v6St.recentPreciseIds || []), ...v6St.memoryPreciseCurrentIds].slice(-18)
         }
         const routed = runMemoryRouterNow(v6St, {
           now: nowMs,
@@ -7643,6 +7648,7 @@ export function apply(ctx) {
         if (bucketChanged) {
           v6St.memoryDrawBucket = drawBucket
           v6St.memoryDrawCurrentIds = Array.isArray(routed?.drawnIds) ? routed.drawnIds.slice(0, 8) : []
+          v6St.memoryPreciseCurrentIds = Array.isArray(routed?.preciseIds) ? routed.preciseIds.slice(0, 4) : []
           if (routed?.explain) v6St.lastMemoryExplain = routed.explain
           saveV6(v6St)
         }
@@ -8994,7 +9000,29 @@ export function apply(ctx) {
       }
       if (req.method === 'GET' && path === '/presets') return send(res, 200, presetsRoute({ action: 'list' }))
       if (req.method === 'GET' && path === '/bouts') return send(res, 200, boutsGetRoute())
-      if (req.method === 'GET' && path === '/today') return send(res, 200, { ...v4Hub.todayViewV4(), locksOverview: buildLocksOverview(Date.now()), liveCore: liveCoreSummary(Date.now()) })
+      if (req.method === 'GET' && path === '/today') {
+        const nowToday = Date.now()
+        const v6Today = safe(() => loadV6(nowToday), null)
+        const overdoseToday = v6Today ? v6EvaluateOverdoseGuard(v6Today.framework, {
+          phone: lastPhone,
+          runningBout: Boolean(runningBoutNow()),
+          liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+          emergencyActive: false,
+          breakActive: false,
+          nightLocked: false,
+          inMeal: false,
+          energyTier: loadLiveCoreState()?.energyTier || 'L2',
+          lastResetAt: Number(v6Today.lastOverdoseResetAt) || 0,
+          now: nowToday,
+        }) : null
+        return send(res, 200, {
+          ...v4Hub.todayViewV4(),
+          locksOverview: buildLocksOverview(nowToday),
+          liveCore: liveCoreSummary(nowToday),
+          ...(overdoseToday ? { overdose: overdoseToday } : {}),
+          ...(v6Today?.lastMemoryExplain?.memoryLimits ? { memoryLimits: v6Today.lastMemoryExplain.memoryLimits } : {}),
+        })
+      }
       if (req.method === 'GET' && path === '/horizons') return send(res, 200, v4Hub.horizonsRoute({ action: 'list' }))
       if (req.method === 'GET' && path === '/bank') return send(res, 200, v4Hub.bankRoute({ action: 'status' }))
       if (req.method === 'GET' && path === '/health') return send(res, 200, { v: 1, ok: true, ...healthNow(Date.now()) })
@@ -10905,9 +10933,13 @@ export function apply(ctx) {
     const db = openMemoryDb(memoryPath())
     let sqliteFacts = []
     let episodes = []
+    let sqliteFactsTotal = 0
+    let episodesTotal = 0
     let lorebookHits = matchActiveLorebookItems(role, mainStateId, now)
     if (db) {
       try {
+        sqliteFactsTotal = Number(db.prepare("SELECT COUNT(*) AS c FROM facts WHERE status = 'active'").get()?.c || 0)
+        episodesTotal = Number(db.prepare('SELECT COUNT(*) AS c FROM episodes').get()?.c || 0)
         const rows = db.prepare(
           "SELECT id, text, kind, importance, pinned, updated_at, tags FROM facts WHERE status = 'active' ORDER BY pinned DESC, importance DESC, updated_at DESC LIMIT 80",
         ).all()
@@ -10934,12 +10966,15 @@ export function apply(ctx) {
         : '鱼丸：贴身在场不端架子，先看人精力与卡点再给 1 个具体出口，严禁当老妈子催办。',
       stagingItems: Array.isArray(v6St?.stagingInbox) ? v6St.stagingInbox : [],
       sqliteFacts,
+      sqliteFactsTotal: sqliteFactsTotal || sqliteFacts.length,
       lorebookHits,
       episodes,
+      episodesTotal: episodesTotal || episodes.length,
       knowledgePool: Array.isArray(v6St?.pool) ? v6St.pool : [],
       queryText,
       sceneTags,
       recentDrawnIds: Array.isArray(v6St?.recentMemoryDrawIds) ? v6St.recentMemoryDrawIds : [],
+      recentPreciseIds: Array.isArray(v6St?.recentPreciseIds) ? v6St.recentPreciseIds : [],
       dedupedLegacyBlocks,
       seed,
     }, now)
@@ -11174,10 +11209,19 @@ export function apply(ctx) {
         matchedRulesCount: ov.matchedRules.length,
         horizonsAlertsCount: ov.horizons.alertsCount,
       }
+      const overdoseGuard = v6EvaluateOverdoseGuard(st.framework, {
+        phone: lastPhone,
+        runningBout: Boolean(runningBoutNow()),
+        liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+        energyTier: loadLiveCoreState()?.energyTier || 'L2',
+        lastResetAt: Number(st.lastOverdoseResetAt) || 0,
+        now,
+      })
       return {
         v: 1,
         ok: true,
         framework: st.framework,
+        overdoseGuard,
         windowMode: v6EvaluateWindowMode(st.framework, mod),
         telemetry,
         appeals: st.appeals?.day === day ? st.appeals : { day, total: 0, physio: 0 },
@@ -11329,6 +11373,7 @@ export function apply(ctx) {
       if (res.ok) {
         st.cadence = res.cadence
         st.steles = res.steles
+        st.lastOverdoseResetAt = now
         if (Array.isArray(res.updatedPool)) st.pool = res.updatedPool
         if (res.stagingEntry) {
           st.stagingInbox = [res.stagingEntry, ...(Array.isArray(st.stagingInbox) ? st.stagingInbox : [])].slice(0, 120)
@@ -11393,6 +11438,7 @@ export function apply(ctx) {
       if (res.ok) {
         st.cadence = res.cadence
         st.steles = res.steles
+        st.lastOverdoseResetAt = now
         if (Array.isArray(res.updatedPool)) st.pool = res.updatedPool
         if (res.stagingEntry) {
           st.stagingInbox = [res.stagingEntry, ...(Array.isArray(st.stagingInbox) ? st.stagingInbox : [])].slice(0, 120)
@@ -11592,6 +11638,100 @@ export function apply(ctx) {
       }
     }
 
+    if (action === 'memory_flush_repeat') {
+      if (Array.isArray(st.memoryDrawCurrentIds) && st.memoryDrawCurrentIds.length) {
+        st.recentMemoryDrawIds = [...new Set([...(st.recentMemoryDrawIds || []), ...st.memoryDrawCurrentIds])].slice(-32)
+      }
+      st.recentPreciseIds = []
+      st.memoryPreciseCurrentIds = []
+      const routed = runMemoryRouterNow(st, {
+        now,
+        role: String(b.role || 'companion'),
+        queryText: String(b.queryText || st.activeDeclaration?.task || st.cadence?.target || ''),
+        sceneTags: [st.activeDeclaration?.category ? `cat:${st.activeDeclaration.category}` : ''].filter(Boolean),
+        dedupedLegacyBlocks: true,
+        reroll: true,
+      })
+      st.lastMemoryExplain = routed.explain
+      if (Array.isArray(routed.drawnIds) && routed.drawnIds.length) {
+        st.recentMemoryDrawIds = [...new Set([...(st.recentMemoryDrawIds || []), ...routed.drawnIds])].slice(-32)
+      }
+      st.memoryDrawCurrentIds = Array.isArray(routed.drawnIds) ? routed.drawnIds.slice(0, 8) : []
+      st.memoryPreciseCurrentIds = Array.isArray(routed.preciseIds) ? routed.preciseIds.slice(0, 4) : []
+      saveV6(st)
+      return {
+        v: 1,
+        ok: true,
+        flushed: true,
+        explain: routed.explain,
+        promptPreview: routed.promptBlock,
+        stagingInbox: (Array.isArray(st.stagingInbox) ? st.stagingInbox : []).slice(0, 15),
+        activeDeclaration: st.activeDeclaration || null,
+        framework: st.framework,
+      }
+    }
+
+    if (action === 'partner_gemini_handoff') {
+      const memDb = openMemoryDb(memoryPath())
+      const allFacts = memDb ? backgroundFacts(loadCandidates(memDb, { sessionId: config.sessionId, now }), 8) : []
+      try { memDb?.close() } catch {}
+      const skipIds = new Set(Array.isArray(st.recentPreciseIds) ? st.recentPreciseIds : [])
+      const filteredFacts = allFacts.filter((f) => !skipIds.has(`fact-${String(f).slice(0, 20)}`))
+      const handoff = v6BuildPartnerGeminiHandoff({
+        pool: st.pool,
+        stagingInbox: st.stagingInbox,
+        horizons,
+        recentFacts: filteredFacts.length ? filteredFacts : allFacts,
+        recentPreciseIds: st.recentPreciseIds,
+        topicHint: String(b.topic || b.topicHint || ''),
+        now,
+      })
+      if (handoff.targetId) {
+        st.recentPreciseIds = [...(st.recentPreciseIds || []), handoff.targetId].slice(-18)
+      }
+      st.lastOverdoseResetAt = now
+      saveV6(st)
+      record({ state: 'v6-partner-gemini-handoff', at: now, sourceKind: handoff.sourceKind, topic: handoff.topic.slice(0, 48) })
+      return {
+        v: 1,
+        ...handoff,
+      }
+    }
+
+    if (action === 'overdose_config') {
+      st.framework = v6NormalizeFramework({
+        ...st.framework,
+        ...(b.overdoseEnabled !== undefined ? { overdoseEnabled: Boolean(b.overdoseEnabled) } : {}),
+        ...(b.overdoseContinuousMin !== undefined ? { overdoseContinuousMin: b.overdoseContinuousMin } : {}),
+        ...(b.overdoseDailyMin !== undefined ? { overdoseDailyMin: b.overdoseDailyMin } : {}),
+        ...(b.overdoseBreakMin !== undefined ? { overdoseBreakMin: b.overdoseBreakMin } : {}),
+      })
+      saveV6(st)
+      const overdoseGuard = v6EvaluateOverdoseGuard(st.framework, {
+        phone: lastPhone,
+        runningBout: Boolean(runningBoutNow()),
+        liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+        energyTier: loadLiveCoreState()?.energyTier || 'L2',
+        lastResetAt: Number(st.lastOverdoseResetAt) || 0,
+        now,
+      })
+      return { v: 1, ok: true, framework: st.framework, overdoseGuard }
+    }
+
+    if (action === 'overdose_reset') {
+      st.lastOverdoseResetAt = now
+      saveV6(st)
+      const overdoseGuard = v6EvaluateOverdoseGuard(st.framework, {
+        phone: lastPhone,
+        runningBout: Boolean(runningBoutNow()),
+        liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+        energyTier: loadLiveCoreState()?.energyTier || 'L2',
+        lastResetAt: st.lastOverdoseResetAt,
+        now,
+      })
+      return { v: 1, ok: true, overdoseGuard }
+    }
+
     if (action === 'memory_xray') {
       const reroll = b.reroll === true
       const routed = runMemoryRouterNow(st, {
@@ -11653,6 +11793,38 @@ export function apply(ctx) {
           kind: 'contract',
           contract: res.contract,
           armed: Boolean(armRes?.ok),
+          telemetry: v6ComputePoolTelemetry(st.pool, now),
+        }
+      }
+      if (res.kind === 'partner_distill' && res.distill) {
+        st.pool = res.pool
+        const distillSummary = `[沉淀] ${res.distill.slice}｜机制：${res.distill.mechanism}${res.distill.nextAction ? '｜动作：' + res.distill.nextAction : ''}`
+        const stg = v6AddStagingEntry(st.stagingInbox, {
+          category: '思维沉淀',
+          kind: 'distill',
+          text: distillSummary,
+          tags: ['伙伴沉淀', 'gemini'],
+        }, now)
+        st.stagingInbox = stg.stagingInbox
+        st.lastOverdoseResetAt = now
+        let archivedToInbox = false
+        try {
+          const kb = kbDir(notesDir(), home())
+          if (kb) {
+            const inboxRes = appendInboxEntry(kb, { text: distillSummary, tag: '伙伴沉淀', at: now, tz })
+            archivedToInbox = Boolean(inboxRes?.ok)
+          }
+        } catch {}
+        saveV6(st)
+        record({ state: 'v6-partner-distill-ingest', at: now, added: res.added.length, archivedToInbox })
+        return {
+          v: 1,
+          ok: true,
+          kind: 'partner_distill',
+          distill: res.distill,
+          addedCount: res.added.length,
+          skippedCount: res.skipped,
+          archivedToInbox,
           telemetry: v6ComputePoolTelemetry(st.pool, now),
         }
       }
@@ -14368,6 +14540,30 @@ export function apply(ctx) {
         unlockHow: '到点交付真实推进成果，或手动收局解锁',
       }
     }
+    const overdoseGuardPlan = v6EvaluateOverdoseGuard(v6StateNow?.framework, {
+      phone,
+      runningBout: Boolean(runningBoutNow()),
+      liveOnlineNow,
+      emergencyActive,
+      breakActive,
+      nightLocked: Boolean(nightLocked),
+      inMeal: tzMealPre,
+      energyTier: liveCorePre?.energyTier || 'L2',
+      lastResetAt: Number(v6StateNow?.lastOverdoseResetAt) || 0,
+      now,
+    })
+    if (overdoseGuardPlan.triggered && !['P0', 'P1', 'P2', 'P3', 'P3.5', 'P4'].includes(lockArbiter?.priority)) {
+      lockArbiter = {
+        active: true,
+        priority: 'P3.5',
+        source: 'TAKEOVER_STRICT',
+        by: 'overdose_guard',
+        label: overdoseGuardPlan.dailyOver ? '过量原则 · 今日屏幕超限' : '过量原则 · 连续用机超限',
+        why: overdoseGuardPlan.reason,
+        allow: [...geminiPackages(), 'md.obsidian'],
+        unlockHow: '息屏放下手机 2 分钟，或点进 Gemini 伙伴共脑 / 交出 1 条具体动作立即解除',
+      }
+    }
     const liveP3Accompany = Boolean(
       v6StateNow?.framework?.liveKeepAliveUnlock
       && liveOnlineNow
@@ -14762,6 +14958,7 @@ export function apply(ctx) {
         })
         return {
           framework: s.framework,
+          overdoseGuard: overdoseGuardPlan,
           windowMode: win,
           poolActive: tel.active,
           liveUnlockedNow: liveKeepAliveUnlockNow,

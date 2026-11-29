@@ -401,6 +401,40 @@ class _SistersPageState extends State<SistersPage> {
     );
   }
 
+  Future<void> _flushMemoryRepeat() async {
+    if (_xrayBusy) return;
+    setState(() => _xrayBusy = true);
+    try {
+      final res = await _channel.v6Op({'action': 'memory_flush_repeat'}).catchError((_) => null);
+      if (!mounted || res == null || res['ok'] != true) return;
+      final explainRaw = res['explain'];
+      final stagingRaw = res['stagingInbox'];
+      setState(() {
+        if (explainRaw is Map) {
+          _memoryXray = {
+            for (final e in explainRaw.entries)
+              if (e.key is String) e.key as String: e.value,
+          };
+        }
+        if (stagingRaw is List) {
+          _stagingInbox = [
+            for (final x in stagingRaw)
+              if (x is Map)
+                {
+                  for (final e in x.entries)
+                    if (e.key is String) e.key as String: e.value,
+                },
+          ];
+        }
+      });
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('已清除近期复读记忆并换一批新鲜话题')),
+      );
+    } finally {
+      if (mounted) setState(() => _xrayBusy = false);
+    }
+  }
+
   Widget _memoryXrayCard() {
     final x = _memoryXray!;
     final injected = (x['injectedTokens'] as num?)?.round() ?? 0;
@@ -411,6 +445,20 @@ class _SistersPageState extends State<SistersPage> {
     final deduped = x['dedupedLegacyBlocks'] == true;
     final precise = x['preciseHits'] is List ? (x['preciseHits'] as List) : const [];
     final sparks = x['randomSparks'] is List ? (x['randomSparks'] as List) : const [];
+    final limits = x['memoryLimits'] is Map
+        ? {
+            for (final e in (x['memoryLimits'] as Map).entries)
+              if (e.key is String) e.key as String: e.value,
+          }
+        : const <String, dynamic>{};
+    final factsCount = (limits['sqliteFactsCount'] as num?)?.round() ?? 0;
+    final factsMax = (limits['sqliteFactsMax'] as num?)?.round() ?? 5000;
+    final stgCount = (limits['stagingCount'] as num?)?.round() ?? _stagingInbox.length;
+    final stgMax = (limits['stagingMax'] as num?)?.round() ?? 120;
+    final poolActive = (limits['knowledgePoolActive'] as num?)?.round() ?? 0;
+    final poolMax = (limits['knowledgePoolMax'] as num?)?.round() ?? 400;
+    final charCap = (limits['perTurnCharBudget'] as num?)?.round() ?? 5600;
+    final cooled = (limits['antiRepeatCooledCount'] as num?)?.round() ?? 0;
 
     return ListPageCard(
       key: const ValueKey('sisters-memory-xray-card'),
@@ -424,6 +472,24 @@ class _SistersPageState extends State<SistersPage> {
           subtitleMaxLines: 2,
           value: _xrayBusy ? '重抽中' : '试抽下一轮',
           onTap: _xrayBusy ? null : () => unawaited(_loadMemoryXray(reroll: true)),
+        ),
+        ListPageRow(
+          key: const ValueKey('sisters-memory-limits-row'),
+          icon: AppIcons.balance,
+          title: '记忆上限 · 本地 $factsCount/$factsMax · 临时 $stgCount/$stgMax · 知识海 $poolActive/$poolMax',
+          titleMaxLines: 2,
+          subtitle: '每轮注入上限 $budget tok（总拼装 $charCap 字）· 防复读本轮压制 $cooled 条旧念叨',
+          subtitleMaxLines: 2,
+        ),
+        ListPageRow(
+          key: const ValueKey('sisters-memory-flush-repeat-btn'),
+          icon: AppIcons.refresh,
+          iconColor: DshColors.of(context).warning,
+          title: '防复读重置 · 换一批新鲜记忆',
+          subtitle: '清掉刚才老提的旧话并重抽（已过期自动抽取计划会自动隐藏）',
+          subtitleMaxLines: 2,
+          value: _xrayBusy ? '处理中' : '换新',
+          onTap: _xrayBusy ? null : () => unawaited(_flushMemoryRepeat()),
         ),
         for (final p in precise)
           if (p is Map)

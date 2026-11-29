@@ -795,6 +795,63 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
 
 
 
+  Future<void> _launchPartnerGeminiFromToday() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.v6Op({'action': 'partner_gemini_handoff'});
+      final prompt = '${res?['prompt'] ?? ''}'.trim();
+      final topic = '${res?['topic'] ?? '信息收集与机制思考'}'.trim();
+      if (prompt.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: prompt));
+        await _channel.triggerGeminiAutoLive(
+          topic: topic,
+          brief: prompt,
+          voiceLine: '带好这 1 条思考靶子去跟 Gemini 剥机制，聊完复制伙伴沉淀回来。',
+          autoClickLive: false,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _banner = prompt.isNotEmpty
+            ? '✓ 已带靶子去 Gemini 伙伴共脑（防复读记忆已排除旧念叨，聊完复制【伙伴沉淀】回来一键收回）'
+            : '拉取伙伴共脑交接失败';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _ingestDistillFromToday() async {
+    if (_busy) return;
+    final data = await Clipboard.getData('text/plain');
+    final clipText = data?.text?.trim() ?? '';
+    if (clipText.isEmpty) {
+      if (!mounted) return;
+      setState(() => _banner = '剪贴板为空：先在 Gemini 复制【伙伴沉淀】或【今日契约】');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.v6Op({'action': 'pool_ingest', 'text': clipText, 'source': 'gemini'});
+      await _refresh(silent: true);
+      if (!mounted) return;
+      setState(() {
+        if (res?['kind'] == 'partner_distill') {
+          _banner = '✓ 已收回【伙伴沉淀】写入长期记忆与 Obsidian 收件箱（过量压力已重置）';
+        } else if (res?['kind'] == 'contract') {
+          _banner = '✓ 已从剪贴板吸纳【今日契约】并武装验收锁';
+        } else if (res?['ok'] == true) {
+          _banner = '✓ 已收回知识切片 ${res?['addedCount'] ?? 1} 条入库';
+        } else {
+          _banner = '未识别到可入库新内容（${res?['error'] ?? '可能已存在'}）';
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Widget _buildSchedulerCockpitCard(DshColors colors) {
     final nextAct = _scheduler['nextAction'] is Map
         ? Map<String, dynamic>.from(_scheduler['nextAction'] as Map)
@@ -805,6 +862,15 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     final horizons = _scheduler['horizons'] is Map
         ? Map<String, dynamic>.from(_scheduler['horizons'] as Map)
         : const <String, dynamic>{};
+    final overdose = _today['overdose'] is Map
+        ? Map<String, dynamic>.from(_today['overdose'] as Map)
+        : const <String, dynamic>{};
+    final contMin = (overdose['continuousMin'] as num?)?.toInt() ?? 0;
+    final contCap = ((overdose['continuousCap'] as num?)?.toInt() ?? 25).clamp(1, 1440);
+    final dailyMin = (overdose['dailyMin'] as num?)?.toInt() ?? 0;
+    final dailyCap = ((overdose['dailyCap'] as num?)?.toInt() ?? 120).clamp(1, 1440);
+    final severity = '${overdose['severity'] ?? 'ok'}';
+    final overdoseEnabled = overdose['enabled'] != false;
     final microList = _scheduler['microRoutines'] is List ? _scheduler['microRoutines'] as List : const [];
     final dailyList = _scheduler['dailyBlocks'] is List ? _scheduler['dailyBlocks'] as List : const [];
     final matchedRules = _scheduler['matchedRules'] is List ? _scheduler['matchedRules'] as List : const [];
@@ -815,6 +881,18 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     final reason = '${nextAct['reason'] ?? ''}'.trim();
     final pulse = '长线 $longCount · 今日 ${dailyList.length} 块 · 内务 $microDone/$microTotal · 规则 ${matchedRules.length} 命中';
 
+    final (odTone, odLabel) = !overdoseEnabled
+        ? (StatusTone.idle, '过量守卫关闭')
+        : switch (severity) {
+            'daily_overdose' || 'continuous_overdose' => (StatusTone.error, '已过量严控'),
+            'warning' => (StatusTone.warn, '临近过量'),
+            _ => (StatusTone.ok, '过量守卫在线'),
+          };
+    final contRatio = (contMin / contCap).clamp(0.0, 1.0);
+    final dailyRatio = (dailyMin / dailyCap).clamp(0.0, 1.0);
+    final contColor = contRatio >= 1.0 ? colors.danger : (contRatio >= 0.75 ? colors.warning : colors.success);
+    final dailyColor = dailyRatio >= 1.0 ? colors.danger : (dailyRatio >= 0.75 ? colors.warning : colors.info);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: OverviewCard(
@@ -823,39 +901,105 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
         title: Text(title),
         subtitle: Text(reason.isNotEmpty ? '$reason\n$pulse' : pulse, maxLines: 2, overflow: TextOverflow.ellipsis),
         trailing: StatusChip(
-          tone: matchedRules.isNotEmpty ? StatusTone.warn : StatusTone.ok,
-          label: '调度核',
+          tone: overdoseEnabled ? odTone : (matchedRules.isNotEmpty ? StatusTone.warn : StatusTone.ok),
+          label: overdoseEnabled ? odLabel : '调度核',
         ),
         onTap: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.scheduler)),
         footer: Padding(
           padding: const EdgeInsets.only(left: OverviewCard.inset),
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 6,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ActionChip(
-                label: const Text('调度核'),
-                onPressed: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.scheduler)),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('本次连续用机 $contMin/${contCap}m', style: TextStyle(fontSize: 11.5, color: colors.textTertiary)),
+                        const SizedBox(height: 3),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: contRatio,
+                            minHeight: 5,
+                            color: contColor,
+                            backgroundColor: contColor.withValues(alpha: 0.16),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('今日非正事 $dailyMin/${dailyCap}m', style: TextStyle(fontSize: 11.5, color: colors.textTertiary)),
+                        const SizedBox(height: 3),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: dailyRatio,
+                            minHeight: 5,
+                            color: dailyColor,
+                            backgroundColor: dailyColor.withValues(alpha: 0.16),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              ActionChip(
-                label: const Text('🔒 锁'),
-                onPressed: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('today-partner-coop-btn'),
+                    onPressed: _busy ? null : () => unawaited(_launchPartnerGeminiFromToday()),
+                    icon: const Icon(AppIcons.askAi, size: 16),
+                    label: const Text('去Gemini共脑'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('today-ingest-distill-btn'),
+                    onPressed: _busy ? null : () => unawaited(_ingestDistillFromToday()),
+                    icon: const Icon(Icons.content_paste_go, size: 16),
+                    label: const Text('收回沉淀'),
+                  ),
+                ],
               ),
-              ActionChip(
-                label: const Text('📝 题库'),
-                onPressed: () => unawaited(BankManagerPage.open(context, channel: _channel)),
-              ),
-              ActionChip(
-                label: const Text('🧠 复习'),
-                onPressed: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.poolAndBus)),
-              ),
-              ActionChip(
-                label: const Text('🎙 Live'),
-                onPressed: () => unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop)),
-              ),
-              ActionChip(
-                label: const Text('📅 计划'),
-                onPressed: () => unawaited(PlanModalityPage.open(context, channel: _channel, loopChannel: _loop)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ActionChip(
+                    label: const Text('调度核'),
+                    onPressed: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.scheduler)),
+                  ),
+                  ActionChip(
+                    label: const Text('🔒 锁'),
+                    onPressed: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
+                  ),
+                  ActionChip(
+                    label: const Text('📝 题库'),
+                    onPressed: () => unawaited(BankManagerPage.open(context, channel: _channel)),
+                  ),
+                  ActionChip(
+                    label: const Text('🧠 复习'),
+                    onPressed: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.poolAndBus)),
+                  ),
+                  ActionChip(
+                    label: const Text('🎙 Live'),
+                    onPressed: () => unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop)),
+                  ),
+                  ActionChip(
+                    label: const Text('📅 计划'),
+                    onPressed: () => unawaited(PlanModalityPage.open(context, channel: _channel, loopChannel: _loop)),
+                  ),
+                ],
               ),
             ],
           ),
