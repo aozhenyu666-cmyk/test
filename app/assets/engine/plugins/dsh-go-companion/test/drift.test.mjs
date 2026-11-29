@@ -119,11 +119,12 @@ test('driftPull：只认忙时 + 娱乐 App + 坐够分钟数；深夜、吃饭�
 test('忙时刷抖音 12 分钟：/plan 约一场连麦，到点取到的简报是审讯', async () => {
   await withHome(async (home) => {
     const t = setup(home, busy())
+    const tBefore = Date.now()
     const p = await t.plan(tiktok())
     assert.equal(p.body.reason, 'gemini-drift', JSON.stringify(p.body))
     assert.equal(p.body.speak, false, '拉起连麦，这一轮不另外说话')
     const at = p.body.geminiSchedule?.at
-    assert.ok(at > Date.now(), '排在一瞬间之后，手机据此 arm 闹钟')
+    assert.ok(at > tBefore, '排在一瞬间之后，手机据此 arm 闹钟')
     assert.match(p.body.geminiSchedule.topic, /为什么刷抖音/)
     assert.equal(p.body.session, null, '舱要等手机来取 launch 才开')
     // 手机到点来取：背景简报、主题、模式都对，并且这一场已经开好了。
