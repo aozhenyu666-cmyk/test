@@ -9002,19 +9002,23 @@ export function apply(ctx) {
       if (req.method === 'GET' && path === '/bouts') return send(res, 200, boutsGetRoute())
       if (req.method === 'GET' && path === '/today') {
         const nowToday = Date.now()
-        const v6Today = safe(() => loadV6(nowToday), null)
-        const overdoseToday = v6Today ? v6EvaluateOverdoseGuard(v6Today.framework, {
-          phone: lastPhone,
-          runningBout: Boolean(runningBoutNow()),
-          liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
-          emergencyActive: false,
-          breakActive: false,
-          nightLocked: false,
-          inMeal: false,
-          energyTier: loadLiveCoreState()?.energyTier || 'L2',
-          lastResetAt: Number(v6Today.lastOverdoseResetAt) || 0,
-          now: nowToday,
-        }) : null
+        let v6Today = null
+        let overdoseToday = null
+        try {
+          v6Today = loadV6(nowToday)
+          overdoseToday = v6Today ? v6EvaluateOverdoseGuard(v6Today.framework, {
+            phone: lastPhone,
+            runningBout: Boolean(runningBoutNow()),
+            liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+            emergencyActive: false,
+            breakActive: false,
+            nightLocked: false,
+            inMeal: false,
+            energyTier: loadLiveCoreState()?.energyTier || 'L2',
+            lastResetAt: Number(v6Today.lastOverdoseResetAt) || 0,
+            now: nowToday,
+          }) : null
+        } catch {}
         return send(res, 200, {
           ...v4Hub.todayViewV4(),
           locksOverview: buildLocksOverview(nowToday),
