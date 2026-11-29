@@ -183,7 +183,7 @@ class ProactivePageActivity : Activity() {
         val box = input ?: return
         val text = box.text?.toString()?.trim().orEmpty()
         if (text.isEmpty() || waiting) return
-        val verdict = ProactiveOverlay.ReplyGatePolicy.check(text, strict = false)
+        val verdict = ReplyGatePolicy.check(text, strict = false)
         if (!verdict.ok) {
             append("（拒收敷衍：${verdict.reason}${if (verdict.hint.isNotBlank()) "；${verdict.hint}" else ""}）")
             return
