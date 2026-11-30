@@ -62,7 +62,7 @@ export function geminiBrief({ owner = '他', topic = '', minutes = 30, mode = 't
   if (recap?.summary) lines.push('上次跟你连麦的复盘：' + String(recap.summary).slice(0, 200) + (recap.next ? '；说好的下一步：' + String(recap.next).slice(0, 120) : ''))
   if (bridge) {
     lines.push(
-      '大肥鱼桥已连：开聊先调 dafeiyu_today，拍板后调 dafeiyu_add_checkpoints，结束调 dafeiyu_submit_receipt（问满 2 题再判过）。',
+      '大肥鱼桥已连：开聊先调 dafeiyu_today，拍板后调 dafeiyu_add_checkpoints，结束调 dafeiyu_submit_receipt（至少问 2 个问题再判过）。',
     )
   }
   lines.push(
@@ -70,7 +70,7 @@ export function geminiBrief({ owner = '他', topic = '', minutes = 30, mode = 't
     '- 默认严格语音 Live 态：每次只说 1–2 句口语；禁聊方法论/情绪/体系，没纸笔直接口头开考。',
     '- 跑题、沉默或“差不多”立刻追问到具体；想休息/撤退先审理由，站不住直接否决。',
     '- 非查长文/战略复盘不退回文字闲聊；每 10 分钟一句“到现在为止：……”小结。',
-    '- 结束或到点按格式交回执：' + RECEIPT_FORMAT,
+    '- 结束或到点出回执，按格式交回：' + RECEIPT_FORMAT,
   )
   return lines.join('\n').slice(0, bridge ? 3000 : 2600)
 }
