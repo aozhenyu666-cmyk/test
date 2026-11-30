@@ -822,6 +822,95 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     }
   }
 
+  Future<void> _launchUntangleGeminiFromToday() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.v6Op({'action': 'untangle_handoff'});
+      final prompt = '${res?['prompt'] ?? ''}'.trim();
+      final topic = '${res?['topic'] ?? '混乱脱困 · 90秒定起手'}'.trim();
+      if (prompt.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: prompt));
+        await _channel.triggerGeminiAutoLive(
+          topic: topic,
+          brief: prompt,
+          voiceLine: '90秒脱困交接已装好：直接选 A 或 B，退出 Gemini 会自动起 5 分钟局。',
+          autoClickLive: false,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _banner = prompt.isNotEmpty
+            ? '✓ 已进入 90 秒脱困协议（退出 Gemini 自动收回【脱困落地】并起 5m 局）'
+            : '拉取脱困交接失败';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _startBlackoutFromToday(int minutes, bool allowGemini) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.v6Op({
+        'action': 'blackout_start',
+        'minutes': minutes,
+        'allowGemini': allowGemini,
+      });
+      await _refresh();
+      if (!mounted) return;
+      final bo = res?['blackout'] is Map ? Map<String, dynamic>.from(res!['blackout'] as Map) : const <String, dynamic>{};
+      final rem = (bo['remainingMin'] as num?)?.toInt() ?? minutes;
+      setState(() {
+        _banner = res?['ok'] == true
+            ? '🔒 已启动强制禁机 ${rem}m（${allowGemini ? '仅留 Gemini 脱困' : '考场纯禁机模式 · 不可绕过'}）'
+            : '启动强制禁机失败';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showBlackoutPickerFromToday() async {
+    final picked = await showModalBottomSheet<(int, bool)>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('启动绝对禁机（P1.1 · 期间不可缩短、不可刷题或花余额绕过）', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(ctx, (40, false)),
+                icon: const Icon(AppIcons.lock),
+                label: const Text('考场纯禁机 40m（全面禁用手机）'),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: () => Navigator.pop(ctx, (40, true)),
+                icon: const Icon(AppIcons.askAi),
+                label: const Text('禁机 40m（仅留 Gemini 脱困）'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(ctx, (60, false)),
+                icon: const Icon(AppIcons.lock),
+                label: const Text('深水考场纯禁机 60m（全面禁用手机）'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      await _startBlackoutFromToday(picked.$1, picked.$2);
+    }
+  }
+
   Future<void> _ingestDistillFromToday() async {
     if (_busy) return;
     final data = await Clipboard.getData('text/plain');
@@ -865,6 +954,17 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     final overdose = _today['overdose'] is Map
         ? Map<String, dynamic>.from(_today['overdose'] as Map)
         : const <String, dynamic>{};
+    final blackout = _today['blackout'] is Map
+        ? Map<String, dynamic>.from(_today['blackout'] as Map)
+        : const <String, dynamic>{};
+    final chaos = _today['chaos'] is Map
+        ? Map<String, dynamic>.from(_today['chaos'] as Map)
+        : const <String, dynamic>{};
+    final boActive = blackout['active'] == true;
+    final boRem = (blackout['remainingMin'] as num?)?.toInt() ?? 0;
+    final boAllowGem = blackout['allowGemini'] == true;
+    final chaosActive = chaos['chaotic'] == true;
+    final chaosSummary = '${chaos['summary'] ?? ''}'.trim();
     final contMin = (overdose['continuousMin'] as num?)?.toInt() ?? 0;
     final contCap = ((overdose['continuousCap'] as num?)?.toInt() ?? 25).clamp(1, 1440);
     final dailyMin = (overdose['dailyMin'] as num?)?.toInt() ?? 0;
@@ -877,17 +977,25 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     final longCount = ((horizons['longCount'] as num?)?.toInt() ?? 0) + ((horizons['mediumCount'] as num?)?.toInt() ?? 0);
     final microDone = (ctx['completedMicroCount'] as num?)?.toInt() ?? 0;
     final microTotal = microList.length;
-    final title = '${nextAct['title'] ?? '统一灵活调度核 · 一眼总览'}';
-    final reason = '${nextAct['reason'] ?? ''}'.trim();
+    final title = boActive
+        ? (boAllowGem ? '强制禁机 P1.1 · 仅留 Gemini（剩 ${boRem}m）' : '绝对禁机 P1.1 · 考场模式（剩 ${boRem}m）')
+        : '${nextAct['title'] ?? '统一灵活调度核 · 一眼总览'}';
+    final reason = boActive
+        ? '${blackout['reason'] ?? '禁机进行中 · 无需判断，放下手机专注现实'}'
+        : (chaosActive && chaosSummary.isNotEmpty ? chaosSummary : '${nextAct['reason'] ?? ''}'.trim());
     final pulse = '长线 $longCount · 今日 ${dailyList.length} 块 · 内务 $microDone/$microTotal · 规则 ${matchedRules.length} 命中';
 
-    final (odTone, odLabel) = !overdoseEnabled
-        ? (StatusTone.idle, '过量守卫关闭')
-        : switch (severity) {
-            'daily_overdose' || 'continuous_overdose' => (StatusTone.error, '已过量严控'),
-            'warning' => (StatusTone.warn, '临近过量'),
-            _ => (StatusTone.ok, '过量守卫在线'),
-          };
+    final (odTone, odLabel) = boActive
+        ? (StatusTone.error, '硬禁机 剩 ${boRem}m')
+        : chaosActive
+            ? (StatusTone.warn, '切屏混乱 · 建议脱困')
+            : !overdoseEnabled
+                ? (StatusTone.idle, '过量守卫关闭')
+                : switch (severity) {
+                    'daily_overdose' || 'continuous_overdose' => (StatusTone.error, '已过量严控'),
+                    'warning' => (StatusTone.warn, '临近过量'),
+                    _ => (StatusTone.ok, '过量守卫在线'),
+                  };
     final contRatio = (contMin / contCap).clamp(0.0, 1.0);
     final dailyRatio = (dailyMin / dailyCap).clamp(0.0, 1.0);
     final contColor = contRatio >= 1.0 ? colors.danger : (contRatio >= 0.75 ? colors.warning : colors.success);
@@ -901,8 +1009,8 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
         title: Text(title),
         subtitle: Text(reason.isNotEmpty ? '$reason\n$pulse' : pulse, maxLines: 2, overflow: TextOverflow.ellipsis),
         trailing: StatusChip(
-          tone: overdoseEnabled ? odTone : (matchedRules.isNotEmpty ? StatusTone.warn : StatusTone.ok),
-          label: overdoseEnabled ? odLabel : '调度核',
+          tone: (boActive || chaosActive || overdoseEnabled) ? odTone : (matchedRules.isNotEmpty ? StatusTone.warn : StatusTone.ok),
+          label: (boActive || chaosActive || overdoseEnabled) ? odLabel : '调度核',
         ),
         onTap: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.scheduler)),
         footer: Padding(
@@ -956,11 +1064,23 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
                 spacing: 8,
                 runSpacing: 6,
                 children: [
+                  FilledButton.icon(
+                    key: const ValueKey('today-untangle-btn'),
+                    onPressed: _busy ? null : () => unawaited(_launchUntangleGeminiFromToday()),
+                    icon: const Icon(AppIcons.warning, size: 16),
+                    label: const Text('我乱了·脱困'),
+                  ),
                   FilledButton.tonalIcon(
                     key: const ValueKey('today-partner-coop-btn'),
                     onPressed: _busy ? null : () => unawaited(_launchPartnerGeminiFromToday()),
                     icon: const Icon(AppIcons.askAi, size: 16),
                     label: const Text('去Gemini共脑'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('today-blackout-btn'),
+                    onPressed: _busy ? null : () => unawaited(_showBlackoutPickerFromToday()),
+                    icon: const Icon(AppIcons.lock, size: 16),
+                    label: const Text('强制禁机'),
                   ),
                   OutlinedButton.icon(
                     key: const ValueKey('today-ingest-distill-btn'),

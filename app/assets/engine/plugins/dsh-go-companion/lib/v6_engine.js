@@ -46,6 +46,9 @@ export const DEFAULT_FRAMEWORK = Object.freeze({
   overdoseContinuousMin: 25,
   overdoseDailyMin: 120,
   overdoseBreakMin: 15,
+  blackoutEnabled: true,
+  blackoutWindows: Object.freeze([]),
+  blackoutAllowGemini: true,
   fragmentedWindows: Object.freeze(['11:30-13:30', '17:30-19:30']),
   deskMoatWindows: Object.freeze(['09:00-11:30', '14:30-17:30', '20:00-22:00']),
 })
@@ -339,6 +342,12 @@ export function normalizeFramework(raw = {}) {
     overdoseContinuousMin: clampInt(s.overdoseContinuousMin, 10, 90, DEFAULT_FRAMEWORK.overdoseContinuousMin),
     overdoseDailyMin: clampInt(s.overdoseDailyMin, 30, 480, DEFAULT_FRAMEWORK.overdoseDailyMin),
     overdoseBreakMin: clampInt(s.overdoseBreakMin, 5, 60, DEFAULT_FRAMEWORK.overdoseBreakMin),
+    blackoutEnabled: s.blackoutEnabled !== undefined ? Boolean(s.blackoutEnabled) : DEFAULT_FRAMEWORK.blackoutEnabled,
+    blackoutAllowGemini: s.blackoutAllowGemini !== undefined ? Boolean(s.blackoutAllowGemini) : DEFAULT_FRAMEWORK.blackoutAllowGemini,
+    blackoutWindows: cleanWindows(
+      typeof s.blackoutWindows === 'string' ? s.blackoutWindows.split(/[,，\n;]+/) : s.blackoutWindows,
+      DEFAULT_FRAMEWORK.blackoutWindows,
+    ),
     fragmentedWindows: cleanWindows(s.fragmentedWindows, DEFAULT_FRAMEWORK.fragmentedWindows),
     deskMoatWindows: cleanWindows(s.deskMoatWindows, DEFAULT_FRAMEWORK.deskMoatWindows),
   }
@@ -543,6 +552,28 @@ export function harvestKnowledgeSources(pool = [], sources = {}, now = Date.now(
 }
 
 /**
+ * 解析 Gemini 返回的【脱困落地】区块（3 行结构：卡点 / 拍板动作 / 起手5分钟）。
+ */
+export function parseUntangleBlock(rawText = '') {
+  const txt = String(rawText || '').trim()
+  if (!txt) return null
+  if (!/(?:【|〔)\s*脱困落地\s*(?:】|〕)/.test(txt)) return null
+  const stuckMatch = txt.match(/(?:卡点|唯一卡点|问题)\s*[：:]\s*([^\n]+)/)
+  const actionMatch = txt.match(/(?:拍板动作|拍板|决定|动作)\s*[：:]\s*([^\n]+)/)
+  const firstMatch = txt.match(/(?:起手5分钟|起手五分钟|起手|下一步)\s*[：:]\s*([^\n]+)/)
+  const stuck = cleanStr(stuckMatch?.[1] || '', 120)
+  const action = cleanStr(actionMatch?.[1] || '', 140)
+  const firstStep = cleanStr(firstMatch?.[1] || '', 140)
+  if (!stuck && !action && !firstStep) return null
+  return {
+    stuck: stuck || '混乱卡顿',
+    action: action || firstStep || stuck,
+    firstStep: firstStep || action || stuck,
+    raw: txt.slice(0, 600),
+  }
+}
+
+/**
  * 解析 Gemini 返回的【伙伴沉淀】或【思维沉淀】区块（3 行结构：切片 / 机制 / 下次动作）。
  */
 export function parsePartnerDistillBlock(rawText = '') {
@@ -567,6 +598,7 @@ export function parsePartnerDistillBlock(rawText = '') {
 /**
  * 智能吞吐剪贴板或文本：
  * - 若识别到 【今日契约】 区块，返回 `{ kind: 'contract', contract }`
+ * - 若识别到 【脱困落地】 区块，返回 `{ kind: 'untangle_commit', untangle, added, skipped, pool, stagingText }`
  * - 若识别到 【伙伴沉淀】 / 【思维沉淀】 区块，返回 `{ kind: 'partner_distill', distill, added, skipped, pool }`
  * - 否则自动切片并去重入知识海，返回 `{ kind: 'knowledge', added, skipped }`
  */
@@ -580,6 +612,37 @@ export function ingestClipboardOrText(pool = [], rawText = '', { source = 'gemin
       added: [],
       skipped: 0,
       pool,
+    }
+  }
+
+  const untangle = parseUntangleBlock(rawText)
+  if (untangle) {
+    const existing = Array.isArray(pool) ? pool : []
+    const existingNorm = new Set(existing.map((x) => cleanStr(x.claim, 90).toLowerCase()))
+    const added = []
+    let skipped = 0
+    const cardText = `${untangle.stuck} → 破局：${untangle.firstStep || untangle.action}`.slice(0, 140)
+    const key = cleanStr(cardText, 90).toLowerCase()
+    if (key && !existingNorm.has(key)) {
+      const card = deriveBinaryCardFromText(cardText, 0, now, source || 'gemini')
+      if (card) {
+        card.weight = 1.5
+        added.push(card)
+      }
+    } else if (key) {
+      skipped += 1
+    }
+    const nextPool = [...added, ...existing].slice(0, 400)
+    const stagingText = `[脱困] 卡点：${untangle.stuck}｜动作：${untangle.action}｜起手：${untangle.firstStep}`
+    return {
+      ok: true,
+      kind: 'untangle_commit',
+      untangle,
+      addedCount: added.length,
+      added,
+      skipped,
+      pool: nextPool,
+      stagingText,
     }
   }
 
@@ -1864,6 +1927,10 @@ export function defaultV6State(now = Date.now()) {
     recentPreciseIds: [],
     memoryPreciseCurrentIds: [],
     lastOverdoseResetAt: 0,
+    blackoutUntil: 0,
+    blackoutAllowGeminiNow: true,
+    blackoutReason: '',
+    lastUntangleAt: 0,
     recentRolledTileIds: [],
     studyQueue: [],
     misconceptions: [],
@@ -1896,6 +1963,10 @@ export function loadV6State(readState, filePath, now = Date.now()) {
     recentPreciseIds: Array.isArray(raw.recentPreciseIds) ? raw.recentPreciseIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(-24) : [],
     memoryPreciseCurrentIds: Array.isArray(raw.memoryPreciseCurrentIds) ? raw.memoryPreciseCurrentIds.map((x) => cleanStr(x, 64)).filter(Boolean).slice(0, 8) : [],
     lastOverdoseResetAt: Math.max(0, Number(raw.lastOverdoseResetAt) || 0),
+    blackoutUntil: Math.max(0, Number(raw.blackoutUntil) || 0),
+    blackoutAllowGeminiNow: raw.blackoutAllowGeminiNow !== undefined ? Boolean(raw.blackoutAllowGeminiNow) : true,
+    blackoutReason: cleanStr(raw.blackoutReason || '', 120),
+    lastUntangleAt: Math.max(0, Number(raw.lastUntangleAt) || 0),
     recentRolledTileIds: Array.isArray(raw.recentRolledTileIds) ? raw.recentRolledTileIds.map((x) => cleanStr(x, 48)).filter(Boolean).slice(-6) : [],
     studyQueue: Array.isArray(raw.studyQueue) ? raw.studyQueue.filter((x) => x && typeof x === 'object').slice(0, 240) : [],
     misconceptions: Array.isArray(raw.misconceptions) ? raw.misconceptions.filter((x) => x && typeof x === 'object').slice(0, 60) : [],
@@ -3333,5 +3404,223 @@ export function buildPartnerGeminiHandoff({
     sourceKind,
     targetId,
     prompt,
+  }
+}
+
+/**
+ * 绝对禁机硬窗与手动考场禁机评估器（P1.1）：
+ * - 不做启发式反复博弈；命中固定禁机时段或未到期手动禁机即强制生效，直到到点自动解除。
+ * - 仅 P0 紧急安全放行豁免。
+ */
+export function evaluateHardBlackout(frameworkRaw = {}, {
+  minuteOfDay = 0,
+  now = Date.now(),
+  blackoutUntil = 0,
+  blackoutAllowGeminiNow = true,
+  blackoutReason = '',
+  emergencyActive = false,
+  geminiPackages = [],
+} = {}) {
+  const fw = normalizeFramework(frameworkRaw)
+  const gemPkgs = Array.isArray(geminiPackages) ? geminiPackages.filter(Boolean) : []
+  if (emergencyActive) {
+    return {
+      active: false,
+      kind: 'emergency_exempt',
+      untilMs: 0,
+      remainingMin: 0,
+      allowGemini: fw.blackoutAllowGemini,
+      windows: fw.blackoutWindows,
+      enabled: fw.blackoutEnabled,
+      allow: [],
+      reason: 'P0 紧急通行放行中，暂挂绝对禁机',
+    }
+  }
+  const manualUntil = Math.max(0, Number(blackoutUntil) || 0)
+  if (manualUntil > now) {
+    const remainingMin = Math.max(1, Math.ceil((manualUntil - now) / 60_000))
+    const allowGemini = Boolean(blackoutAllowGeminiNow)
+    const reason = cleanStr(blackoutReason, 120) ||
+      (allowGemini
+        ? `手动强制禁机中（余 ${remainingMin} 分钟 · 仅留 Gemini 脱困，其余应用全面禁止）`
+        : `绝对考场禁机中（余 ${remainingMin} 分钟 · 放下手机专注现实，不做任何绕过判断）`)
+    return {
+      active: true,
+      kind: 'manual',
+      untilMs: manualUntil,
+      remainingMin,
+      allowGemini,
+      windows: fw.blackoutWindows,
+      enabled: fw.blackoutEnabled,
+      allow: allowGemini ? [...gemPkgs] : [],
+      reason,
+      unlockHow: `剩余 ${remainingMin} 分钟到点自动解封（禁机期内不可刷题、不可花余额、不可缩短）`,
+    }
+  }
+  if (fw.blackoutEnabled && fw.blackoutWindows.length) {
+    const mod = ((Math.round(Number(minuteOfDay) || 0) % 1440) + 1440) % 1440
+    const matchedWin = inAnyWindow(mod, fw.blackoutWindows)
+    if (matchedWin) {
+      const range = parseHmRange(matchedWin)
+      const [startMin, endMin] = range || [0, 0]
+      const remainingMin = endMin >= startMin
+        ? Math.max(1, endMin - mod)
+        : (mod >= startMin ? Math.max(1, 1440 - mod + endMin) : Math.max(1, endMin - mod))
+      const untilMs = now + remainingMin * 60_000
+      const allowGemini = Boolean(fw.blackoutAllowGemini)
+      return {
+        active: true,
+        kind: 'window',
+        window: matchedWin,
+        untilMs,
+        remainingMin,
+        allowGemini,
+        windows: fw.blackoutWindows,
+        enabled: fw.blackoutEnabled,
+        allow: allowGemini ? [...gemPkgs] : [],
+        reason: allowGemini
+          ? `命中固定禁机硬窗 ${matchedWin}（余 ${remainingMin}m · 仅留 Gemini）`
+          : `命中绝对禁机硬窗 ${matchedWin}（余 ${remainingMin}m · 考场模式全面禁机）`,
+        unlockHow: `禁机窗口 ${matchedWin} 结束自动解除（期间不可刷题/花余额/放风绕过）`,
+      }
+    }
+  }
+  return {
+    active: false,
+    kind: 'none',
+    untilMs: 0,
+    remainingMin: 0,
+    allowGemini: fw.blackoutAllowGemini,
+    windows: fw.blackoutWindows,
+    enabled: fw.blackoutEnabled,
+    allow: [],
+    reason: '未在强制禁机时段',
+  }
+}
+
+/**
+ * 混乱态嗅探器（Chaos Detector）：
+ * 捕捉「高频切屏游荡 / 连续敷衍宕机 / 无计划亮屏空转」，为 90 秒 untangle 脱困提供客观触发依据。
+ */
+export function evaluateChaosState({
+  phone = null,
+  hasTodayPlan = true,
+  runningBout = false,
+  liveOnlineNow = false,
+  perfunctoryStreak = 0,
+  blackoutActive = false,
+  emergencyActive = false,
+  nightLocked = false,
+  inMeal = false,
+  energyTier = 'L2',
+  lastUntangleAt = 0,
+  now = Date.now(),
+} = {}) {
+  const sw = phone?.switches && typeof phone.switches === 'object' ? phone.switches : {}
+  const in90s = Math.max(0, Math.round(Number(sw.in90s) || 0))
+  const in15m = Math.max(0, Math.round(Number(sw.in15m) || 0))
+  const distinct15m = Math.max(0, Math.round(Number(sw.distinct15m) || 0))
+  const recentApps = Array.isArray(sw.apps90s) ? sw.apps90s.map((x) => cleanStr(x, 32)).filter(Boolean).slice(0, 6) : []
+  const screenOn = Boolean(phone && phone.screenOn !== false)
+  const continuousScreenMin = Math.max(0, Math.round(Number(phone?.continuousScreenMin ?? phone?.minutes ?? 0) || 0))
+
+  if (blackoutActive || emergencyActive || nightLocked || inMeal || runningBout || liveOnlineNow || String(energyTier || '').toUpperCase() === 'L0') {
+    return {
+      chaotic: false,
+      kind: 'clear',
+      score: 0,
+      in90s,
+      in15m,
+      distinct15m,
+      recentApps,
+      cooledDown: false,
+      summary: '',
+    }
+  }
+
+  let kind = 'clear'
+  let score = 0
+  let summary = ''
+  if (in90s >= 6 || (in15m >= 12 && distinct15m >= 4)) {
+    kind = 'app_hopping'
+    score = 85
+    summary = `高频切屏游荡：90秒切 ${in90s} 次 / 15分跨 ${distinct15m} 个应用（${recentApps.join('、') || '多应用来回跳'}）`
+  } else if (Number(perfunctoryStreak) >= 2) {
+    kind = 'perfunctory_stall'
+    score = 75
+    summary = `连续敷衍停滞（${Number(perfunctoryStreak)} 次短回），工作记忆卡死`
+  } else if (screenOn && !hasTodayPlan && continuousScreenMin >= 12) {
+    kind = 'plan_vacuum_drift'
+    score = 70
+    summary = `今日无有效动作锚点且已连续亮屏空转 ${continuousScreenMin} 分钟`
+  }
+
+  const cooledDown = kind !== 'clear' && Number(lastUntangleAt) > 0 && (now - Number(lastUntangleAt)) < 20 * 60_000
+  return {
+    chaotic: kind !== 'clear' && !cooledDown,
+    kind,
+    score: cooledDown ? 0 : score,
+    in90s,
+    in15m,
+    distinct15m,
+    recentApps,
+    cooledDown,
+    summary: cooledDown ? `${summary}（20分钟冷却中）` : summary,
+  }
+}
+
+/**
+ * 90 秒混乱脱困协议交接包生成器：
+ * - 带入混乱信号与长期主线，逼 Gemini 只给 1 个卡点 + A/B 出口 + 3 行【脱困落地】；
+ * - 电脑桥在线时指引其直调 dafeiyu_untangle_commit / dafeiyu_blackout。
+ */
+export function buildUntangleGeminiHandoff({
+  chaosState = null,
+  horizons = null,
+  pool = [],
+  stagingInbox = [],
+  recentFacts = [],
+  userHint = '',
+  bridgeOnline = false,
+  now = Date.now(),
+} = {}) {
+  const hint = cleanStr(userHint, 160)
+  const chaosSummary = cleanStr(chaosState?.summary || '', 140)
+  const apps = Array.isArray(chaosState?.recentApps) && chaosState.recentApps.length
+    ? chaosState.recentApps.join(' / ')
+    : ''
+  const hLong = (Array.isArray(horizons?.long) ? horizons.long : []).filter((x) => x && x.status !== 'done' && x.title)
+  const hMed = (Array.isArray(horizons?.medium) ? horizons.medium : []).filter((x) => x && x.status !== 'done' && x.title)
+  const mainLine = cleanStr((hMed[0] || hLong[0])?.title || '', 48)
+  const pendingStg = (Array.isArray(stagingInbox) ? stagingInbox : []).find((x) => x && x.promoted !== true && x.text)
+  const topCard = (Array.isArray(pool) ? pool : []).find((c) => c && c.status !== 'archived' && c.claim)
+
+  const lines = [
+    '【大肥鱼 × Gemini 90秒混乱脱困协议 · 禁止讲道理与安慰】',
+    '我现在脑子乱 / 卡死 / 一直在切屏，不要列多条建议、不要讲自律道理。90 秒内按下面 3 步推着我走：',
+    chaosSummary ? `- 系统侦测混乱现场：${chaosSummary}` : '- 现场状态：主动求助「我乱了」，工作记忆接近归零',
+    ...(apps ? [`- 刚才来回切屏：${apps}`] : []),
+    ...(hint ? [`- 我自己的补充：${hint}`] : []),
+    ...(mainLine ? [`- 当前主航道：${mainLine}`] : []),
+    ...(pendingStg ? [`- 未落地的碎片：${cleanStr(pendingStg.text, 70)}`] : (!mainLine && topCard ? [`- 候选锚点：${cleanStr(topCard.claim, 70)}`] : [])),
+    ...((Array.isArray(recentFacts) ? recentFacts : []).slice(0, 2).map((f) => `- 近期底数：${cleanStr(typeof f === 'string' ? f : (f?.text || ''), 70)}`).filter((x) => !x.endsWith('：'))),
+    '推进纪律：',
+    '1) 用一句话（≤20字）帮我钉死眼前唯一卡脖子的问题（不确定就直接反问 1 句）；',
+    '2) 只甩出 A / B 两个当场出口逼我选：A=眼前 5 分钟可交出的最小具体动作；B=如果太乱或没电，直接禁机 40 分钟脱离手机或合法歇 15 分钟；',
+    bridgeOnline
+      ? '3) 我拍板后，请直接调 dafeiyu_untangle_commit（推回 5 分钟微局）或 dafeiyu_blackout（签发强制禁机），并在回复末尾附上 3 行块兜底：'
+      : '3) 我拍板后，严格按以下 3 行输出（一个字都别改前缀，方便手机离开页面自动收回起局）：',
+    '【脱困落地】',
+    '卡点：一句话写清到底卡在哪',
+    '拍板动作：我刚选定要做的那件事（或禁机40分钟）',
+    '起手5分钟：离开这里立刻动手的第一个物理动作',
+  ]
+  const topic = chaosSummary || hint || '混乱脱困 · 90秒定下5分钟起手动作'
+  return {
+    ok: true,
+    mode: 'untangle',
+    topic: cleanStr(topic, 100),
+    bridgeOnline: Boolean(bridgeOnline),
+    prompt: lines.join('\n').slice(0, 1600),
   }
 }

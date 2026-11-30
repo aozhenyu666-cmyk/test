@@ -293,6 +293,7 @@ import {
   buildPartnerGeminiHandoff as v6BuildPartnerGeminiHandoff,
   buildPlanModalitySpec as v6BuildPlanModalitySpec,
   buildUnifiedModeSummary as v6BuildUnifiedModeSummary,
+  buildUntangleGeminiHandoff as v6BuildUntangleGeminiHandoff,
   compileUnifiedSchedule as v6CompileUnifiedSchedule,
   completeRoutine as v6CompleteRoutine,
   computePoolTelemetry as v6ComputePoolTelemetry,
@@ -301,6 +302,8 @@ import {
   deleteSchedulerRule as v6DeleteSchedulerRule,
   deleteStele as v6DeleteStele,
   deleteStagingEntry as v6DeleteStagingEntry,
+  evaluateChaosState as v6EvaluateChaosState,
+  evaluateHardBlackout as v6EvaluateHardBlackout,
   evaluateOverdoseGuard as v6EvaluateOverdoseGuard,
   evaluateSchedulerRules as v6EvaluateSchedulerRules,
   evaluateStubbornGate as v6EvaluateStubbornGate,
@@ -311,6 +314,7 @@ import {
   loadV6State,
   drawStudyCard as v6DrawStudyCard,
   normalizeFramework as v6NormalizeFramework,
+  parseUntangleBlock as v6ParseUntangleBlock,
   promoteStagingEntry as v6PromoteStagingEntry,
   recordMicroQuizAnswer as v6RecordMicroQuizAnswer,
   resolveModalityPresetPatch as v6ResolveModalityPresetPatch,
@@ -7898,6 +7902,29 @@ export function apply(ctx) {
       const ng = v6BuildNineGrid({ pool: st.pool, stelesCount: st.steles.length, now: n })
       const face = lastRolledDice || 0
       const rolledTile = face && Array.isArray(ng?.tiles) ? ng.tiles.find((x) => Number(x?.diceFace) === face) : null
+      const lc = loadLiveCoreState()
+      const blackout = v6EvaluateHardBlackout(st.framework, {
+        minuteOfDay: mod,
+        now: n,
+        blackoutUntil: st.blackoutUntil,
+        blackoutAllowGeminiNow: st.blackoutAllowGeminiNow,
+        blackoutReason: st.blackoutReason,
+        emergencyActive: Boolean(emergencyPassView(n)),
+        geminiPackages: geminiPackages(),
+      })
+      const chaos = v6EvaluateChaosState({
+        phone: lastPhone,
+        hasTodayPlan: !planGateNow(n, tz),
+        runningBout: Boolean(runningBoutNow()),
+        liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+        perfunctoryStreak: countPerfunctoryStreak(readLedger(home(), 30), classifyReply),
+        blackoutActive: Boolean(blackout.active),
+        emergencyActive: Boolean(emergencyPassView(n)),
+        nightLocked: Boolean(wallDecision(wallCfgNow(), n, tz).kind === 'night'),
+        energyTier: lc?.energyTier || 'L2',
+        lastUntangleAt: Number(st.lastUntangleAt) || 0,
+        now: n,
+      })
       return {
         windowId: win.mode,
         windowLabel: win.label,
@@ -7906,6 +7933,8 @@ export function apply(ctx) {
         cadenceTarget: String(cad?.target || ''),
         cadenceEndsAt: Number(cad?.dueAt) || 0,
         poolCount: Number(tel?.activeCount ?? tel?.active ?? 0) || 0,
+        blackout,
+        chaos,
         lastRoll: rolledTile
           ? { title: String(rolledTile.title || ''), actionKind: String(rolledTile.actionKind || ''), diceLabel: `骰${face}` }
           : (face ? { title: String(cad?.target || ''), actionKind: 'cadence_5m', diceLabel: `骰${face}` } : null),
@@ -7913,7 +7942,7 @@ export function apply(ctx) {
     },
     applyV6Op: (payload) => {
       const action = String(payload?.action || '').trim()
-      if (!['nine_grid_roll', 'cadence_start', 'pool_ingest'].includes(action)) {
+      if (!['nine_grid_roll', 'cadence_start', 'pool_ingest', 'blackout_start', 'untangle_commit'].includes(action)) {
         return { v: 1, ok: false, error: 'disallowed-v6-op' }
       }
       return v6Route({ ...payload, action }, 'POST')
@@ -9004,18 +9033,49 @@ export function apply(ctx) {
         const nowToday = Date.now()
         let v6Today = null
         let overdoseToday = null
+        let blackoutToday = null
+        let chaosToday = null
         try {
+          const tzToday = zoneOr(config.timeZone)
+          const modToday = localMinute(lastPhone, zoneMinuteOfDay(nowToday, tzToday))
+          const emergencyToday = Boolean(emergencyPassView(nowToday))
+          const nightToday = Boolean(wallDecision(wallCfgNow(), nowToday, tzToday).kind === 'night')
+          const liveOnlineToday = Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline)
+          const energyToday = loadLiveCoreState()?.energyTier || 'L2'
           v6Today = loadV6(nowToday)
           overdoseToday = v6Today ? v6EvaluateOverdoseGuard(v6Today.framework, {
             phone: lastPhone,
             runningBout: Boolean(runningBoutNow()),
-            liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
-            emergencyActive: false,
-            breakActive: false,
-            nightLocked: false,
-            inMeal: false,
-            energyTier: loadLiveCoreState()?.energyTier || 'L2',
+            liveOnlineNow: liveOnlineToday,
+            emergencyActive: emergencyToday,
+            breakActive: onBreak(nowToday),
+            nightLocked: nightToday,
+            inMeal: Boolean(mealNow(wallConfig(config).meals, modToday)),
+            energyTier: energyToday,
             lastResetAt: Number(v6Today.lastOverdoseResetAt) || 0,
+            now: nowToday,
+          }) : null
+          blackoutToday = v6Today ? v6EvaluateHardBlackout(v6Today.framework, {
+            minuteOfDay: modToday,
+            now: nowToday,
+            blackoutUntil: v6Today.blackoutUntil,
+            blackoutAllowGeminiNow: v6Today.blackoutAllowGeminiNow,
+            blackoutReason: v6Today.blackoutReason,
+            emergencyActive: emergencyToday,
+            geminiPackages: geminiPackages(),
+          }) : null
+          chaosToday = v6Today ? v6EvaluateChaosState({
+            phone: lastPhone,
+            hasTodayPlan: !planGateNow(nowToday, tzToday),
+            runningBout: Boolean(runningBoutNow()),
+            liveOnlineNow: liveOnlineToday,
+            perfunctoryStreak: countPerfunctoryStreak(readLedger(home(), 30), classifyReply),
+            blackoutActive: Boolean(blackoutToday?.active),
+            emergencyActive: emergencyToday,
+            nightLocked: nightToday,
+            inMeal: Boolean(mealNow(wallConfig(config).meals, modToday)),
+            energyTier: energyToday,
+            lastUntangleAt: Number(v6Today.lastUntangleAt) || 0,
             now: nowToday,
           }) : null
         } catch {}
@@ -9024,6 +9084,8 @@ export function apply(ctx) {
           locksOverview: buildLocksOverview(nowToday),
           liveCore: liveCoreSummary(nowToday),
           ...(overdoseToday ? { overdose: overdoseToday } : {}),
+          ...(blackoutToday ? { blackout: blackoutToday } : {}),
+          ...(chaosToday ? { chaos: chaosToday } : {}),
           ...(v6Today?.lastMemoryExplain?.memoryLimits ? { memoryLimits: v6Today.lastMemoryExplain.memoryLimits } : {}),
         })
       }
@@ -11221,11 +11283,35 @@ export function apply(ctx) {
         lastResetAt: Number(st.lastOverdoseResetAt) || 0,
         now,
       })
+      const hardBlackout = v6EvaluateHardBlackout(st.framework, {
+        minuteOfDay: mod,
+        now,
+        blackoutUntil: st.blackoutUntil,
+        blackoutAllowGeminiNow: st.blackoutAllowGeminiNow,
+        blackoutReason: st.blackoutReason,
+        emergencyActive: Boolean(emergencyPassView(now)),
+        geminiPackages: geminiPackages(),
+      })
+      const chaosState = v6EvaluateChaosState({
+        phone: lastPhone,
+        hasTodayPlan: !planGateNow(now, tz),
+        runningBout: Boolean(runningBoutNow()),
+        liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+        perfunctoryStreak: countPerfunctoryStreak(readLedger(home(), 30), classifyReply),
+        blackoutActive: Boolean(hardBlackout.active),
+        emergencyActive: Boolean(emergencyPassView(now)),
+        nightLocked: Boolean(wallDecision(wallCfgNow(), now, tz).kind === 'night'),
+        energyTier: loadLiveCoreState()?.energyTier || 'L2',
+        lastUntangleAt: Number(st.lastUntangleAt) || 0,
+        now,
+      })
       return {
         v: 1,
         ok: true,
         framework: st.framework,
         overdoseGuard,
+        hardBlackout,
+        chaosState,
         windowMode: v6EvaluateWindowMode(st.framework, mod),
         telemetry,
         appeals: st.appeals?.day === day ? st.appeals : { day, total: 0, physio: 0 },
@@ -11736,6 +11822,166 @@ export function apply(ctx) {
       return { v: 1, ok: true, overdoseGuard }
     }
 
+    if (action === 'blackout_start') {
+      const mins = Math.max(10, Math.min(240, Math.round(Number(b.minutes) || 40)))
+      const allowGeminiReq = b.allowGemini !== undefined ? Boolean(b.allowGemini) : (b.allow_gemini !== undefined ? Boolean(b.allow_gemini) : false)
+      const targetUntil = now + mins * 60_000
+      const alreadyActive = Number(st.blackoutUntil) > now
+      // 严禁缩短或放宽已在生效的硬禁机
+      st.blackoutUntil = alreadyActive ? Math.max(Number(st.blackoutUntil), targetUntil) : targetUntil
+      st.blackoutAllowGeminiNow = alreadyActive ? (Boolean(st.blackoutAllowGeminiNow) && allowGeminiReq) : allowGeminiReq
+      const reasonInput = String(b.reason || '').trim().slice(0, 120)
+      if (reasonInput && !alreadyActive) {
+        st.blackoutReason = reasonInput
+      } else if (!alreadyActive) {
+        st.blackoutReason = st.blackoutAllowGeminiNow
+          ? `强制禁机 ${mins} 分钟（仅留 Gemini 脱困，其余全部锁定）`
+          : `绝对考场禁机 ${mins} 分钟（全面禁用手机 · 到点自动恢复）`
+      }
+      presetWatchUntil = now + 2 * 60_000
+      saveV6(st)
+      record({ state: 'v6-hard-blackout-start', at: now, minutes: mins, allowGemini: st.blackoutAllowGeminiNow, extended: alreadyActive })
+      const blackout = v6EvaluateHardBlackout(st.framework, {
+        minuteOfDay: mod,
+        now,
+        blackoutUntil: st.blackoutUntil,
+        blackoutAllowGeminiNow: st.blackoutAllowGeminiNow,
+        blackoutReason: st.blackoutReason,
+        emergencyActive: Boolean(emergencyPassView(now)),
+        geminiPackages: geminiPackages(),
+      })
+      return { v: 1, ok: true, blackout, extended: alreadyActive }
+    }
+
+    if (action === 'blackout_config') {
+      st.framework = v6NormalizeFramework({
+        ...st.framework,
+        ...(b.blackoutEnabled !== undefined ? { blackoutEnabled: Boolean(b.blackoutEnabled) } : {}),
+        ...(b.blackoutAllowGemini !== undefined ? { blackoutAllowGemini: Boolean(b.blackoutAllowGemini) } : {}),
+        ...(b.blackoutWindows !== undefined ? { blackoutWindows: b.blackoutWindows } : {}),
+      })
+      presetWatchUntil = now + 2 * 60_000
+      saveV6(st)
+      const blackout = v6EvaluateHardBlackout(st.framework, {
+        minuteOfDay: mod,
+        now,
+        blackoutUntil: st.blackoutUntil,
+        blackoutAllowGeminiNow: st.blackoutAllowGeminiNow,
+        blackoutReason: st.blackoutReason,
+        emergencyActive: Boolean(emergencyPassView(now)),
+        geminiPackages: geminiPackages(),
+      })
+      return { v: 1, ok: true, framework: st.framework, blackout }
+    }
+
+    if (action === 'untangle_handoff') {
+      const memDb = openMemoryDb(memoryPath())
+      const allFacts = memDb ? backgroundFacts(loadCandidates(memDb, { sessionId: config.sessionId, now }), 6) : []
+      try { memDb?.close() } catch {}
+      const chaosState = v6EvaluateChaosState({
+        phone: lastPhone,
+        hasTodayPlan: !planGateNow(now, tz),
+        runningBout: Boolean(runningBoutNow()),
+        liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+        perfunctoryStreak: countPerfunctoryStreak(readLedger(home(), 30), classifyReply),
+        blackoutActive: false,
+        emergencyActive: Boolean(emergencyPassView(now)),
+        nightLocked: Boolean(wallDecision(wallCfgNow(), now, tz).kind === 'night'),
+        energyTier: loadLiveCoreState()?.energyTier || 'L2',
+        lastUntangleAt: 0,
+        now,
+      })
+      const bridgeOnline = (() => { try { return Boolean(bridgeHealthy(now)) } catch { return false } })()
+      const handoff = v6BuildUntangleGeminiHandoff({
+        chaosState,
+        horizons,
+        pool: st.pool,
+        stagingInbox: st.stagingInbox,
+        recentFacts: allFacts,
+        userHint: String(b.hint || b.userHint || ''),
+        bridgeOnline,
+        now,
+      })
+      st.lastUntangleAt = now
+      st.lastOverdoseResetAt = now
+      saveV6(st)
+      record({ state: 'v6-untangle-handoff', at: now, kind: chaosState.kind, bridgeOnline })
+      return { v: 1, ...handoff, chaos: chaosState }
+    }
+
+    if (action === 'untangle_commit') {
+      const stuck = String(b.stuck || '').trim().slice(0, 120) || '混乱停滞'
+      const committedAction = String(
+        b.actionText || b.committedAction || (b.action && b.action !== 'untangle_commit' ? b.action : '') || '',
+      ).trim().slice(0, 140)
+      const firstStep = String(b.firstStep || b.first_5m_step || committedAction || '').trim().slice(0, 140)
+      if (!committedAction && !firstStep) {
+        return { v: 1, ok: false, error: '缺少脱困拍板动作或起手 5 分钟步骤' }
+      }
+      const untangleText = `【脱困落地】\n卡点：${stuck}\n拍板动作：${committedAction || firstStep}\n起手5分钟：${firstStep || committedAction}`
+      const res = v6IngestClipboardOrText(st.pool, untangleText, { source: String(b.source || 'gemini'), now })
+      if (res?.pool) st.pool = res.pool
+      const stgText = res?.stagingText || `[脱困] 卡点：${stuck}｜动作：${committedAction || firstStep}｜起手：${firstStep || committedAction}`
+      const stg = v6AddStagingEntry(st.stagingInbox, {
+        category: '混乱脱困',
+        kind: 'untangle',
+        text: stgText,
+        tags: ['脱困落地', String(b.source || 'gemini')],
+      }, now)
+      st.stagingInbox = stg.stagingInbox
+      let archivedToInbox = false
+      try {
+        const kb = kbDir(notesDir(), home())
+        if (kb) {
+          const inboxRes = appendInboxEntry(kb, { text: stgText, tag: '脱困落地', at: now, tz })
+          archivedToInbox = Boolean(inboxRes?.ok)
+        }
+      } catch {}
+      st.cadence = v6StartCadence(st.cadence, st.framework, {
+        now,
+        day,
+        target: firstStep || committedAction,
+        intervalSec: 300,
+        pool: st.pool,
+        allowApps: [...geminiPackages(), 'md.obsidian'],
+      })
+      const autoBlackoutMin = Math.round(Number(b.autoBlackoutMin ?? b.auto_blackout_min) || 0)
+      let blackout = null
+      if (autoBlackoutMin >= 10) {
+        const mins = Math.max(10, Math.min(240, autoBlackoutMin))
+        const allowGem = b.allowGemini !== undefined ? Boolean(b.allowGemini) : (b.allow_gemini !== undefined ? Boolean(b.allow_gemini) : true)
+        const targetUntil = now + mins * 60_000
+        const alreadyActive = Number(st.blackoutUntil) > now
+        st.blackoutUntil = alreadyActive ? Math.max(Number(st.blackoutUntil), targetUntil) : targetUntil
+        st.blackoutAllowGeminiNow = alreadyActive ? (Boolean(st.blackoutAllowGeminiNow) && allowGem) : allowGem
+        if (!alreadyActive) st.blackoutReason = `脱困拍板连带禁机 ${mins} 分钟（聚焦：${firstStep || committedAction}）`
+        blackout = v6EvaluateHardBlackout(st.framework, {
+          minuteOfDay: mod,
+          now,
+          blackoutUntil: st.blackoutUntil,
+          blackoutAllowGeminiNow: st.blackoutAllowGeminiNow,
+          blackoutReason: st.blackoutReason,
+          emergencyActive: Boolean(emergencyPassView(now)),
+          geminiPackages: geminiPackages(),
+        })
+      }
+      st.lastOverdoseResetAt = now
+      st.lastUntangleAt = now
+      presetWatchUntil = now + 2 * 60_000
+      saveV6(st)
+      record({ state: 'v6-untangle-commit', at: now, target: st.cadence.target, autoBlackoutMin, archivedToInbox })
+      return {
+        v: 1,
+        ok: true,
+        kind: 'untangle_commit',
+        cadenceStarted: true,
+        cadence: st.cadence,
+        ...(blackout ? { blackout } : {}),
+        archivedToInbox,
+        telemetry: v6ComputePoolTelemetry(st.pool, now),
+      }
+    }
+
     if (action === 'memory_xray') {
       const reroll = b.reroll === true
       const routed = runMemoryRouterNow(st, {
@@ -11797,6 +12043,50 @@ export function apply(ctx) {
           kind: 'contract',
           contract: res.contract,
           armed: Boolean(armRes?.ok),
+          telemetry: v6ComputePoolTelemetry(st.pool, now),
+        }
+      }
+      if (res.kind === 'untangle_commit' && res.untangle) {
+        st.pool = res.pool
+        const stgText = res.stagingText || `[脱困] 卡点：${res.untangle.stuck}｜动作：${res.untangle.action}｜起手：${res.untangle.firstStep}`
+        const stg = v6AddStagingEntry(st.stagingInbox, {
+          category: '混乱脱困',
+          kind: 'untangle',
+          text: stgText,
+          tags: ['脱困落地', String(b.source || 'gemini')],
+        }, now)
+        st.stagingInbox = stg.stagingInbox
+        st.cadence = v6StartCadence(st.cadence, st.framework, {
+          now,
+          day,
+          target: res.untangle.firstStep || res.untangle.action,
+          intervalSec: 300,
+          pool: st.pool,
+          allowApps: [...geminiPackages(), 'md.obsidian'],
+        })
+        st.lastOverdoseResetAt = now
+        st.lastUntangleAt = now
+        presetWatchUntil = now + 2 * 60_000
+        let archivedToInbox = false
+        try {
+          const kb = kbDir(notesDir(), home())
+          if (kb) {
+            const inboxRes = appendInboxEntry(kb, { text: stgText, tag: '脱困落地', at: now, tz })
+            archivedToInbox = Boolean(inboxRes?.ok)
+          }
+        } catch {}
+        saveV6(st)
+        record({ state: 'v6-untangle-ingest', at: now, added: res.added.length, target: st.cadence.target, archivedToInbox })
+        return {
+          v: 1,
+          ok: true,
+          kind: 'untangle_commit',
+          untangle: res.untangle,
+          cadenceStarted: true,
+          cadence: st.cadence,
+          addedCount: res.added.length,
+          skippedCount: res.skipped,
+          archivedToInbox,
           telemetry: v6ComputePoolTelemetry(st.pool, now),
         }
       }
@@ -14496,14 +14786,25 @@ export function apply(ctx) {
     // 2026-11-23 硬干预上限只管「系统主动的打扰」（接管、雷达 / 姐妹力度、自动拉 Gemini）。
     // 他自己选的锁——局（温和 / 严格）、深夜、默认验收、验收点保底、晚间上限、连麦舱、墙——用满了也照锁。
     // 以前用满后把墙（含深夜）和他自己开的严格局一起降成「只提醒」：白天被折腾满 12 次，晚上开局就锁不住。
+    const hardBlackoutPlan = v6EvaluateHardBlackout(v6StateNow?.framework, {
+      minuteOfDay: modNowV6,
+      now,
+      blackoutUntil: v6StateNow?.blackoutUntil,
+      blackoutAllowGeminiNow: v6StateNow?.blackoutAllowGeminiNow,
+      blackoutReason: v6StateNow?.blackoutReason,
+      emergencyActive,
+      geminiPackages: geminiPackages(),
+    })
     let lockArbiter = v4Hub.computeLockArbiter(now, {
+      hardBlackout: hardBlackoutPlan,
       breakPass: breakPassObj,
       autonomy: v4ContractTick.autonomy,
       wall: { locked: (emergencyActive || breakActive) ? false : wd.locked, kind: (emergencyActive || breakActive) ? null : (wd.kind || null) },
       takeoverSession: takeoverActiveSession,
       ...(hardCapDowngrade ? { takeoverSession: null, ...(config.aiWorkSession?.by === 'takeover' ? { aiWorkSession: null } : {}) } : {}),
     })
-    if (v6CadenceOverdue && !emergencyActive && !breakActive && !nightLocked && !['P0', 'P1'].includes(lockArbiter?.priority)) {
+    const isHardBlackoutNow = lockArbiter?.priority === 'P1.1' || lockArbiter?.source === 'HARD_BLACKOUT'
+    if (v6CadenceOverdue && !emergencyActive && !breakActive && !nightLocked && !['P0', 'P1', 'P1.1'].includes(lockArbiter?.priority)) {
       lockArbiter = {
         active: true,
         priority: 'P3',
@@ -14514,7 +14815,7 @@ export function apply(ctx) {
         allow: Array.isArray(v6Cadence.allowApps) ? v6Cadence.allowApps : [],
         unlockHow: '在大肥鱼交出至少 6 字具体结论，或连续答对 3 题解锁并开启下一轮',
       }
-    } else if (liveKeeperDropLock && !['P0', 'P1', 'P3'].includes(lockArbiter?.priority)) {
+    } else if (liveKeeperDropLock && !['P0', 'P1', 'P1.1', 'P3'].includes(lockArbiter?.priority)) {
       lockArbiter = {
         active: true,
         priority: 'P2',
@@ -14531,7 +14832,7 @@ export function apply(ctx) {
         allow: [...geminiPackages()],
         unlockHow: '按当前检查模式开启 Gemini Live / 录屏 / 摄像头，或在图谱页切至 L0 闭关/15m 文本缓冲',
       }
-    } else if (v6CadenceRunning && !emergencyActive && !breakActive && !['P0', 'P1', 'P2', 'P3', 'P3.5', 'P4'].includes(lockArbiter?.priority)) {
+    } else if (v6CadenceRunning && !emergencyActive && !breakActive && !['P0', 'P1', 'P1.1', 'P2', 'P3', 'P3.5', 'P4'].includes(lockArbiter?.priority)) {
       lockArbiter = {
         active: true,
         priority: 'P4',
@@ -14556,7 +14857,7 @@ export function apply(ctx) {
       lastResetAt: Number(v6StateNow?.lastOverdoseResetAt) || 0,
       now,
     })
-    if (overdoseGuardPlan.triggered && !['P0', 'P1', 'P2', 'P3', 'P3.5', 'P4'].includes(lockArbiter?.priority)) {
+    if (overdoseGuardPlan.triggered && !['P0', 'P1', 'P1.1', 'P2', 'P3', 'P3.5', 'P4'].includes(lockArbiter?.priority)) {
       lockArbiter = {
         active: true,
         priority: 'P3.5',
@@ -14569,7 +14870,8 @@ export function apply(ctx) {
       }
     }
     const liveP3Accompany = Boolean(
-      v6StateNow?.framework?.liveKeepAliveUnlock
+      !isHardBlackoutNow
+      && v6StateNow?.framework?.liveKeepAliveUnlock
       && liveOnlineNow
       && !nightLocked
       && !emergencyActive
@@ -14588,14 +14890,15 @@ export function apply(ctx) {
       }
     }
     const liveKeepAliveUnlockNow = Boolean(
-      v6StateNow?.framework?.liveKeepAliveUnlock
+      !isHardBlackoutNow
+      && v6StateNow?.framework?.liveKeepAliveUnlock
       && liveOnlineNow
       && !nightLocked
       && !emergencyActive
       && !v6CadenceOverdue
       && !liveP3Accompany,
     )
-    if (liveKeepAliveUnlockNow && lockArbiter && !['P0', 'P1', 'P3'].includes(lockArbiter.priority)) {
+    if (liveKeepAliveUnlockNow && lockArbiter && !['P0', 'P1', 'P1.1', 'P3'].includes(lockArbiter.priority)) {
       lockArbiter = {
         active: false,
         priority: 'P2',
@@ -14606,7 +14909,7 @@ export function apply(ctx) {
         unlockHow: 'Live 断线超过缓冲期后自动切回严格回连锁',
       }
     }
-    if (reverseSess && (!lockArbiter || !['P0', 'P1', 'P2', 'P3'].includes(lockArbiter.priority)) && !liveKeepAliveUnlockNow) {
+    if (reverseSess && (!lockArbiter || !['P0', 'P1', 'P1.1', 'P2', 'P3'].includes(lockArbiter.priority)) && !liveKeepAliveUnlockNow) {
       lockArbiter = {
         ...(lockArbiter || {}),
         active: true,
@@ -14620,7 +14923,8 @@ export function apply(ctx) {
         unlockHow: '完成本轮胶囊或手动收局解锁',
       }
     }
-    const keepOnHardCap = lockArbiter?.source !== 'TAKEOVER_STRICT'
+    const keepOnHardCap = isHardBlackoutNow
+      || lockArbiter?.source !== 'TAKEOVER_STRICT'
       || lockArbiter?.source === 'REVERSE_CAPSULE'
       || lockArbiter?.priority === 'P3'
       || v6CadenceOverdue
@@ -14638,9 +14942,9 @@ export function apply(ctx) {
       }
     }
     lastLockActive = Boolean(lockArbiter?.active)
-    const wantReleaseNow = emergencyActive || breakActive || hardCapDowngrade || liveKeepAliveUnlockNow || (!v6CadenceOverdue && !liveKeeperDropLock && !contractOverdue && !radar.triggered && (onBreak(now) || (!force.refuse && Number(mind.brain.graceUntil) > now)))
-    const forceLockedNow = !emergencyActive && !breakActive && !hardCapDowngrade && !liveKeepAliveUnlockNow && effectiveForceLevel >= 3
-    const arbiterLockedNow = !emergencyActive && !breakActive && !liveKeepAliveUnlockNow && Boolean(lockArbiter?.active)
+    const wantReleaseNow = emergencyActive || (!isHardBlackoutNow && (breakActive || hardCapDowngrade || liveKeepAliveUnlockNow || (!v6CadenceOverdue && !liveKeeperDropLock && !contractOverdue && !radar.triggered && (onBreak(now) || (!force.refuse && Number(mind.brain.graceUntil) > now)))))
+    const forceLockedNow = !emergencyActive && (!breakActive || isHardBlackoutNow) && !hardCapDowngrade && !liveKeepAliveUnlockNow && effectiveForceLevel >= 3
+    const arbiterLockedNow = !emergencyActive && (!breakActive || isHardBlackoutNow) && !liveKeepAliveUnlockNow && Boolean(lockArbiter?.active)
     const forceJustReleased = prevForceLocked && !forceLockedNow
     const arbiterJustReleased = prevArbiterLocked && !arbiterLockedNow
     const effectiveForceRelease = wantReleaseNow && (forceJustReleased || arbiterJustReleased)
@@ -14940,6 +15244,20 @@ export function apply(ctx) {
       const cand = buildSuperSparkNow(now, { phone, idleMinutes: Number(phone?.minutes || 0) })
       if (cand?.triggered) superSpark = cand
     }
+    const chaosPlan = v6EvaluateChaosState({
+      phone,
+      hasTodayPlan: !planGateNow(now, tz),
+      runningBout: Boolean(runningBoutNow()),
+      liveOnlineNow,
+      perfunctoryStreak: countPerfunctoryStreak(ledger, classifyReply),
+      blackoutActive: Boolean(hardBlackoutPlan.active),
+      emergencyActive,
+      nightLocked: Boolean(nightLocked),
+      inMeal: tzMealPre,
+      energyTier: liveCorePre?.energyTier || 'L2',
+      lastUntangleAt: Number(v6StateNow?.lastUntangleAt) || 0,
+      now,
+    })
     const v6Snap = (() => {
       try {
         const s = v6StateNow || loadV6(now)
@@ -14963,6 +15281,8 @@ export function apply(ctx) {
         return {
           framework: s.framework,
           overdoseGuard: overdoseGuardPlan,
+          hardBlackout: hardBlackoutPlan,
+          chaosState: chaosPlan,
           windowMode: win,
           poolActive: tel.active,
           liveUnlockedNow: liveKeepAliveUnlockNow,
@@ -14999,6 +15319,8 @@ export function apply(ctx) {
       planModal,
       liveCore: liveCoreOut,
       unifiedMode: unifiedModeOut,
+      blackout: hardBlackoutPlan,
+      chaos: chaosPlan,
       ...(v6Snap ? { v6: { ...v6Snap, unifiedMode: unifiedModeOut } } : {}),
       ...(superSpark ? { superSpark } : {}),
       boutId: liveBoutId,

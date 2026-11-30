@@ -186,6 +186,13 @@ export function createBridgeRuntime(deps) {
     } catch {}
     const workStarted = workStartedToday(now, tz)
     const utcMin = Math.floor((now % 86_400_000) / 60_000)
+    const v6Snap = (() => {
+      try {
+        return typeof getV6BridgeSnapshot === 'function' ? getV6BridgeSnapshot(now, tz) : null
+      } catch {
+        return null
+      }
+    })()
     return {
       v: 1, at: now, day: today, hm: sealHm(min), tzOffsetMin: ((min - utcMin + 1440 + 720) % 1440) - 720,
       cold: !workStarted && min < COLD_CUTOFF_MINUTE, coldCutoff: sealHm(COLD_CUTOFF_MINUTE), workStarted, cutoffPassed: min >= SEAL_CUTOFF_MINUTE,
@@ -281,13 +288,9 @@ export function createBridgeRuntime(deps) {
           return null
         }
       })(),
-      v6: (() => {
-        try {
-          return typeof getV6BridgeSnapshot === 'function' ? getV6BridgeSnapshot(now, tz) : null
-        } catch {
-          return null
-        }
-      })(),
+      v6: v6Snap,
+      blackout: v6Snap?.blackout || null,
+      chaos: v6Snap?.chaos || null,
       names: sisterNames(),
     }
   }
@@ -438,9 +441,50 @@ export function createBridgeRuntime(deps) {
       }, 'POST')
       return { ok: r?.ok === true, text: r?.toast || '已完成本轮 Live 接力交接。' }
     }
+    if (cmd?.type === 'hard_blackout') {
+      if (typeof applyV6Op !== 'function') {
+        return { ok: false, text: '手机端未挂载 applyV6Op。' }
+      }
+      const r = applyV6Op({
+        action: 'blackout_start',
+        minutes: p.minutes,
+        allowGemini: p.allowGemini ?? p.allow_gemini ?? true,
+        reason: p.reason || 'Gemini 签发强制禁机',
+      }, now)
+      if (!r || r.ok === false) {
+        return { ok: false, text: r?.error || '手机签发强制禁机失败' }
+      }
+      const bo = r.blackout || {}
+      return {
+        ok: true,
+        text: `已对手机签发强制禁机 ${bo.remainingMin || p.minutes || 40} 分钟（${bo.allowGemini ? '仅留 Gemini 脱困' : '考场纯禁机模式'}，不可刷题/花余额绕过）。`,
+      }
+    }
+    if (cmd?.type === 'untangle_commit') {
+      if (typeof applyV6Op !== 'function') {
+        return { ok: false, text: '手机端未挂载 applyV6Op。' }
+      }
+      const r = applyV6Op({
+        action: 'untangle_commit',
+        stuck: p.stuck,
+        actionText: p.actionText || p.action,
+        firstStep: p.first_5m_step ?? p.firstStep,
+        autoBlackoutMin: p.auto_blackout_min ?? p.autoBlackoutMin ?? 0,
+        allowGemini: p.allow_gemini ?? p.allowGemini ?? true,
+        source: 'gemini_mcp',
+      }, now)
+      if (!r || r.ok === false) {
+        return { ok: false, text: r?.error || '手机收下脱困动作失败' }
+      }
+      return {
+        ok: true,
+        text: `已收回脱困落地并自动起 5 分钟局：「${r.cadence?.target || p.first_5m_step || p.action || '起手动作'}」` +
+          (r.blackout?.active ? `（同步禁机 ${r.blackout.remainingMin}m）` : '') + '。',
+      }
+    }
     if (cmd?.type === 'v6_op') {
       const action = String(p.action || '').trim()
-      if (!['nine_grid_roll', 'cadence_start', 'pool_ingest'].includes(action)) {
+      if (!['nine_grid_roll', 'cadence_start', 'pool_ingest', 'blackout_start', 'untangle_commit'].includes(action)) {
         return { ok: false, text: '手机拒绝了不在安全白名单内的 V6 指令：' + action }
       }
       if (typeof applyV6Op !== 'function') {

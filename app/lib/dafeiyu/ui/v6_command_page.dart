@@ -199,6 +199,9 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
   bool _overdoseEnabled = true;
   int _overdoseContinuousMin = 25;
   int _overdoseDailyMin = 120;
+  bool _blackoutEnabled = true;
+  bool _blackoutAllowGemini = true;
+  final _blackoutWindowsCtrl = TextEditingController();
   final _fragWindowsCtrl = TextEditingController(text: '11:30-13:30, 17:30-19:30');
   final _deskWindowsCtrl = TextEditingController(text: '09:00-11:30, 14:30-17:30, 20:00-22:00');
 
@@ -234,6 +237,7 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
   @override
   void dispose() {
     _waveCtrl.dispose();
+    _blackoutWindowsCtrl.dispose();
     _fragWindowsCtrl.dispose();
     _deskWindowsCtrl.dispose();
     _declareTaskCtrl.dispose();
@@ -285,6 +289,11 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
         _overdoseEnabled = fw['overdoseEnabled'] != false;
         _overdoseContinuousMin = _asInt(fw['overdoseContinuousMin'], 25);
         _overdoseDailyMin = _asInt(fw['overdoseDailyMin'], 120);
+        _blackoutEnabled = fw['blackoutEnabled'] != false;
+        _blackoutAllowGemini = fw['blackoutAllowGemini'] != false;
+        if (fw['blackoutWindows'] is List) {
+          _blackoutWindowsCtrl.text = (fw['blackoutWindows'] as List).join(', ');
+        }
         if (fw['fragmentedWindows'] is List) {
           _fragWindowsCtrl.text = (fw['fragmentedWindows'] as List).join(', ');
         }
@@ -947,6 +956,9 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
         'overdoseEnabled': _overdoseEnabled,
         'overdoseContinuousMin': _overdoseContinuousMin,
         'overdoseDailyMin': _overdoseDailyMin,
+        'blackoutEnabled': _blackoutEnabled,
+        'blackoutAllowGemini': _blackoutAllowGemini,
+        'blackoutWindows': splitWins(_blackoutWindowsCtrl.text),
         'fragmentedWindows': splitWins(_fragWindowsCtrl.text),
         'deskMoatWindows': splitWins(_deskWindowsCtrl.text),
       },
@@ -1734,6 +1746,69 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
             ),
             _numSlider('单次连续用机上限（分钟）', _overdoseContinuousMin, 10, 90, (v) => setState(() => _overdoseContinuousMin = v)),
             _numSlider('每日非正事屏幕上限（分钟）', _overdoseDailyMin, 30, 480, (v) => setState(() => _overdoseDailyMin = v)),
+            const Divider(),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('绝对禁机硬窗（P1.1 · 无需判断）'),
+              subtitle: const Text('命中固定禁机时段或手动禁机期间全面禁用娱乐，不开放刷题/花余额绕过'),
+              value: _blackoutEnabled,
+              onChanged: (v) => setState(() => _blackoutEnabled = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('硬窗期间仅放行 Gemini 脱困'),
+              subtitle: const Text('关闭 = 考场物理纯禁机模式；开启 = 仅可开 Gemini 语音/脱困'),
+              value: _blackoutAllowGemini,
+              onChanged: (v) => setState(() => _blackoutAllowGemini = v),
+            ),
+            TextField(
+              controller: _blackoutWindowsCtrl,
+              decoration: const InputDecoration(
+                labelText: '固定禁机硬窗（逗号分隔，如 09:00-11:30, 14:30-17:00）',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('v6-blackout-40m-btn'),
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          setState(() => _busy = true);
+                          final r = await _channel.v6Op({'action': 'blackout_start', 'minutes': 40, 'allowGemini': false});
+                          await _refresh();
+                          if (!mounted) return;
+                          setState(() {
+                            _busy = false;
+                            _banner = r?['ok'] == true ? '🔒 已签发 40 分钟考场纯禁机（P1.1 · 不可缩短）' : '禁机启动失败';
+                          });
+                        },
+                  icon: const Icon(AppIcons.lock, size: 16),
+                  label: const Text('立刻考场纯禁机 40m'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('v6-blackout-60m-btn'),
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          setState(() => _busy = true);
+                          final r = await _channel.v6Op({'action': 'blackout_start', 'minutes': 60, 'allowGemini': false});
+                          await _refresh();
+                          if (!mounted) return;
+                          setState(() {
+                            _busy = false;
+                            _banner = r?['ok'] == true ? '🔒 已签发 60 分钟深水纯禁机（P1.1 · 不可缩短）' : '禁机启动失败';
+                          });
+                        },
+                  icon: const Icon(AppIcons.lock, size: 16),
+                  label: const Text('立刻深水禁机 60m'),
+                ),
+              ],
+            ),
             const Divider(),
             _numSlider('未申报拦问冷却（分钟）', _stubbornCooldownMin, 5, 120, (v) => setState(() => _stubbornCooldownMin = v)),
             _numSlider('亮屏微题冷却（分钟）', _wakeQuizCooldownMin, 1, 60, (v) => setState(() => _wakeQuizCooldownMin = v)),

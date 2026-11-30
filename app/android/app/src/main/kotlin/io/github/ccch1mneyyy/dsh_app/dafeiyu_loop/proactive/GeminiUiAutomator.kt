@@ -1371,3 +1371,97 @@ object GeminiUiAutomator {
         if (Build.VERSION.SDK_INT < 33) runCatching { node.recycle() }
     }
 }
+
+data class HarvestedGeminiBlock(
+    val kind: String,
+    val rawText: String,
+    val fingerprint: String,
+)
+
+/**
+ * 纯 JVM 可测：从退出 Gemini 前捕获的无障碍聚合文本中提取最后一次出现的
+ * 【脱困落地】 / 【伙伴沉淀】 / 【今日契约】，自动屏蔽 Prompt 模板本身。
+ */
+object GeminiReplyHarvester {
+    private data class MarkerSpec(
+        val kind: String,
+        val regex: Regex,
+        val requiredAny: List<Regex>,
+        val templatePlaceholders: List<String>,
+    )
+
+    private val SPECS = listOf(
+        MarkerSpec(
+            kind = "untangle",
+            regex = Regex("(?:【|〔)\\s*脱困落地\\s*(?:】|〕)"),
+            requiredAny = listOf(Regex("(?:卡点|唯一卡点|问题)\\s*[：:]"), Regex("(?:拍板动作|拍板|起手5分钟|起手五分钟|起手|下一步)\\s*[：:]")),
+            templatePlaceholders = listOf("一句话写清到底卡在哪", "我刚选定要做的那件事", "离开这里立刻动手的第一个物理动作"),
+        ),
+        MarkerSpec(
+            kind = "partner_distill",
+            regex = Regex("【\\s*(?:伙伴沉淀|思维沉淀)\\s*】"),
+            requiredAny = listOf(Regex("(?:切片|主题|事件)\\s*[：:]"), Regex("(?:机制|结论|规律|本质)\\s*[：:]")),
+            templatePlaceholders = listOf("一句话写清今天抓到的信息或问题", "一句话写透背后的真实规律或因果", "一个现实可执行的小规则或验证动作"),
+        ),
+        MarkerSpec(
+            kind = "contract",
+            regex = Regex("【\\s*今日契约\\s*】"),
+            requiredAny = listOf(Regex("(?:核心目标|今日目标|交付物|验收条件)\\s*[：:]")),
+            templatePlaceholders = listOf("用一句话写清今天必交的"),
+        ),
+    )
+
+    private val STOP_NOISE_RE = Regex(
+        "^(?:向\\s*Gemini\\s*提问|Ask\\s*Gemini|输入提示|Enter\\s+a\\s+prompt|Gemini\\s+Live|停止共享|发送消息|Send)$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun extractStructuredBlock(screenText: String?): HarvestedGeminiBlock? {
+        val raw = screenText?.trim().orEmpty()
+        if (raw.length < 16) return null
+
+        var bestPos = -1
+        var bestSpec: MarkerSpec? = null
+        for (spec in SPECS) {
+            var chosen: MatchResult? = null
+            for (m in spec.regex.findAll(raw)) {
+                chosen = m
+            }
+            if (chosen != null && chosen.range.first > bestPos) {
+                bestPos = chosen.range.first
+                bestSpec = spec
+            }
+        }
+        val spec = bestSpec ?: return null
+        val tail = raw.substring(bestPos).take(600)
+        val cleanedLines = ArrayList<String>()
+        for (line in tail.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            if (cleanedLines.isNotEmpty() && STOP_NOISE_RE.matches(trimmed)) break
+            cleanedLines.add(trimmed)
+            if (cleanedLines.size >= 8) break
+        }
+        val candidate = cleanedLines.joinToString("\n").trim()
+        if (candidate.length < 18) return null
+        if (spec.templatePlaceholders.any { candidate.contains(it) }) return null
+        if (candidate.contains("【大肥鱼 × Gemini") || candidate.contains("请严格按下面")) return null
+        val matchCount = spec.requiredAny.count { it.containsMatchIn(candidate) }
+        if (matchCount == 0) return null
+        return HarvestedGeminiBlock(
+            kind = spec.kind,
+            rawText = candidate,
+            fingerprint = sha256Prefix16("${spec.kind}\n$candidate"),
+        )
+    }
+
+    private fun sha256Prefix16(text: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(16)
+        for (i in 0 until 8) {
+            val hex = (digest[i].toInt() and 0xFF).toString(16).padStart(2, '0')
+            sb.append(hex)
+        }
+        return sb.toString()
+    }
+}

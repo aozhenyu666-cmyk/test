@@ -308,6 +308,10 @@ object ProactiveRuntime {
     private const val SCREEN_OFF_RESET_GAP_MS = 2 * 60_000L
     @Volatile private var screenOnSessionStartMs: Long = 0L
     @Volatile private var lastScreenOffAtMs: Long = 0L
+    @Volatile private var lastGeminiScreenText: String = ""
+    @Volatile private var lastGeminiScreenCaptureAt: Long = 0L
+    @Volatile private var lastHarvestedFingerprint: String = ""
+    private val harvestExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     fun ensure(context: Context): Coordinator {
         coordinator?.let { return it }
@@ -471,9 +475,13 @@ object ProactiveRuntime {
             val front = runCatching { NowFeed.snapshot(nowElapsed).app }.getOrNull()
             if (front != null && front in GEMINI_PACKAGES) {
                 val screenText = runCatching {
-                    io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(800)
+                    io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(2400)
                 }.getOrNull()
-                checkGeminiTextPageDrop(System.currentTimeMillis(), front, screenText)
+                if (!screenText.isNullOrBlank()) {
+                    lastGeminiScreenText = screenText
+                    lastGeminiScreenCaptureAt = System.currentTimeMillis()
+                }
+                checkGeminiTextPageDrop(System.currentTimeMillis(), front, screenText?.take(800))
             }
         }
         if (nowElapsed - lastOpportunistic < 60_000) return
@@ -1984,8 +1992,47 @@ object ProactiveRuntime {
 
     fun onForeground(packageName: String?) {
         if (packageName.isNullOrBlank() || packageName == lastFront) return
+        val prevFront = lastFront
         lastFront = packageName
         val tNow = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        if (packageName in GEMINI_PACKAGES && nowWall - lastGeminiScreenCaptureAt >= 4_000L) {
+            lastGeminiScreenCaptureAt = nowWall
+            harvestExecutor.execute {
+                val txt = runCatching {
+                    io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(2400)
+                }.getOrNull().orEmpty()
+                if (txt.isNotBlank()) lastGeminiScreenText = txt
+            }
+        } else if (prevFront != null && prevFront in GEMINI_PACKAGES && packageName !in GEMINI_PACKAGES) {
+            val captured = lastGeminiScreenText
+            if (captured.isNotBlank()) {
+                harvestExecutor.execute {
+                    val harvested = GeminiReplyHarvester.extractStructuredBlock(captured) ?: return@execute
+                    if (harvested.fingerprint == lastHarvestedFingerprint) return@execute
+                    lastHarvestedFingerprint = harvested.fingerprint
+                    callV6Op(
+                        mapOf(
+                            "action" to "pool_ingest",
+                            "text" to harvested.rawText,
+                            "source" to "gemini_auto_readback",
+                        ),
+                        refreshPlanAfter = true,
+                    ) { res ->
+                        if (res?.get("ok") == true) {
+                            val msg = when (harvested.kind) {
+                                "untangle" -> "已自动收回 Gemini 脱困动作并起 5 分钟局"
+                                "contract" -> "已自动收回 Gemini【今日契约】并入锁"
+                                else -> "已自动收回 Gemini 伙伴沉淀"
+                            }
+                            main.post {
+                                runCatching { Toast.makeText(app, msg, Toast.LENGTH_SHORT).show() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         synchronized(switches) {
             switches.addLast(tNow to packageName)
             while (switches.isNotEmpty() && tNow - switches.first().first > 60 * 60_000L) switches.removeFirst()

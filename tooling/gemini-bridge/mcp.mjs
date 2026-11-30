@@ -31,6 +31,8 @@ export const INSTRUCTIONS = [
   '当与用户完成 5–10 分钟高强度规划/对质后，调用 dafeiyu_issue_sprint_custody 一次签发未来 2–4 小时串联托管冲刺轨（1–4 个强制 verify 块，托管期内手机禁止自删或降级，彻底脱离用户拖延节奏）；若遇真突发需要改轨，要求其说明 ≥6 字客观原因并用 rebrief_reason 重签。',
   '当用户要求做全局复盘、老板视角审视或追问一周虚耗时，调用 dafeiyu_boss_brief 获取近 7 天宏观账本与结构缺口（以及可选的近期改动笔记索引），零寒暄零迎合，先核事实再提 3 个直击逃避模式的追问与 1 条 24 小时止损硬指令。',
   '连麦 Live 结束后，若要帮他无缝接力到下一个 25 分钟验收点或 20 分钟纯刷题舱，调用 dafeiyu_live_relay；想看他今日 Live 点火/让路/骰子轨迹，调 dafeiyu_live_status。',
+  '当用户陷入困惑、混乱或 dafeiyu_today 显示高频切屏游荡时，用 90 秒脱困纪律（禁止说教）压出 1 个唯一卡点 + A/B 二选一；他一拍板立刻调 dafeiyu_untangle_commit 把 5 分钟起手动作打回手机自动起局。',
+  '当他需要考场式彻底断绝手机干扰或自己停不下来时，直接调 dafeiyu_blackout 签发 15–180 分钟强制禁机（期间不可缩短、不可刷题或花余额绕过）。',
 ].join('\n')
 
 const KIND_ENUM = ['quiz', 'external_quiz', 'file', 'screenshots', 'app_minutes', 'bout_minutes', 'gemini_receipt', 'study_cards']
@@ -358,6 +360,40 @@ export function toolDefs({ vault = false } = {}) {
       },
       annotations: add,
     },
+    {
+      name: 'dafeiyu_blackout',
+      title: '签发强制禁机（P1.1）',
+      description: '对手机签发 15–180 分钟强制禁机（考场物理断网级防分心）：禁机期间不可取消、不可缩短、不可靠刷题或花余额绕过。allow_gemini=true 只放行 Gemini；false 为纯物理禁机。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          minutes: { type: 'integer', minimum: 15, maximum: 180, description: '禁机时长（分钟，15-180，常用 40 或 60）' },
+          allow_gemini: { type: 'boolean', description: '禁机期是否仅放行 Gemini 脱困（默认 true；false=纯考场全禁）' },
+          reason: { type: 'string', description: '禁机目的或聚焦任务' },
+        },
+        required: ['minutes'],
+        additionalProperties: false,
+      },
+      annotations: add,
+    },
+    {
+      name: 'dafeiyu_untangle_commit',
+      title: '签发脱困落地动作（自动起 5 分钟局）',
+      description: '90 秒混乱脱困拍板后调用：把唯一卡点、拍板动作、起手 5 分钟步骤直接打回手机并自动启动 5 分钟高频局（可选同时挂起强制禁机）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          stuck: { type: 'string', description: '当前唯一卡点（≤30字）' },
+          action: { type: 'string', description: '刚拍板的现实动作' },
+          first_5m_step: { type: 'string', description: '离开对话后立刻动手的前 5 分钟最小动作' },
+          auto_blackout_min: { type: 'integer', minimum: 0, maximum: 180, description: '可选：同步附加多少分钟强制禁机（0=不加，推荐 40）' },
+          allow_gemini: { type: 'boolean', description: '附加禁机时是否留 Gemini（默认 true）' },
+        },
+        required: ['stuck', 'action', 'first_5m_step'],
+        additionalProperties: false,
+      },
+      annotations: add,
+    },
   ]
   if (vault) {
     tools.push(
@@ -400,6 +436,14 @@ export function todayText(snap, now, pcActivity = null) {
   const off = Number.isFinite(Number(snap.tzOffsetMin)) ? Number(snap.tzOffsetMin) : null
   const local = off === null ? null : new Date(now + off * 60_000).toISOString()
   lines.push('现在 ' + (local ? local.slice(11, 16) : (snap.hm || '')) + '（' + (local ? local.slice(0, 10) : (snap.day || '')) + '）。')
+  const bo = snap.blackout || snap.v6?.blackout || null
+  if (bo?.active) {
+    lines.push('⛔ 强制禁机进行中（P1.1 · 剩余 ' + bo.remainingMin + ' 分钟 · ' + (bo.allowGemini ? '仅留 Gemini 脱困' : '考场纯禁机，手机不可用') + '）：' + (bo.reason || ''))
+  }
+  const ch = snap.chaos || snap.v6?.chaos || null
+  if (ch?.chaotic) {
+    lines.push('🌀 混乱/切屏嗅探命中（' + (ch.kind || 'chaos') + '）：' + (ch.summary || '建议立刻执行 90 秒脱困协议 + dafeiyu_untangle_commit'))
+  }
   if (snap.locking) lines.push('🔒 锁着：' + (snap.locking.kind === 'dayblock' ? '计划验收块' : '验收点') + '「' + snap.locking.title + '」到点没过保底（' + snap.locking.actual + '/' + snap.locking.floor + '），交够保底或过审就解，最晚 ' + snap.locking.until + '。')
   if (snap.custody?.active) lines.push('🛡 托管冲刺轨中：「' + snap.custody.title + '」（至 ' + snap.custody.untilHm + ' · 已重签 ' + (snap.custody.rebriefCount || 0) + ' 次 · 托管期禁自删降级）。')
   if (snap.verifyLockCenter && (snap.verifyLockCenter.overdueCount > 0 || snap.verifyLockCenter.pendingReviewCount > 0 || snap.verifyLockCenter.totalVerify > 0)) {
@@ -969,6 +1013,24 @@ export async function callTool(ctx, name, args = {}) {
         summary: String(args.summary || '').trim(),
         next: String(args.next || '').trim(),
       }, 'Live 接力闭环')
+    }
+    case 'dafeiyu_blackout': {
+      const mins = Math.max(15, Math.min(180, Math.round(Number(args.minutes) || 40)))
+      const allowGem = args.allow_gemini !== undefined ? Boolean(args.allow_gemini) : true
+      return writeTool(ctx, 'hard_blackout', {
+        minutes: mins,
+        allow_gemini: allowGem,
+        reason: String(args.reason || '').trim() || `Gemini 签发强制禁机 ${mins} 分钟`,
+      }, '签发强制禁机')
+    }
+    case 'dafeiyu_untangle_commit': {
+      return writeTool(ctx, 'untangle_commit', {
+        stuck: String(args.stuck || '').trim(),
+        action: String(args.action || '').trim(),
+        first_5m_step: String(args.first_5m_step || '').trim(),
+        auto_blackout_min: Math.max(0, Math.min(180, Math.round(Number(args.auto_blackout_min) || 0))),
+        allow_gemini: args.allow_gemini !== undefined ? Boolean(args.allow_gemini) : true,
+      }, '脱困动作回传')
     }
     default:
       return null

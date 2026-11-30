@@ -2106,6 +2106,7 @@ export function createV4Hub(deps) {
     const breakPass = overrides.breakPass !== undefined ? overrides.breakPass : getBreakPass?.(now)
     return computeUnifiedLockArbiter({
       emergencyPass,
+      hardBlackout: overrides.hardBlackout || null,
       breakPass,
       geminiSession,
       aiWorkSession,

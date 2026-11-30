@@ -96,6 +96,24 @@ export function buildLockDecision({ arbiter = null, work = null, installed = [],
     }
   }
 
+  // P1.1 绝对禁机：不做任何额外工作白名单或临时通行妥协，只放行硬禁机明确声明的 allow（纯考场模式为 []）
+  if (a.priority === 'P1.1' || a.source === 'HARD_BLACKOUT') {
+    const rawAllow = Array.isArray(a.allow) && !a.allow.includes('*') ? a.allow : []
+    const finalAllow = uniq([
+      ...rawAllow,
+      ...(rawAllow.some((p) => GEMINI_PACKAGES.includes(p)) ? PROXY_PACKAGES : []),
+    ])
+    return {
+      ...base,
+      mode: 'allowlist',
+      allow: finalAllow,
+      deny: [],
+      needPass: [],
+      why: nonEmpty(a.why, '当前处于强制禁机时段：放下手机专注现实'),
+      unlockHow: nonEmpty(a.unlockHow, '到达结束时刻自动解除（期间不可刷题/花余额/放风绕过）'),
+    }
+  }
+
   // P1–P4（含 P3.5 接管）：裁决器已经给了「只许哪些」。连麦舱（P2/GEMINI_LIVE_CELL）补上 Gemini 和代理；接管（P3.5/TAKEOVER_STRICT）补工作应用。
   if (['P1', 'P2', 'P3', 'P3.5', 'P4'].includes(a.priority)) {
     const strictSources = new Set(['NIGHT_CURFEW', 'GEMINI_LIVE_CELL', 'CONTRACT_OVERDUE_STRICT', 'TAKEOVER_STRICT', 'BOUT_STRICT'])

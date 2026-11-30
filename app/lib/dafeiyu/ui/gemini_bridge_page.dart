@@ -13,7 +13,7 @@ import '../../ui/theme/theme.dart';
 import '../channels/proactive_state.dart';
 import 'live_core_atlas_page.dart';
 
-enum _GeminiBridgeScene { partnerThink, icebreak, lockBounce, eveningCards, bossAudit }
+enum _GeminiBridgeScene { untangle, partnerThink, icebreak, lockBounce, eveningCards, bossAudit }
 
 /// Gemini 桥：电脑上跑 tooling/gemini-bridge（Gemini 的自定义应用 = MCP），手机引擎每 ~20 秒主动去同步。
 ///
@@ -255,6 +255,13 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
         : '（如桥未通请直接基于下列现场数据回答）';
 
     switch (scene) {
+      case _GeminiBridgeScene.untangle:
+        return [
+          '【场景：我乱了 · 90 秒混乱脱困协议】$bridgeHint',
+          '- 当前现场：${running.isNotEmpty ? '进行中「$running」' : '高频切屏/卡死空转'} · 今日专注 ${resolvedWork}m / 娱乐 ${funMin}m',
+          if (tasksText.isNotEmpty) '- 相关主线：$tasksText',
+          '严禁说教与长清单！90秒内只做3步：①一句话钉死唯一卡点（≤20字）；②给 A（5m起手）或 B（禁机40m/歇15m）二选一；③拍板后给【脱困落地】（卡点/拍板动作/起手5分钟）。',
+        ].join('\n');
       case _GeminiBridgeScene.partnerThink:
         return [
           '【场景：伙伴共脑 · 信息收集与文化/现实机制思考】$bridgeHint',
@@ -297,6 +304,7 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
 
   Future<void> _triggerScene(_GeminiBridgeScene scene) async {
     var topic = switch (scene) {
+      _GeminiBridgeScene.untangle => '混乱脱困 · 90秒定起手',
       _GeminiBridgeScene.partnerThink => '伙伴共脑与机制思考',
       _GeminiBridgeScene.icebreak => '2 分钟破冰规划',
       _GeminiBridgeScene.lockBounce => '30 秒撞锁卡点诊断',
@@ -304,8 +312,9 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
       _GeminiBridgeScene.bossAudit => '老板全局审视质询',
     };
     var prompt = '';
-    if (scene == _GeminiBridgeScene.partnerThink) {
-      final remote = await _channel.v6Op({'action': 'partner_gemini_handoff'}).catchError((_) => null);
+    if (scene == _GeminiBridgeScene.untangle || scene == _GeminiBridgeScene.partnerThink) {
+      final act = scene == _GeminiBridgeScene.untangle ? 'untangle_handoff' : 'partner_gemini_handoff';
+      final remote = await _channel.v6Op({'action': act}).catchError((_) => null);
       final rp = '${remote?['prompt'] ?? ''}'.trim();
       final rt = '${remote?['topic'] ?? ''}'.trim();
       if (rp.isNotEmpty) prompt = rp;
@@ -505,7 +514,7 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
 
     return ListPageCard(
       key: const ValueKey('gemini-trigger-matrix-card'),
-      title: '主动触发矩阵状态 & 5 场景一键唤起',
+      title: '主动触发矩阵状态 & 6 场景一键唤起',
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
       children: [
         Padding(
@@ -554,6 +563,16 @@ class _GeminiBridgePageState extends State<GeminiBridgePage> {
               ),
             ],
           ),
+        ),
+        ListPageRow(
+          key: const ValueKey('gemini-scene-untangle'),
+          icon: AppIcons.warning,
+          iconColor: colors.warning,
+          title: '我乱了 · 90 秒混乱脱困',
+          subtitle: '高频切屏/脑子一团麻时一键进去：只压 1 个卡点 + A/B 二选一，离开 Gemini 自动起 5 分钟局',
+          subtitleMaxLines: 2,
+          chevron: true,
+          onTap: () => unawaited(_triggerScene(_GeminiBridgeScene.untangle)),
         ),
         ListPageRow(
           key: const ValueKey('gemini-scene-partner-think'),

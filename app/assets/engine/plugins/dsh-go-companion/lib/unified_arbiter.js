@@ -10,6 +10,7 @@ const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d)
 export const LOCK_PRIORITIES = Object.freeze([
   'EMERGENCY_SUSPEND',
   'NIGHT_CURFEW',
+  'HARD_BLACKOUT',
   'SISTER_BREAK',
   'GEMINI_LIVE_CELL',
   'CONTRACT_OVERDUE_STRICT',
@@ -21,6 +22,7 @@ export const LOCK_PRIORITIES = Object.freeze([
 
 export function computeUnifiedLockArbiter({
   emergencyPass = null,
+  hardBlackout = null,
   breakPass = null,
   geminiSession = null,
   aiWorkSession = null,
@@ -64,6 +66,20 @@ export function computeUnifiedLockArbiter({
       why: String(wall?.why || nightReq?.why || '已进入深夜催睡时段，娱乐类应用全面锁定'),
       allow: Array.isArray(wall?.allow) ? wall.allow : (Array.isArray(nightReq?.allow) ? nightReq.allow : []),
       unlockHow: String(nightReq?.unlockHow || '次日晨间 07:00 自动解封（电话/短信/地图/支付始终放行）'),
+    }
+  }
+
+  if (hardBlackout && hardBlackout.active === true) {
+    return {
+      active: true,
+      priority: 'P1.1',
+      source: 'HARD_BLACKOUT',
+      by: String(hardBlackout.kind === 'manual' ? 'hard_blackout_manual' : 'hard_blackout_window'),
+      label: hardBlackout.allowGemini ? '强制禁机 · 仅留 Gemini' : '绝对禁机 · 考场模式',
+      why: String(hardBlackout.reason || '当前处于强制禁机时段：不做反复判断，放下手机专注现实'),
+      allow: Array.isArray(hardBlackout.allow) ? hardBlackout.allow : [],
+      unlockHow: String(hardBlackout.unlockHow || '到达结束时刻自动解除（期间不可刷题/花余额/放风绕过，仅 P0 急事通行兜底）'),
+      until: Number(hardBlackout.untilMs) || 0,
     }
   }
 

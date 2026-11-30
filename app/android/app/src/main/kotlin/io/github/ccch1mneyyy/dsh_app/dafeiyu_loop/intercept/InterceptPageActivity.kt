@@ -84,6 +84,20 @@ object QuizAntiDoubleTapPolicy {
         action == QuizResponseAction.ADVANCE_NEXT
 }
 
+/** Pure JVM-testable policy for P1.1 HARD_BLACKOUT lockscreen rendering (zero bypass, no heuristic escape). */
+object HardBlackoutUiPolicy {
+    private val GEMINI_PACKAGES = setOf(
+        "com.google.android.apps.bard",
+        "com.google.android.googlequicksearchbox",
+    )
+
+    fun shouldHideBypassControls(priority: String?, source: String?): Boolean =
+        priority == "P1.1" || source == "HARD_BLACKOUT"
+
+    fun allowGeminiShortcut(allowPackages: Collection<String>?): Boolean =
+        allowPackages.orEmpty().any { it in GEMINI_PACKAGES }
+}
+
 data class QuizImageSpec(
     val path: String,
     val role: String = "stem",
@@ -363,7 +377,10 @@ class InterceptPageActivity : Activity() {
         live[id] = this
         setContentView(content(label))
         awaitVisible()
-        loadQuizQuestion()
+        val freshOnCreate = ArbiterShadow.currentFresh()
+        if (!HardBlackoutUiPolicy.shouldHideBypassControls(freshOnCreate?.priority, freshOnCreate?.source)) {
+            loadQuizQuestion()
+        }
     }
 
     override fun onResume() {
@@ -452,6 +469,23 @@ class InterceptPageActivity : Activity() {
         InterceptRuntime.onDismissed(id, "switch_allowed:$pkg")
         if (!isFinishing) finish()
         InterceptRuntime.openTarget(this, pkg)
+    }
+
+    private fun goHomeAndFinish() {
+        val id = eventId
+        if (id != null && !reported) {
+            reported = true
+            main.removeCallbacks(proof)
+            InterceptRuntime.onDismissed(id, "hard_blackout_home")
+        }
+        runCatching {
+            startActivity(
+                Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        if (!isFinishing) finish()
     }
 
     /** 真·紧急退出：暂停严格锁 10 分钟 + 写入督办记录 + 直接回到 DSH 控制台，不再把用户丢去桌面死循环。 */
@@ -1558,7 +1592,10 @@ class InterceptPageActivity : Activity() {
 
     private fun content(label: String): View {
         val ctx = this
-        val isStrict = lockMode == InterceptRules.MODE_STRICT
+        val freshArbiter = ArbiterShadow.currentFresh()
+        val isHardBlackout = HardBlackoutUiPolicy.shouldHideBypassControls(freshArbiter?.priority, freshArbiter?.source)
+        val allowGeminiOnBlackout = isHardBlackout && HardBlackoutUiPolicy.allowGeminiShortcut(freshArbiter?.allow)
+        val isStrict = lockMode == InterceptRules.MODE_STRICT || isHardBlackout
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(18))
@@ -1573,14 +1610,14 @@ class InterceptPageActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, 0, 0, dp(8))
                 addView(TextView(ctx).apply {
-                    text = "DSH Go · 专注锁屏舱"
+                    text = if (isHardBlackout) "DSH Go · 强制禁机护栏" else "DSH Go · 专注锁屏舱"
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     setTextColor(palette.accent)
                     setTypeface(typeface, Typeface.BOLD)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 addView(TextView(ctx).apply {
-                    text = modeChipText()
+                    text = if (isHardBlackout) "绝对禁机 P1.1" else modeChipText()
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                     setTextColor(if (isStrict) palette.onAccent else palette.onTonal)
                     setTypeface(typeface, Typeface.BOLD)
@@ -1614,7 +1651,9 @@ class InterceptPageActivity : Activity() {
                 setTypeface(typeface, Typeface.BOLD)
             })
             addView(TextView(ctx).apply {
-                text = if (isStrict) {
+                text = if (isHardBlackout) {
+                    "当前处于强制禁机时段：不做反复判断，请放下手机专注现实。不开放刷题/花余额/缓冲绕过，仅保留 P0 紧急安全底线。"
+                } else if (isStrict) {
                     "当前契约正在严格保护期：下面列出了此刻可用正事 App；若真有急事或需要临时放松，可刷导入题库或长按紧急退出回 DSH。"
                 } else {
                     "已屏蔽娱乐入口。可直接点上方正事 App 继续干活，或答对导入题库解锁 5 分钟。"
@@ -1653,9 +1692,44 @@ class InterceptPageActivity : Activity() {
                 })
             }
 
-            // V6.6 锁屏直达正向出口：P2 断线锁一键秒回 Gemini Live；P3 逾期锁一键交 5m 结论 / 连答 3 题 / 4 类申诉
-            val freshArbiter = ArbiterShadow.currentFresh()
-            if (freshArbiter?.priority == "P2" || freshArbiter?.source == "GEMINI_LIVE_CELL") {
+            // V6.6 锁屏直达正向出口：P1.1 强制禁机极简无绕过卡；P2 断线锁一键秒回 Gemini Live；P3 逾期锁一键交 5m 结论 / 连答 3 题 / 4 类申诉
+            if (isHardBlackout) {
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), dp(14), dp(14), dp(14))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(palette.pressed)
+                        setStroke(dp(1).coerceAtLeast(1), palette.accent)
+                    }
+                    addView(TextView(ctx).apply {
+                        text = "🔒 强制禁机时段 · 无需判断"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(palette.ink)
+                        setPadding(0, 0, 0, dp(6))
+                    })
+                    addView(TextView(ctx).apply {
+                        text = whyLine?.takeIf { it.isNotBlank() } ?: "禁止折腾、禁止绕过。把手机扣在桌上，到点自动解除。"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        setTextColor(palette.muted)
+                        setLineSpacing(0f, 1.3f)
+                        setPadding(0, 0, 0, dp(12))
+                    })
+                    addView(pillButton("放下手机 · 息屏", primary = true) {
+                        goHomeAndFinish()
+                    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)))
+                    if (allowGeminiOnBlackout) {
+                        addView(pillButton("🎙️ 仅放行 Gemini 脱困", secondary = true) {
+                            launchAllowedApp("com.google.android.apps.bard")
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
+                            topMargin = dp(8)
+                        })
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10)
+                })
+            } else if (freshArbiter?.priority == "P2" || freshArbiter?.source == "GEMINI_LIVE_CELL") {
                 addView(pillButton("🎙️ 立刻回到 Gemini Live（语音/看屏）", primary = true) {
                     releaseAfterV6Pass("p2_return_live", openLiveRoll = true)
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
@@ -1714,6 +1788,7 @@ class InterceptPageActivity : Activity() {
                 })
             }
 
+            if (!isHardBlackout) {
             // 1. 当前可用 App 专属直达区（无需回桌面）
             val allowed = ProactiveRuntime.allowedAppsForFocus()
             addView(LinearLayout(ctx).apply {
@@ -1852,6 +1927,7 @@ class InterceptPageActivity : Activity() {
             addView(qCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
             })
+            } // end !isHardBlackout
 
             main.removeCallbacks(tick)
             main.postDelayed(tick, 1_000L)

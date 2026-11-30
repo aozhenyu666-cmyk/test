@@ -142,7 +142,7 @@ test('MCP：initialize / tools/list / 通知回 202；没同步过时 today 说�
     assert.equal((await rpc(http, tk, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202)
     const list = await (await rpc(http, tk, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json()
     const names = list.result.tools.map((t) => t.name)
-    assert.deepEqual(names, ['dafeiyu_today', 'dafeiyu_rules', 'dafeiyu_health', 'dafeiyu_week', 'dafeiyu_submit_week_review', 'dafeiyu_start_work', 'dafeiyu_spend_balance', 'dafeiyu_add_checkpoints', 'dafeiyu_submit_receipt', 'dafeiyu_review_due', 'dafeiyu_read_inbox', 'dafeiyu_push_cards', 'dafeiyu_import_questions', 'dafeiyu_propose_rule', 'dafeiyu_boss_brief', 'dafeiyu_issue_sprint_custody', 'dafeiyu_live_status', 'dafeiyu_live_relay'])
+    assert.deepEqual(names, ['dafeiyu_today', 'dafeiyu_rules', 'dafeiyu_health', 'dafeiyu_week', 'dafeiyu_submit_week_review', 'dafeiyu_start_work', 'dafeiyu_spend_balance', 'dafeiyu_add_checkpoints', 'dafeiyu_submit_receipt', 'dafeiyu_review_due', 'dafeiyu_read_inbox', 'dafeiyu_push_cards', 'dafeiyu_import_questions', 'dafeiyu_propose_rule', 'dafeiyu_boss_brief', 'dafeiyu_issue_sprint_custody', 'dafeiyu_live_status', 'dafeiyu_live_relay', 'dafeiyu_blackout', 'dafeiyu_untangle_commit'])
     assert.ok(!names.some((n) => /unlock|quota|waive|lower|delete/.test(n)), '没有放松类工具')
     assert.equal(list.result.tools[0].annotations.readOnlyHint, true)
     const today = await (await rpc(http, tk, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'dafeiyu_today', arguments: {} } })).json()
@@ -203,7 +203,7 @@ test('笔记库只读：能搜能读；日记 / 越界不读', async () => {
     const { access_token: tk } = await connect(http, store)
     const call = async (name, args) => (await (await rpc(http, tk, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } })).json()).result
     const list = await (await rpc(http, tk, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json()
-    assert.equal(list.result.tools.length, 21)
+    assert.equal(list.result.tools.length, 23)
     assert.match((await call('dafeiyu_search_notes', { query: '增长率' })).content[0].text, /学习\/行测\.md/)
     assert.doesNotMatch((await call('dafeiyu_search_notes', { query: '不该被读到' })).content[0].text, /私事/)
     assert.match((await call('dafeiyu_read_note', { path: '学习/行测.md' })).content[0].text, /现期\/基期/)
@@ -704,6 +704,24 @@ test('dafeiyu_issue_sprint_custody 签发托管冲刺轨；dafeiyu_today 与 /br
     assert.equal(v6Res.ok, true)
     const pulledV6 = await sync({})
     assert.equal(pulledV6.commands.some((c) => c.type === 'v6_op' && c.payload.action === 'pool_ingest'), true)
+
+    // todayText 显示强制禁机与混乱切屏嗅探；dafeiyu_blackout / dafeiyu_untangle_commit 排队下发
+    await sync({
+      snapshot: {
+        ...SNAP,
+        blackout: { active: true, remainingMin: 40, allowGemini: false, reason: '考场模式' },
+        chaos: { chaotic: true, kind: 'app_hopping', summary: '90秒切屏7次' },
+      },
+    })
+    const todayChaos = (await call('dafeiyu_today', {}, 35)).result
+    assert.match(todayChaos.content[0].text, /强制禁机进行中（P1\.1 · 剩余 40 分钟/)
+    assert.match(todayChaos.content[0].text, /混乱\/切屏嗅探命中（app_hopping）/)
+
+    await call('dafeiyu_blackout', { minutes: 45, allow_gemini: false, reason: '专心做卷子' }, 36)
+    await call('dafeiyu_untangle_commit', { stuck: '游荡犹豫', action: '做资料分析', first_5m_step: '算第1题基期量', auto_blackout_min: 40 }, 37)
+    const pulledBlackout = await sync({})
+    assert.equal(pulledBlackout.commands.some((c) => c.type === 'hard_blackout' && c.payload.minutes === 45 && c.payload.allow_gemini === false), true)
+    assert.equal(pulledBlackout.commands.some((c) => c.type === 'untangle_commit' && c.payload.first_5m_step === '算第1题基期量'), true)
   } finally {
     pub.close()
     loc.close()

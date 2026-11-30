@@ -188,7 +188,7 @@ object ArbiterShadow {
     /** 常驻 Live 掉线超缓冲时在端侧立即武装 P2 GEMINI_LIVE_CELL 白名单，不等 60s 周期 /plan。 */
     fun armLocalLiveDropLock(allowPackages: Set<String>, why: String, unlockHow: String) {
         val cur = current
-        if (cur != null && cur.priority in setOf("P0", "P1", "P3")) return
+        if (cur != null && cur.priority in setOf("P0", "P1", "P1.1", "P3")) return
         current = ArbiterDecision(
             mode = ArbiterDecision.MODE_ALLOWLIST,
             allow = allowPackages,
@@ -199,6 +199,9 @@ object ArbiterShadow {
         )
         receivedAt = System.currentTimeMillis()
     }
+
+    fun isHardBlackout(d: ArbiterDecision?): Boolean =
+        d != null && (d.priority == "P1.1" || d.source == "HARD_BLACKOUT")
 
     /** 重连 Live 达标时毫秒级清除端侧武装的 P2 断线锁。 */
     fun clearLocalLiveDropLock() {
