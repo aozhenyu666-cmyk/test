@@ -291,6 +291,8 @@ export function createBridgeRuntime(deps) {
       v6: v6Snap,
       blackout: v6Snap?.blackout || null,
       chaos: v6Snap?.chaos || null,
+      warRoomSummary: v6Snap?.warRoomSummary || null,
+      archiveMemo: v6Snap?.archiveMemo || '',
       names: sisterNames(),
     }
   }
@@ -484,7 +486,7 @@ export function createBridgeRuntime(deps) {
     }
     if (cmd?.type === 'v6_op') {
       const action = String(p.action || '').trim()
-      if (!['nine_grid_roll', 'cadence_start', 'pool_ingest', 'blackout_start', 'untangle_commit'].includes(action)) {
+      if (!['nine_grid_roll', 'cadence_start', 'pool_ingest', 'blackout_start', 'untangle_commit', 'archive_export'].includes(action)) {
         return { ok: false, text: '手机拒绝了不在安全白名单内的 V6 指令：' + action }
       }
       if (typeof applyV6Op !== 'function') {

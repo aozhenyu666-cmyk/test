@@ -142,7 +142,7 @@ test('MCP：initialize / tools/list / 通知回 202；没同步过时 today 说�
     assert.equal((await rpc(http, tk, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202)
     const list = await (await rpc(http, tk, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json()
     const names = list.result.tools.map((t) => t.name)
-    assert.deepEqual(names, ['dafeiyu_today', 'dafeiyu_rules', 'dafeiyu_health', 'dafeiyu_week', 'dafeiyu_submit_week_review', 'dafeiyu_start_work', 'dafeiyu_spend_balance', 'dafeiyu_add_checkpoints', 'dafeiyu_submit_receipt', 'dafeiyu_review_due', 'dafeiyu_read_inbox', 'dafeiyu_push_cards', 'dafeiyu_import_questions', 'dafeiyu_propose_rule', 'dafeiyu_boss_brief', 'dafeiyu_issue_sprint_custody', 'dafeiyu_live_status', 'dafeiyu_live_relay', 'dafeiyu_blackout', 'dafeiyu_untangle_commit'])
+    assert.deepEqual(names, ['dafeiyu_today', 'dafeiyu_rules', 'dafeiyu_health', 'dafeiyu_week', 'dafeiyu_submit_week_review', 'dafeiyu_start_work', 'dafeiyu_spend_balance', 'dafeiyu_add_checkpoints', 'dafeiyu_submit_receipt', 'dafeiyu_review_due', 'dafeiyu_read_inbox', 'dafeiyu_push_cards', 'dafeiyu_import_questions', 'dafeiyu_propose_rule', 'dafeiyu_boss_brief', 'dafeiyu_issue_sprint_custody', 'dafeiyu_live_status', 'dafeiyu_live_relay', 'dafeiyu_blackout', 'dafeiyu_untangle_commit', 'dafeiyu_war_room', 'dafeiyu_archive_handoff'])
     assert.ok(!names.some((n) => /unlock|quota|waive|lower|delete/.test(n)), '没有放松类工具')
     assert.equal(list.result.tools[0].annotations.readOnlyHint, true)
     const today = await (await rpc(http, tk, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'dafeiyu_today', arguments: {} } })).json()
@@ -203,7 +203,7 @@ test('笔记库只读：能搜能读；日记 / 越界不读', async () => {
     const { access_token: tk } = await connect(http, store)
     const call = async (name, args) => (await (await rpc(http, tk, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } })).json()).result
     const list = await (await rpc(http, tk, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).json()
-    assert.equal(list.result.tools.length, 23)
+    assert.equal(list.result.tools.length, 25)
     assert.match((await call('dafeiyu_search_notes', { query: '增长率' })).content[0].text, /学习\/行测\.md/)
     assert.doesNotMatch((await call('dafeiyu_search_notes', { query: '不该被读到' })).content[0].text, /私事/)
     assert.match((await call('dafeiyu_read_note', { path: '学习/行测.md' })).content[0].text, /现期\/基期/)
@@ -722,6 +722,26 @@ test('dafeiyu_issue_sprint_custody 签发托管冲刺轨；dafeiyu_today 与 /br
     const pulledBlackout = await sync({})
     assert.equal(pulledBlackout.commands.some((c) => c.type === 'hard_blackout' && c.payload.minutes === 45 && c.payload.allow_gemini === false), true)
     assert.equal(pulledBlackout.commands.some((c) => c.type === 'untangle_commit' && c.payload.first_5m_step === '算第1题基期量'), true)
+
+    // dafeiyu_war_room 与 dafeiyu_archive_handoff 透传战略战局与长期档案
+    await sync({
+      snapshot: {
+        ...SNAP,
+        warRoomSummary: {
+          activeCampaignCount: 2,
+          campaigns: [{ id: 'c1', title: '省考冲刺战局', healthLabel: '推进中', doneSteps: 2, targetSteps: 5, progressPct: 40, spentMinutes: 120, intelCount: 3 }],
+          coldMetrics: { focusMinToday: 50, funMinToday: 15, focusMin7d: 320, funMin7d: 90, deliverRate7d: 80 },
+          blackoutWindows: ['09:00-11:30'],
+          alerts: ['主攻战线保持收敛'],
+        },
+        archiveMemo: '【大肥鱼长期档案交接 v1】\n[长期战局]\n- [long] 省考冲刺战局（2/5）',
+      },
+    })
+    const wrRes = (await call('dafeiyu_war_room', {}, 38)).result
+    assert.match(wrRes.content[0].text, /省考冲刺战局/)
+    assert.match(wrRes.content[0].text, /7日专注 320m/)
+    const archRes = (await call('dafeiyu_archive_handoff', {}, 39)).result
+    assert.match(archRes.content[0].text, /大肥鱼长期档案交接 v1/)
   } finally {
     pub.close()
     loc.close()

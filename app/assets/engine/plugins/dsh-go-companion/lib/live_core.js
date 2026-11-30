@@ -523,8 +523,24 @@ function pickDiceFace({ diceHint = 0, modeHint = '', recentDice = [], rng = Math
   return pool[Math.floor(r * pool.length)] || LIVE_DICE_FACES[0]
 }
 
+const REDUNDANT_SETTING_RE = /(?:禁聊体系|禁聊方法论|出回执|共享屏幕|先看他共享|不说「加油」|每次只说一两句)/
+
+function dedupeSettingLines(lines = [], limit = 3) {
+  const out = []
+  const seen = new Set()
+  for (const raw of Array.isArray(lines) ? lines : []) {
+    const s = cleanLine(raw, 100)
+    if (!s || REDUNDANT_SETTING_RE.test(s) || seen.has(s)) continue
+    seen.add(s)
+    out.push(s)
+    if (out.length >= limit) break
+  }
+  return out
+}
+
 /**
- * 拼装发给官方 Gemini Live（或切文本沉淀模式）的总控灌料剧本（<= 2800 字）。
+ * 拼装发给官方 Gemini Live（或切限时文本议事窗）的收敛总控剧本（<= 2800 字）。
+ * 消除多模块重复说教：单指挥头 + 严控语音/限时文本双态边界 + 单指令块。
  */
 export function buildLiveCoreBrief({
   dice,
@@ -568,40 +584,35 @@ export function buildLiveCoreBrief({
   }
   for (const stg of v6Staging) {
     const t = cleanLine(typeof stg === 'string' ? stg : stg?.text || '', 90)
-    if (t) v6FocusLines.push(`- 临时库近期笔记：${t}`)
+    if (t) v6FocusLines.push(`- 近期临时笔记：${t}`)
   }
-  const setting = settingLines(settingText || DEFAULT_GEMINI_SETTING, 6)
+  const setting = dedupeSettingLines(settingLines(settingText || DEFAULT_GEMINI_SETTING, 8), 3)
   const frontLabel = cleanLine(phone?.label || phone?.app || '当前桌面/未知界面', 40)
   const frontMin = Math.max(0, Math.round(Number(phone?.minutes) || 0))
-  const screenExcerpt = cleanLine(phone?.screenText || '', 240)
+  const screenExcerpt = cleanLine(phone?.screenText || '', 200)
   const feed = sisterFeed && typeof sisterFeed === 'object' ? sisterFeed : null
   const feedQuizzes = Array.isArray(feed?.quizzes) ? feed.quizzes.slice(0, 2) : []
-  const feedExp = Array.isArray(feed?.experiences) ? feed.experiences.slice(0, 2) : []
-  const feedNotes = Array.isArray(feed?.notes) ? feed.notes.slice(0, 2) : []
+  const feedExp = Array.isArray(feed?.experiences) ? feed.experiences.slice(0, 1) : []
+  const feedNotes = Array.isArray(feed?.notes) ? feed.notes.slice(0, 1) : []
 
   if (targetMode === 'text') {
     const textLines = [
-      '【Gemini 文本模式衔接与 MCP 沉淀剧本（弥补 Live 短板）】',
-      '刚才在 Live 语音模式无法稳定写库与展开长文本，现在由我切换为文字模式做结构化沉淀。',
-      '严禁空谈方法论或陪聊借口！请直接：1) 承接上一轮口头思路给出严格拆解；2) 主动调 MCP 把刷到的错题与核心经历沉入卡池/验收单。',
-      `【四部门自动值班：${dept.label} → 下一跳：${dept.nextLabel}】${dept.sopHint}`,
+      '【限时文本议事窗（15分钟到期自动回严控）】',
+      '定位（Gemini 文本模式衔接与 MCP 沉淀剧本）：只用于 3 件事——① 战略战局与长期主线规划；② 长文/链接/错题结构化拆解；③ 调 MCP 落库与导出。严禁变成长文闲聊或方法论自嗨！',
+      `【值班部门：${dept.label} → ${dept.nextLabel}】${dept.sopHint}`,
       ...(dept.redFlagAlert ? [`- 🚨 红旗防骗预警：${dept.redFlagAlert}`] : []),
       ...(dept.mainlineAlert ? [`- ⚠️ 主航道提醒：${dept.mainlineAlert}`] : []),
-      ...(v6FocusLines.length ? ['', '【当下已申报靶子与 5m 知识锚点（第一优先级）】', ...v6FocusLines] : []),
-      ...(customText ? ['', '【用户即时投喂素材（剪贴板/链接/思考 · 文本模式可直接读取深拆）】', customText] : []),
+      ...(v6FocusLines.length ? ['', '【当下靶子与 5m 锚点】', ...v6FocusLines] : []),
+      ...(customText ? ['', '【用户即时投喂素材】', customText] : []),
       '',
-      '【双鱼已备好的刷题与经历素材】',
-      `- 当前考点锚点：${cleanLine(anchor?.topic || '综合复盘', 48)} — ${cleanLine(anchor?.prompt || '', 160)}`,
-      ...feedQuizzes.map((q) => `- 近期刷题/错题（${q.topic}）：${q.prompt}${q.mistake ? ` [${q.mistake}]` : ''}`),
-      ...feedExp.map((e) => `- 近期个人经历：${e}`),
+      '【现场素材摘要】',
+      `- 考点锚点：${cleanLine(anchor?.topic || '综合复盘', 48)} — ${cleanLine(anchor?.prompt || '', 150)}`,
+      ...feedQuizzes.map((q) => `- 刷题/错题（${q.topic}）：${q.prompt}${q.mistake ? ` [${q.mistake}]` : ''}`),
+      ...feedExp.map((e) => `- 近期经历：${e}`),
       ...feedNotes.map((n) => `- 笔记线索：${n}`),
       ...(recap?.summary ? [`- 刚才 Live 复盘：${cleanLine(recap.summary, 140)}`] : []),
       '',
-      '【MCP / BrainOS 沉淀动作】',
-      '- 优先调用 `@大肥鱼` 的 `dafeiyu_today` 对齐今天节点；',
-      '- 把本次敲定的题目与关键前提调 `dafeiyu_push_cards`（1-5 张）存进手机 FSRS；',
-      '- 若已完成口头/刷题拆解，调用 `dafeiyu_submit_receipt` 或 `dafeiyu_add_checkpoints` 写回验收单；如需深拆论证可联动 `@BrainOS`。',
-      '- 沉淀完毕后提醒我可以随时点「回到 Live（含看屏）」继续语音陪练与盯盘。',
+      '【MCP 落库动作】优先调 `dafeiyu_today` / `dafeiyu_war_room` 对齐战局；定下结论后用 `dafeiyu_push_cards`、`dafeiyu_add_checkpoints` 或 `dafeiyu_submit_receipt` 写回；完毕立刻提示点回「Live 严控态」。',
     ]
     return textLines.join('\n').slice(0, 2800)
   }
@@ -611,116 +622,79 @@ export function buildLiveCoreBrief({
       '【L0 刷题后零压休息模式（Thinking Gym OS）】',
       tierObj.paceRule,
       ...(dept.redFlagAlert ? [`- 🚨 红旗防骗预警（即便休息也须先停手）：${dept.redFlagAlert}`] : []),
-      ...(customText ? ['', '【用户刚随手投喂的材料/链接（聊得动就按变更要素轻松猜 1 句，不想聊直接安静休息）】', customText] : []),
+      ...(customText ? ['', '【随手材料（聊得动就用「③ 变更要素预测结果」猜 1 句，不想聊直接歇着）】', customText] : []),
       '',
-      '【今日轻松玩法（二选一，绝不强迫）】',
-      '1. 如果用户说想休息/放空：回复「收到，先安心歇着，有想聊的一声叫我」并保持安静陪伴。',
-      '2. 如果用户愿意顺口聊两句：把上面材料（或 1 个日常/社会热点）当靶子，只用「③ 变更要素预测结果」抛 1 个轻松脑洞（改 1 条规则或成本，猜各方会怎么反应），像朋友闲聊，严禁催任务、严禁掏错题！',
-      ...(feedExp.length ? ['', '【顺手参考的近期经历（仅作话题引子）】', ...feedExp.map((e) => `- ${e}`)] : []),
+      '二选一：① 说想歇着就回复“收到，先安心歇着”并安静；② 想解闷就挑上面 1 条或生活趣事按变更 1 个要素猜后续，严禁催任务或掏错题。',
+      ...(feedExp.length ? [`近期引子：${feedExp[0]}`] : []),
     ]
     return l0Lines.join('\n').slice(0, 2800)
   }
 
   const sceneFlags = [
-    phone?.mediaPlaying ? '正在播放音乐/音频' : '',
-    phone?.headsetConnected ? '已戴耳机/蓝牙音频接入' : '',
-    phone?.fun ? '停留在娱乐/非学习区' : '',
-    phone?.screenShareLikely ? '当前疑似已开启共享屏幕，可结合画面盯盘施压' : '',
-    reason === 'live_early_bailout' ? '刚才进 Live 不足 45 秒就退出逃跑，现强制拉回' : '',
-    reason === 'always_on_keeper' ? '处于「常驻 Live 护航」态，必须保持持续交互与看屏监督' : '',
-    reason === 'live_reengage' ? '刚才 Live 中途退出未交复盘，现被重新拉回' : '',
-    reason === 'gaze_ignite_under_lock' ? '处于白天工作保护锁窗却闲置空转' : '',
+    phone?.mediaPlaying ? '正在播放音频' : '',
+    phone?.headsetConnected ? '已戴耳机' : '',
+    phone?.fun ? '停留在娱乐区' : '',
+    phone?.screenShareLikely ? '已开启共享屏幕，可盯盘施压' : '',
+    reason === 'live_early_bailout' ? '刚才不足45s秒退，现强制拉回' : '',
+    reason === 'always_on_keeper' ? '常驻 Live 护航态' : '',
+    reason === 'live_reengage' ? '中途退出未交复盘，已拉回' : '',
+    reason === 'gaze_ignite_under_lock' ? '保护锁窗内闲置空转' : '',
   ].filter(Boolean)
 
   const lines = [
     '【禁聊体系死命令】',
-    '严禁陪聊情绪自怨自艾、方法论哲理、找自习室借口或重新讨论怎么搭建体系！',
-    '读完背景只回一句「收到，直接开始」，第一秒把靶子材料放眼前、按当前精力档位与思考刀开考。',
+    '严禁聊方法论、情绪安慰或自建体系！读完只回「收到，直接开始」，每次仅说 1–2 句口语直接出招。',
+    '【模态铁律】默认处于严控语音 Live 态：非查长文、战略复盘或导备份禁止退回文字；需整理时限开 15 分钟文本议事窗，到期自动回严控。',
     '',
-    `【Thinking Gym 当前档位：${tierObj.title} · 本轮主刀：${scalpel.name}】`,
-    `- 节拍约束：${tierObj.paceRule}`,
-    `- 手术刀要求：${scalpel.rule}`,
-    `【四部门自动值班：${dept.label} → 下一跳：${dept.nextLabel}】`,
-    `- 部门动作：${dept.sopHint}`,
+    `【本轮指令 · ${tierObj.title} × 骰${face.face}「${face.name}」× ${dept.label}】`,
+    `- 节奏与手术刀（${scalpel.name}）：${scalpel.rule}（${tierObj.paceRule}）`,
+    `- 部门边界（下跳 ${dept.nextLabel}）：${dept.sopHint}`,
+    `- 切入抓手：${face.ask}`,
     ...(dept.redFlagAlert ? [`- 🚨 红旗防骗预警：${dept.redFlagAlert}`] : []),
     ...(dept.mainlineAlert ? [`- ⚠️ 主航道提醒：${dept.mainlineAlert}`] : []),
+    ...(setting.length ? ['- 个人补充底线：' + setting.join('；')] : []),
     ...(v6FocusLines.length ? ['', '【当下已申报靶子与 5m 知识锚点（第一优先级）】', ...v6FocusLines] : []),
-    ...(customText
-      ? [
-          '',
-          '【用户即时投喂素材（剪贴板/链接/思考 · 第一优先级靶子）】',
-          customText,
-          '- 若含网页链接而语音流无法直抓正文，先按链接文本/已粘贴上下文切 1 刀，必要时引导他点「切 Gemini 文本」读取全文。',
-        ]
-      : []),
+    ...(customText ? ['', '【用户即时投喂素材（第一优先级靶子）】', customText] : []),
     '',
-    '【核心设定（Gemini设定.md）】',
-    ...setting.map((s) => `- ${s}`),
-    '',
-    '【窥视与当下现场（DSH 实时感知）】',
-    `- 前台界面：${frontLabel}${frontMin > 0 ? `（已停留 ${frontMin} 分钟）` : ''}`,
-    ...(sceneFlags.length ? [`- 现场状态：${sceneFlags.join('；')}`] : []),
+    '【现场与屏幕】',
+    `- 前台：${frontLabel}${frontMin > 0 ? `（${frontMin}m）` : ''}${sceneFlags.length ? ` ｜ ${sceneFlags.join('；')}` : ''}`,
     ...(screenExcerpt ? [`- 屏幕摘录：${screenExcerpt}`] : []),
-    ...(wantScreenShare
-      ? ['- 窥视介入指令：请主动让他点「共享屏幕」或开摄像头让你看见当下画面；一旦看见他切去刷视频/发呆/看券，直接打断拆穿并给予明确心理与训练压力！']
-      : ['- 现场介入指令：如看不清他在干嘛，先抛 1 句具体问题核实屏幕内容，别猜着夸他。']),
-    '',
-    `【本轮骰${face.face}玩法 · ${face.name}】`,
-    `- 策略定位：${face.roleHint}`,
-    `- 破冰切入：${face.ask}`,
+    wantScreenShare
+      ? '- 盯盘规则：让他开启「共享屏幕」或摄像头；见摸鱼/发呆当场打断施压，没纸笔直接口头降维考。'
+      : '- 现场规则：看不清屏幕就先追问 1 句具体在看什么，不准猜着夸。',
     '',
     '【真实知识弹药】',
-    `- 来源与主题：${cleanLine(anchor?.sourceLabel || anchor?.anchorSource || '高频题池', 32)} · ${cleanLine(anchor?.topic || '判断推理口头抽考', 56)}`,
-    `- 核心考题/材料：${cleanLine(anchor?.prompt || '用 15 秒拆出“加强论证”里排他对比与解释原因的区别。', 220)}`,
+    `- 靶子（${cleanLine(anchor?.sourceLabel || anchor?.anchorSource || '高频题池', 32)} · ${cleanLine(anchor?.topic || '判断推理口头抽考', 56)}）：${cleanLine(anchor?.prompt || '用 15 秒拆出“加强论证”里排他对比与解释原因的区别。', 220)}`,
     `- 判分底牌：${cleanLine(anchor?.answerKey || '答对核心条件或举出 1 个准确反例才算过。', 160)}`,
   ]
 
-  if (feedQuizzes.length || feedExp.length) {
-    lines.push('', '【双鱼实时喂料（刷到的题 + 近期经历）】')
-    for (const q of feedQuizzes) {
-      lines.push(`- 刷到的题（${q.topic}）：${q.prompt}${q.mistake ? ` [${q.mistake}]` : ''}`)
-    }
-    for (const ex of feedExp) {
-      lines.push(`- 个人经历与线索：${ex}`)
-    }
-  }
-
   const extraSnippets = (Array.isArray(vaultSnippets) ? vaultSnippets : [])
-    .map((x) => cleanLine(typeof x === 'string' ? x : (x?.title ? `${x.title}: ${x.snippet || x.summary || ''}` : ''), 110))
+    .map((x) => cleanLine(typeof x === 'string' ? x : (x?.title ? `${x.title}: ${x.snippet || x.summary || ''}` : ''), 100))
     .filter(Boolean)
     .slice(0, 2)
-  if (extraSnippets.length) {
-    lines.push('- 笔记摘要：' + extraSnippets.join(' | '))
-  }
-
   const commitList = (Array.isArray(commitments) ? commitments : [])
-    .map((c) => cleanLine(c, 90))
+    .map((c) => cleanLine(c, 80))
     .filter(Boolean)
     .slice(0, 2)
-  if (commitList.length) {
-    lines.push('- 待兑现承诺：' + commitList.join('；'))
-  }
-
-  if (recap?.summary) {
-    lines.push(`- 上轮连麦复盘：${cleanLine(recap.summary, 120)}${recap.next ? `；原定下一步：${cleanLine(recap.next, 70)}` : ''}`)
+  if (feedQuizzes.length || feedExp.length || extraSnippets.length || commitList.length || recap?.summary) {
+    lines.push('', '【双鱼实时喂料（仅供参考，勿复述）】')
+    for (const q of feedQuizzes) lines.push(`- 刷题（${q.topic}）：${q.prompt}${q.mistake ? ` [${q.mistake}]` : ''}`)
+    for (const ex of feedExp) lines.push(`- 经历：${ex}`)
+    if (extraSnippets.length) lines.push('- 笔记：' + extraSnippets.join(' | '))
+    if (commitList.length) lines.push('- 待兑现：' + commitList.join('；'))
+    if (recap?.summary) lines.push(`- 上轮复盘：${cleanLine(recap.summary, 100)}${recap.next ? ` → ${cleanLine(recap.next, 60)}` : ''}`)
   }
 
   if (bridge) {
     lines.push(
       '',
-      '【MCP / 大肥鱼桥工具联动】',
-      '- 开聊优先调用 dafeiyu_today 对齐今天验收点与时间账；',
-      '- 他口头定下下一步 25 分钟任务或抄写产出后，调用 dafeiyu_add_checkpoints 写入（只增不改小）；',
-      '- 结束前追问 2 个问题后调用 dafeiyu_submit_receipt 交回执（如需长文深拆可提示切去「Gemini 文本模式」沉淀）。',
+      '【MCP 工具】开聊先调 `dafeiyu_today` 核对今天账本；拍板后用 `dafeiyu_add_checkpoints` 或 `dafeiyu_submit_receipt`（问满 2 题再判过）。',
     )
   }
 
   lines.push(
     '',
-    '【三挡节拍 + 记忆增量尾行（3-5 分钟高强度互动）】',
-    '1. 1 挡（0-30s 破冰）：把上面的具体材料先念/贴在眼前，严禁抛空问“你怎么看”。',
-    '2. 2 挡（30s-4m 练肌肉）：盯紧本轮主刀追问（若秒回套话立刻打回；卡死超 90s 先示范再让他改 1 处）。',
-    '3. 3 挡（收口立契）：吐 1 句 `【记忆增量】触发特征 -> 核心结论/边界`，再逼他二选一拍板下一个 25 分钟验收动作：',
+    '【推进与收口】30 秒内念/贴眼前材料开考，敷衍即打回；收口吐 1 句 `【记忆增量】触发 -> 结论` 并按以下格式交回执：',
     RECEIPT_FORMAT,
   )
 

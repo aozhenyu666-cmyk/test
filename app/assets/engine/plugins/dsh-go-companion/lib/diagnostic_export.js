@@ -248,3 +248,322 @@ export function buildDiagnosticExport({
     markdown,
   }
 }
+
+function clampArr(v, max) {
+  return Array.isArray(v) ? v.slice(0, max) : []
+}
+
+function normStrKey(s) {
+  return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+/**
+ * 汇总全量可迁移档案（防重装/更新丢失记录）：
+ * 包含三层战略主线、V6 知识海/碑铭/暂存/习惯/规则/错题队列、365天历史摘要与关键个人事实。
+ */
+export function buildPortableArchive({
+  now = Date.now(),
+  tz = DEFAULT_TZ,
+  horizons = null,
+  v6State = null,
+  historyStore = null,
+  covenant = null,
+  reviewState = null,
+  liveCoreState = null,
+  memoryFacts = [],
+  locksOverview = null,
+} = {}) {
+  const ts = num(now, Date.now())
+  const day = zoneYmd(ts, tz)
+  const longGoals = clampArr(horizons?.long, 24)
+  const mediumGoals = clampArr(horizons?.medium, 40)
+  const rawDays = historyStore?.days && typeof historyStore.days === 'object' ? historyStore.days : {}
+  const dayKeys = Object.keys(rawDays).sort().slice(-90)
+  const days = {}
+  let focusMin7d = 0
+  let funMin7d = 0
+  let passed7d = 0
+  let opened7d = 0
+  const recentKeys = new Set(dayKeys.slice(-7))
+  for (const k of dayKeys) {
+    const d = rawDays[k]
+    if (!d || typeof d !== 'object') continue
+    days[k] = d
+    if (recentKeys.has(k)) {
+      const bk = d.buckets || {}
+      focusMin7d += Math.max(0, num(bk.mainlineMin) + num(bk.videoStudyMin) + num(bk.geminiMin) + num(d.focusMinutes))
+      funMin7d += Math.max(0, num(bk.funMin) + num(d.funMinutes))
+      passed7d += Math.max(0, num(d.bouts?.passed ?? d.passed))
+      opened7d += Math.max(0, num(d.bouts?.opened ?? d.opened))
+    }
+  }
+  const factsClean = clampArr(memoryFacts, 80)
+    .map((f) => (typeof f === 'string'
+      ? { text: f.trim().slice(0, 220), kind: 'fact', pinned: 0 }
+      : {
+          text: String(f?.text || f?.fact || '').trim().slice(0, 220),
+          kind: String(f?.kind || 'fact').slice(0, 24),
+          pinned: f?.pinned ? 1 : 0,
+          tags: clampArr(f?.tags, 6),
+        }))
+    .filter((f) => f.text.length >= 2)
+
+  return {
+    format: 'dafeiyu_portable_archive',
+    version: 1,
+    exportedAt: ts,
+    day,
+    statsSummary: {
+      focusMin7d,
+      funMin7d,
+      passed7d,
+      opened7d,
+      deliverRate7d: opened7d > 0 ? Math.round((passed7d * 100) / opened7d) : 0,
+      lockPriority: String(locksOverview?.activeLock?.priority || 'P6'),
+    },
+    horizons: { long: longGoals, medium: mediumGoals },
+    v6: v6State && typeof v6State === 'object'
+      ? {
+          framework: v6State.framework || {},
+          pool: clampArr(v6State.pool, 160),
+          steles: clampArr(v6State.steles, 60),
+          stagingInbox: clampArr(v6State.stagingInbox, 80),
+          routines: clampArr(v6State.routines, 40),
+          rules: clampArr(v6State.rules, 40),
+          studyQueue: clampArr(v6State.studyQueue, 120),
+          misconceptions: clampArr(v6State.misconceptions, 40),
+        }
+      : {},
+    history: { v: 1, days },
+    covenant: covenant && typeof covenant === 'object' ? { rules: clampArr(covenant.rules, 40) } : null,
+    review: reviewState && typeof reviewState === 'object' ? { cards: clampArr(reviewState.cards, 120) } : null,
+    liveCore: liveCoreState && typeof liveCoreState === 'object'
+      ? { energyTier: liveCoreState.energyTier || 'L2', liveCheckMode: liveCoreState.liveCheckMode || 'any_live', alwaysOnLive: Boolean(liveCoreState.alwaysOnLive) }
+      : null,
+    memoryFacts: factsClean,
+  }
+}
+
+/**
+ * 编译可直接发给 Gemini 接续记忆、同时支持回导到新装 App 的结构化长期档案文本（<= 3200 字）。
+ */
+export function buildGeminiHandoffArchiveText(archive = {}) {
+  const a = archive && typeof archive === 'object' ? archive : {}
+  const st = a.statsSummary || {}
+  const fw = a.v6?.framework || {}
+  const goals = [...(a.horizons?.long || []), ...(a.horizons?.medium || [])]
+  const goalLines = goals.slice(0, 12).map((g) => {
+    const scope = g.horizon === 'long' ? 'long' : 'medium'
+    const nodes = Array.isArray(g.nodes) ? g.nodes.slice(0, 4).map((n) => `${n.title}(${n.status})`).join('、') : ''
+    return `- [${scope}] ${String(g.title || '').slice(0, 60)}（${num(g.doneSteps)}/${num(g.targetSteps, 1)}${g.due ? ` · 截止 ${g.due}` : ''}）${nodes ? `｜节点：${nodes}` : ''}`
+  })
+  const facts = clampArr(a.memoryFacts, 16).map((f) => `- ${String(f?.text || f || '').slice(0, 140)}`).filter((x) => x.length > 3)
+  const stg = clampArr(a.v6?.stagingInbox, 10).map((s) => `- ${String(s?.text || s || '').slice(0, 120)}`).filter((x) => x.length > 3)
+  const steles = clampArr(a.v6?.steles, 6).map((s) => `- 「${String(s?.title || '').slice(0, 48)}」${String(s?.body || '').slice(0, 90)}`).filter((x) => x.length > 5)
+
+  return [
+    '【大肥鱼长期档案交接 v1】',
+    `导出日期：${a.day || zoneYmd(Date.now())}（请记住或原样保存，后续可直接粘贴回大肥鱼恢复记录）`,
+    `[核心战绩] 近7天专注 ${num(st.focusMin7d)}m / 娱乐 ${num(st.funMin7d)}m / 完成局 ${num(st.passed7d)}/${num(st.opened7d)}（兑现率 ${num(st.deliverRate7d)}%）`,
+    `[硬治理底线] 禁机窗：${Array.isArray(fw.blackoutWindows) && fw.blackoutWindows.length ? fw.blackoutWindows.join(',') : '未设'}｜过量上限：连续 ${num(fw.overdoseContinuousMin, 25)}m / 今日 ${num(fw.overdoseDailyMin, 120)}m`,
+    '[长期战局]',
+    ...(goalLines.length ? goalLines : ['- 暂无已建主线目标']),
+    '[核心规律与个人底数]',
+    ...(facts.length ? facts : ['- 暂无历史个人事实']),
+    ...(steles.length ? ['[万世铭铁律]', ...steles] : []),
+    ...(stg.length ? ['[近期沉淀与卡点]', ...stg] : []),
+  ].join('\n').slice(0, 3200)
+}
+
+/**
+ * 解析 JSON 全量备份或【大肥鱼长期档案交接 v1】文本。
+ */
+export function parsePortableArchiveInput(rawText = '') {
+  const txt = String(rawText || '').trim()
+  if (!txt) return { ok: false, error: '导入内容为空' }
+
+  const jsonStart = txt.indexOf('{')
+  const jsonEnd = txt.lastIndexOf('}')
+  if (jsonStart >= 0 && jsonEnd > jsonStart) {
+    try {
+      const obj = JSON.parse(txt.slice(jsonStart, jsonEnd + 1))
+      if (obj && typeof obj === 'object' && (obj.format === 'dafeiyu_portable_archive' || obj.horizons || obj.v6 || obj.memoryFacts)) {
+        return { ok: true, mode: 'json', data: obj }
+      }
+    } catch {
+      // fall through to memo parser
+    }
+  }
+
+  if (/【\s*大肥鱼长期档案交接/.test(txt)) {
+    const longGoals = []
+    const mediumGoals = []
+    const memoryFacts = []
+    const stagingInbox = []
+    const frameworkPatch = {}
+    let section = ''
+    for (const rawLine of txt.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line) continue
+      if (line.startsWith('[长期战局]')) { section = 'goals'; continue }
+      if (line.startsWith('[核心规律与个人底数]')) { section = 'facts'; continue }
+      if (line.startsWith('[近期沉淀与卡点]')) { section = 'staging'; continue }
+      if (line.startsWith('[万世铭铁律]')) { section = 'steles'; continue }
+      if (line.startsWith('[硬治理底线]')) {
+        const bw = line.match(/禁机窗[：:]\s*([^｜|]+)/)
+        if (bw && bw[1] && !/未设/.test(bw[1])) {
+          frameworkPatch.blackoutWindows = bw[1].split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+        }
+        const oc = line.match(/连续\s*(\d+)m/)
+        const od = line.match(/今日\s*(\d+)m/)
+        if (oc) frameworkPatch.overdoseContinuousMin = Number(oc[1])
+        if (od) frameworkPatch.overdoseDailyMin = Number(od[1])
+        section = ''
+        continue
+      }
+      if (!line.startsWith('-')) continue
+      const body = line.replace(/^-\s*/, '').trim()
+      if (!body || /^暂无/.test(body)) continue
+      if (section === 'goals') {
+        const m = body.match(/^\[(long|medium)\]\s*([^（(|｜]+)/)
+        const horizon = m ? m[1] : 'long'
+        const title = (m ? m[2] : body).trim().slice(0, 80)
+        const progM = body.match(/（(\d+)\/(\d+)/)
+        const dueM = body.match(/截止\s*(\d{4}-\d{2}-\d{2})/)
+        const g = {
+          id: `imp-${horizon}-${longGoals.length + mediumGoals.length + 1}`,
+          horizon,
+          title,
+          doneSteps: progM ? Number(progM[1]) : 0,
+          targetSteps: progM ? Math.max(1, Number(progM[2])) : 5,
+          due: dueM ? dueM[1] : '',
+          status: 'active',
+        }
+        if (horizon === 'medium') mediumGoals.push(g)
+        else longGoals.push(g)
+      } else if (section === 'facts' || section === 'steles') {
+        memoryFacts.push({ text: body.slice(0, 200), kind: 'fact', pinned: section === 'steles' ? 1 : 0, tags: ['档案恢复'] })
+      } else if (section === 'staging') {
+        stagingInbox.push({ category: '档案恢复', kind: 'import', text: body.slice(0, 180), tags: ['档案恢复'] })
+      }
+    }
+    if (longGoals.length || mediumGoals.length || memoryFacts.length || stagingInbox.length || Object.keys(frameworkPatch).length) {
+      return {
+        ok: true,
+        mode: 'gemini_memo',
+        data: {
+          horizons: { long: longGoals, medium: mediumGoals },
+          v6: { framework: frameworkPatch, stagingInbox },
+          memoryFacts,
+        },
+      }
+    }
+  }
+
+  return { ok: false, error: '未识别到有效的大肥鱼 JSON 备份或【大肥鱼长期档案交接 v1】文本' }
+}
+
+/**
+ * 将解析后的备份无损去重合并进当前运行态，绝不粗暴覆盖新产生的记录。
+ */
+export function mergeArchiveIntoState({
+  currentHorizons = null,
+  currentV6 = null,
+  currentHistory = null,
+  parsedArchive = null,
+  now = Date.now(),
+} = {}) {
+  const src = parsedArchive?.data && typeof parsedArchive.data === 'object' ? parsedArchive.data : (parsedArchive || {})
+  const curH = {
+    long: Array.isArray(currentHorizons?.long) ? [...currentHorizons.long] : [],
+    medium: Array.isArray(currentHorizons?.medium) ? [...currentHorizons.medium] : [],
+  }
+  const mergeGoalList = (target, incoming, horizon) => {
+    const seenIds = new Set(target.map((x) => String(x?.id || '')))
+    const seenTitles = new Set(target.map((x) => normStrKey(x?.title)))
+    let added = 0
+    for (const g of Array.isArray(incoming) ? incoming : []) {
+      if (!g || !g.title) continue
+      const gid = String(g.id || `imp-${horizon}-${now}-${added}`)
+      const tkey = normStrKey(g.title)
+      if ((gid && seenIds.has(gid)) || (tkey && seenTitles.has(tkey))) continue
+      seenIds.add(gid)
+      seenTitles.add(tkey)
+      target.push({ ...g, id: gid, horizon })
+      added += 1
+    }
+    return added
+  }
+  const goalsAdded =
+    mergeGoalList(curH.long, src.horizons?.long, 'long') +
+    mergeGoalList(curH.medium, src.horizons?.medium, 'medium')
+
+  const curV = currentV6 && typeof currentV6 === 'object' ? { ...currentV6 } : {}
+  const srcV = src.v6 && typeof src.v6 === 'object' ? src.v6 : {}
+  if (srcV.framework && typeof srcV.framework === 'object') {
+    curV.framework = { ...(curV.framework || {}), ...srcV.framework }
+  }
+  const mergeByKey = (curArr, incArr, keyFn, limit) => {
+    const out = Array.isArray(curArr) ? [...curArr] : []
+    const seen = new Set(out.map((x) => normStrKey(keyFn(x))).filter(Boolean))
+    let added = 0
+    for (const item of Array.isArray(incArr) ? incArr : []) {
+      const k = normStrKey(keyFn(item))
+      if (!k || seen.has(k)) continue
+      seen.add(k)
+      out.push(item)
+      added += 1
+    }
+    return { items: out.slice(0, limit), added }
+  }
+  const poolM = mergeByKey(curV.pool, srcV.pool, (x) => x?.claim, 400)
+  const stelesM = mergeByKey(curV.steles, srcV.steles, (x) => x?.title, 80)
+  const stgM = mergeByKey(curV.stagingInbox, srcV.stagingInbox, (x) => x?.text, 120)
+  const rtnM = mergeByKey(curV.routines, srcV.routines, (x) => x?.title, 60)
+  const rulM = mergeByKey(curV.rules, srcV.rules, (x) => x?.name || x?.id, 40)
+  const sqM = mergeByKey(curV.studyQueue, srcV.studyQueue, (x) => x?.claim || x?.prompt, 240)
+  curV.pool = poolM.items
+  curV.steles = stelesM.items
+  curV.stagingInbox = stgM.items
+  curV.routines = rtnM.items
+  curV.rules = rulM.items
+  curV.studyQueue = sqM.items
+
+  const curDays = currentHistory?.days && typeof currentHistory.days === 'object' ? { ...currentHistory.days } : {}
+  const srcDays = src.history?.days && typeof src.history.days === 'object' ? src.history.days : {}
+  let daysAdded = 0
+  for (const [k, v] of Object.entries(srcDays)) {
+    if (!curDays[k] && v && typeof v === 'object') {
+      curDays[k] = { ...v, day: k }
+      daysAdded += 1
+    }
+  }
+  const nextHistory = { v: 1, days: curDays }
+
+  const memoryFacts = clampArr(src.memoryFacts, 80)
+    .map((f) => (typeof f === 'string'
+      ? { text: f.trim(), kind: 'fact', importance: 3, pinned: 0, tags: ['档案恢复'] }
+      : {
+          text: String(f?.text || '').trim(),
+          kind: String(f?.kind || 'fact'),
+          importance: Number(f?.importance) || 3,
+          pinned: f?.pinned ? 1 : 0,
+          tags: clampArr(f?.tags, 6),
+        }))
+    .filter((f) => f.text.length >= 2)
+
+  return {
+    horizons: curH,
+    v6: curV,
+    history: nextHistory,
+    memoryFacts,
+    counts: {
+      goalsAdded,
+      poolAdded: poolM.added,
+      stelesAdded: stelesM.added,
+      stagingAdded: stgM.added,
+      daysAdded,
+      factsAdded: memoryFacts.length,
+    },
+  }
+}

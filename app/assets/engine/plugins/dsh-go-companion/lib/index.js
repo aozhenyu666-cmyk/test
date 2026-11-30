@@ -204,7 +204,13 @@ import {
   markWorkStatus, migrateLegacyToWorkStore, mirrorWorkStoreToLegacy, normalizeWorkStore,
   removeWorkItem, replaceWorkSource, upsertWorkItem,
 } from './work_store.js'
-import { buildDiagnosticExport } from './diagnostic_export.js'
+import {
+  buildDiagnosticExport,
+  buildGeminiHandoffArchiveText,
+  buildPortableArchive,
+  mergeArchiveIntoState,
+  parsePortableArchiveInput,
+} from './diagnostic_export.js'
 import { countPerfunctoryStreak, distillPartnerMemory, pickDualTrackNextStep } from './partner_brain.js'
 
 /**
@@ -294,6 +300,9 @@ import {
   buildPlanModalitySpec as v6BuildPlanModalitySpec,
   buildUnifiedModeSummary as v6BuildUnifiedModeSummary,
   buildUntangleGeminiHandoff as v6BuildUntangleGeminiHandoff,
+  buildWarRoomGeminiBrief as v6BuildWarRoomGeminiBrief,
+  buildWarRoomObsidianCanvas as v6BuildWarRoomObsidianCanvas,
+  buildWarRoomSnapshot as v6BuildWarRoomSnapshot,
   compileUnifiedSchedule as v6CompileUnifiedSchedule,
   completeRoutine as v6CompleteRoutine,
   computePoolTelemetry as v6ComputePoolTelemetry,
@@ -7925,6 +7934,50 @@ export function apply(ctx) {
         lastUntangleAt: Number(st.lastUntangleAt) || 0,
         now: n,
       })
+      const wrSnap = v6BuildWarRoomSnapshot({
+        horizons: readState(stateFile('horizons.json'), null),
+        v6State: st,
+        historyStore: readState(stateFile('history-365.json'), null),
+        locksOverview: (() => { try { return buildLocksOverview(n, tz) } catch { return null } })(),
+        todayView: (() => { try { return v4Hub?.todayViewV4?.() } catch { return null } })(),
+        blackout,
+        chaos,
+        now: n,
+        tz,
+      })
+      const warRoomSummary = {
+        activeCampaignCount: wrSnap.wallGovernance?.activeCampaignCount || 0,
+        campaigns: (wrSnap.campaigns || []).slice(0, 4).map((c) => ({
+          id: c.id,
+          title: c.title,
+          horizon: c.horizon,
+          progressPct: c.progressPct,
+          doneSteps: c.doneSteps,
+          targetSteps: c.targetSteps,
+          spentMinutes: c.spentMinutes,
+          intelCount: c.intelCount,
+          health: c.health,
+          healthLabel: c.healthLabel,
+        })),
+        coldMetrics: {
+          focusMinToday: wrSnap.coldMetrics?.focusMinToday || 0,
+          funMinToday: wrSnap.coldMetrics?.funMinToday || 0,
+          focusMin7d: wrSnap.coldMetrics?.focusMin7d || 0,
+          funMin7d: wrSnap.coldMetrics?.funMin7d || 0,
+          deliverRate7d: wrSnap.coldMetrics?.deliverRate7d || 0,
+          lockHits7d: wrSnap.coldMetrics?.lockHits7d || 0,
+        },
+        alerts: wrSnap.wallGovernance?.alerts || [],
+        blackoutWindows: wrSnap.wallGovernance?.blackoutWindows || [],
+      }
+      const archiveMemo = buildGeminiHandoffArchiveText(buildPortableArchive({
+        now: n,
+        tz,
+        horizons: readState(stateFile('horizons.json'), null),
+        v6State: st,
+        historyStore: readState(stateFile('history-365.json'), null),
+        liveCoreState: lc,
+      })).slice(0, 1400)
       return {
         windowId: win.mode,
         windowLabel: win.label,
@@ -7935,6 +7988,8 @@ export function apply(ctx) {
         poolCount: Number(tel?.activeCount ?? tel?.active ?? 0) || 0,
         blackout,
         chaos,
+        warRoomSummary,
+        archiveMemo,
         lastRoll: rolledTile
           ? { title: String(rolledTile.title || ''), actionKind: String(rolledTile.actionKind || ''), diceLabel: `骰${face}` }
           : (face ? { title: String(cad?.target || ''), actionKind: 'cadence_5m', diceLabel: `骰${face}` } : null),
@@ -7942,7 +7997,7 @@ export function apply(ctx) {
     },
     applyV6Op: (payload) => {
       const action = String(payload?.action || '').trim()
-      if (!['nine_grid_roll', 'cadence_start', 'pool_ingest', 'blackout_start', 'untangle_commit'].includes(action)) {
+      if (!['nine_grid_roll', 'cadence_start', 'pool_ingest', 'blackout_start', 'untangle_commit', 'archive_export'].includes(action)) {
         return { v: 1, ok: false, error: 'disallowed-v6-op' }
       }
       return v6Route({ ...payload, action }, 'POST')
@@ -11979,6 +12034,156 @@ export function apply(ctx) {
         ...(blackout ? { blackout } : {}),
         archivedToInbox,
         telemetry: v6ComputePoolTelemetry(st.pool, now),
+      }
+    }
+
+    if (action === 'war_room' || action === 'war_room_export_canvas' || action === 'war_room_gemini_brief') {
+      const historyStore = readState(stateFile('history-365.json'), null)
+      const locksOv = (() => { try { return buildLocksOverview(now, tz) } catch { return null } })()
+      const todayView = (() => { try { return v4Hub?.todayViewV4?.() } catch { return null } })()
+      const blackoutNow = v6EvaluateHardBlackout(st.framework, {
+        minuteOfDay: mod,
+        now,
+        blackoutUntil: st.blackoutUntil,
+        blackoutAllowGeminiNow: st.blackoutAllowGeminiNow,
+        blackoutReason: st.blackoutReason,
+        emergencyActive: Boolean(emergencyPassView(now)),
+        geminiPackages: geminiPackages(),
+      })
+      const chaosNow = v6EvaluateChaosState({
+        phone: lastPhone,
+        hasTodayPlan: !planGateNow(now, tz),
+        runningBout: Boolean(runningBoutNow()),
+        liveOnlineNow: Boolean(lastPhone?.geminiVoiceActive || lastPhone?.liveSignals?.liveOnline),
+        perfunctoryStreak: countPerfunctoryStreak(readLedger(home(), 30), classifyReply),
+        blackoutActive: Boolean(blackoutNow.active),
+        emergencyActive: Boolean(emergencyPassView(now)),
+        nightLocked: Boolean(wallDecision(wallCfgNow(), now, tz).kind === 'night'),
+        energyTier: loadLiveCoreState()?.energyTier || 'L2',
+        lastUntangleAt: Number(st.lastUntangleAt) || 0,
+        now,
+      })
+      const warRoom = v6BuildWarRoomSnapshot({
+        horizons,
+        v6State: st,
+        historyStore,
+        locksOverview: locksOv,
+        todayView,
+        blackout: blackoutNow,
+        chaos: chaosNow,
+        now,
+        tz,
+      })
+      if (action === 'war_room_export_canvas') {
+        const out = v6BuildWarRoomObsidianCanvas(warRoom)
+        let savedToVault = false
+        let vaultPath = ''
+        try {
+          const kb = kbDir(notesDir(), home())
+          if (kb) {
+            vaultPath = join(kb, '战略战局沙盘.canvas')
+            mkdirSync(kb, { recursive: true })
+            writeFileSync(vaultPath, out.jsonText, 'utf8')
+            savedToVault = true
+          }
+        } catch {}
+        return { v: 1, ...out, savedToVault, path: vaultPath }
+      }
+      if (action === 'war_room_gemini_brief') {
+        const brief = v6BuildWarRoomGeminiBrief(warRoom)
+        return { v: 1, ...brief, warRoom }
+      }
+      return { v: 1, ok: true, warRoom }
+    }
+
+    if (action === 'archive_export') {
+      const memDb = openMemoryDb(memoryPath())
+      const memoryFacts = memDb ? backgroundFacts(loadCandidates(memDb, { sessionId: config.sessionId, now }), 80) : []
+      try { memDb?.close() } catch {}
+      const archive = buildPortableArchive({
+        now,
+        tz,
+        horizons,
+        v6State: st,
+        historyStore: readState(stateFile('history-365.json'), null),
+        covenant: (() => { try { return syncCovenantNow(now) } catch { return null } })(),
+        reviewState: readState(stateFile('review.json'), null),
+        liveCoreState: loadLiveCoreState(),
+        memoryFacts,
+        locksOverview: (() => { try { return buildLocksOverview(now, tz) } catch { return null } })(),
+      })
+      const jsonText = JSON.stringify(archive, null, 2)
+      const geminiMemo = buildGeminiHandoffArchiveText(archive)
+      let savedToVault = false
+      let jsonVaultPath = ''
+      let memoVaultPath = ''
+      try {
+        const kb = kbDir(notesDir(), home())
+        if (kb) {
+          mkdirSync(kb, { recursive: true })
+          jsonVaultPath = join(kb, '系统全量备份.json')
+          memoVaultPath = join(kb, '大肥鱼长期档案交接.md')
+          writeFileSync(jsonVaultPath, jsonText, 'utf8')
+          writeFileSync(memoVaultPath, geminiMemo + '\n', 'utf8')
+          savedToVault = true
+        }
+      } catch {}
+      record({ state: 'v6-archive-export', at: now, savedToVault, goals: archive.horizons.long.length + archive.horizons.medium.length })
+      return {
+        v: 1,
+        ok: true,
+        archive,
+        jsonText,
+        geminiMemo,
+        savedToVault,
+        jsonVaultPath,
+        memoVaultPath,
+        stats: archive.statsSummary,
+      }
+    }
+
+    if (action === 'archive_import') {
+      let rawText = String(b.text || b.raw || '').trim()
+      if (!rawText && b.fromVault === true) {
+        try {
+          const kb = kbDir(notesDir(), home())
+          if (kb) {
+            const fp = join(kb, '系统全量备份.json')
+            if (existsSync(fp)) rawText = readFileSync(fp, 'utf8')
+          }
+        } catch {}
+      }
+      const parsed = parsePortableArchiveInput(rawText)
+      if (!parsed.ok) return { v: 1, ok: false, error: parsed.error }
+      const currentHistory = readState(stateFile('history-365.json'), null)
+      const merged = mergeArchiveIntoState({
+        currentHorizons: horizons,
+        currentV6: st,
+        currentHistory,
+        parsedArchive: parsed,
+        now,
+      })
+      writeJson(stateFile('horizons.json'), merged.horizons)
+      Object.assign(st, merged.v6)
+      st.framework = v6NormalizeFramework(st.framework)
+      saveV6(st)
+      if (merged.counts.daysAdded > 0) {
+        writeJson(stateFile('history-365.json'), merged.history)
+      }
+      let dbImported = 0
+      if (merged.memoryFacts.length) {
+        try {
+          dbImported = insertFactsIntoMemoryDb(merged.memoryFacts, now)?.imported || 0
+        } catch {}
+      }
+      presetWatchUntil = now + 2 * 60_000
+      record({ state: 'v6-archive-import', at: now, mode: parsed.mode, ...merged.counts, dbImported })
+      return {
+        v: 1,
+        ok: true,
+        mode: parsed.mode,
+        counts: { ...merged.counts, factsAdded: dbImported || merged.counts.factsAdded },
+        message: `已无损合并恢复：主线 +${merged.counts.goalsAdded}，知识卡 +${merged.counts.poolAdded}，暂存 +${merged.counts.stagingAdded}，历史天 +${merged.counts.daysAdded}，事实 +${dbImported || merged.counts.factsAdded}`,
       }
     }
 

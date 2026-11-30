@@ -394,6 +394,20 @@ export function toolDefs({ vault = false } = {}) {
       },
       annotations: add,
     },
+    {
+      name: 'dafeiyu_war_room',
+      title: '看四层战略战局沙盘',
+      description: '只读获取手机端同步的四层战略战局：长期/中期战役进度与健康度（推进中/停滞/缺情报）、近7天冷数据战报、墙与禁机硬窗对齐预警。做长期规划/战略复盘时优先调用。',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: ro,
+    },
+    {
+      name: 'dafeiyu_archive_handoff',
+      title: '读取长期档案交接摘要',
+      description: '只读获取手机最新同步的长期档案备忘（核心战绩、长期战局、硬治理底线与个人规律），用于跨设备/新版本接续历史上下文，不丢过往记录。',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: ro,
+    },
   ]
   if (vault) {
     tools.push(
@@ -1031,6 +1045,31 @@ export async function callTool(ctx, name, args = {}) {
         auto_blackout_min: Math.max(0, Math.min(180, Math.round(Number(args.auto_blackout_min) || 0))),
         allow_gemini: args.allow_gemini !== undefined ? Boolean(args.allow_gemini) : true,
       }, '脱困动作回传')
+    }
+    case 'dafeiyu_war_room': {
+      const wr = snap?.warRoomSummary || snap?.v6?.warRoomSummary || null
+      if (!wr) return text('手机尚未同步最新战局摘要：请确保手机 DSH Go 运行并等待 20 秒同步（或先在手机「战局沙盘」页建一条战役）。')
+      const lines = [
+        '【四层战略战局沙盘摘要】',
+        `- 活跃战役：${wr.activeCampaignCount || 0} 条`,
+        `- 7天冷数据：今日专注 ${wr.coldMetrics?.focusMinToday || 0}m / 娱乐 ${wr.coldMetrics?.funMinToday || 0}m ｜ 7日专注 ${wr.coldMetrics?.focusMin7d || 0}m / 娱乐 ${wr.coldMetrics?.funMin7d || 0}m ｜ 交付率 ${wr.coldMetrics?.deliverRate7d || 0}%`,
+        `- 禁机硬窗：${Array.isArray(wr.blackoutWindows) && wr.blackoutWindows.length ? wr.blackoutWindows.join(', ') : '未配置'}`,
+      ]
+      if (Array.isArray(wr.campaigns) && wr.campaigns.length) {
+        lines.push('【战役列表】')
+        for (const c of wr.campaigns) {
+          lines.push(`- [${c.healthLabel || c.health}] ${c.title}（${c.doneSteps}/${c.targetSteps}=${c.progressPct}% · ${c.spentMinutes || 0}m · 情报${c.intelCount || 0}）`)
+        }
+      }
+      if (Array.isArray(wr.alerts) && wr.alerts.length) {
+        lines.push('【战略对齐预警】', ...wr.alerts.map((a) => `- ⚠️ ${a}`))
+      }
+      return text(lines.join('\n'), { structuredContent: { warRoomSummary: wr } })
+    }
+    case 'dafeiyu_archive_handoff': {
+      const memo = snap?.archiveMemo || snap?.v6?.archiveMemo || ''
+      if (!memo) return text('手机暂未上行长期档案交接文本，请在手机「治理与档案」页点一次导出或等待下次同步。')
+      return text(memo)
     }
     default:
       return null

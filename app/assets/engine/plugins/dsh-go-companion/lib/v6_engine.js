@@ -3624,3 +3624,337 @@ export function buildUntangleGeminiHandoff({
     prompt: lines.join('\n').slice(0, 1600),
   }
 }
+
+/**
+ * 战略战局沙盘快照（四层聚合）：
+ * 1. campaigns：长期/中期战役 + 节点链路 + 情报匹配度 + 健康状态诊断
+ * 2. intelFeed：收集到的情报/沉淀/脱困切片池
+ * 3. coldMetrics：今日与近 7 天真实冷数据（专注 vs 娱乐柱状数据、交付率、撞锁）
+ * 4. wallGovernance：墙与硬禁机战略对齐诊断
+ */
+export function buildWarRoomSnapshot({
+  horizons = null,
+  v6State = null,
+  historyStore = null,
+  locksOverview = null,
+  todayView = null,
+  blackout = null,
+  chaos = null,
+  now = Date.now(),
+  tz = 'Asia/Shanghai',
+} = {}) {
+  const fw = normalizeFramework(v6State?.framework || {})
+  const staging = Array.isArray(v6State?.stagingInbox) ? v6State.stagingInbox : []
+  const pool = Array.isArray(v6State?.pool) ? v6State.pool : []
+  const intelFeed = []
+  for (const s of staging.slice(0, 8)) {
+    if (!s?.text) continue
+    intelFeed.push({
+      id: cleanStr(s.id || `stg-${intelFeed.length}`, 64),
+      kind: cleanStr(s.kind || s.category || '情报', 24),
+      text: cleanStr(s.text, 160),
+      at: Number(s.at) || 0,
+      source: 'staging',
+    })
+  }
+  for (const c of pool.filter((x) => x && x.status !== 'archived' && x.claim && (x.source === 'gemini' || x.source === 'obsidian' || Number(x.weight) >= 1.35)).slice(0, 8)) {
+    if (intelFeed.length >= 12) break
+    intelFeed.push({
+      id: cleanStr(c.id || `pool-${intelFeed.length}`, 64),
+      kind: cleanStr(c.source || '沉淀', 24),
+      text: cleanStr(c.claim, 160),
+      at: Number(c.createdAt || c.lastShownAt) || 0,
+      source: 'pool',
+    })
+  }
+
+  const rawGoals = [...(Array.isArray(horizons?.long) ? horizons.long : []), ...(Array.isArray(horizons?.medium) ? horizons.medium : [])]
+    .filter((g) => g && g.status !== 'archived')
+    .slice(0, 16)
+
+  const campaigns = rawGoals.map((g) => {
+    const nodes = (Array.isArray(g.nodes) ? g.nodes : []).map((n) => ({
+      id: cleanStr(n.id, 48),
+      title: cleanStr(n.title, 80),
+      status: cleanStr(n.status || 'planned', 20),
+      targetDate: cleanStr(n.targetDate || '', 16),
+      deliverable: cleanStr(n.deliverable || '', 120),
+      spentMinutes: Math.max(0, Math.round(Number(n.spentMinutes) || 0)),
+    }))
+    const totalSteps = nodes.length || Math.max(1, Math.round(Number(g.targetSteps) || 5))
+    const doneSteps = nodes.length
+      ? nodes.filter((n) => n.status === 'passed').length
+      : Math.max(0, Math.min(totalSteps, Math.round(Number(g.doneSteps) || 0)))
+    const progressPct = Math.max(0, Math.min(100, Math.round((doneSteps * 100) / Math.max(1, totalSteps))))
+    const spentMinutes = nodes.reduce((s, n) => s + n.spentMinutes, 0)
+    const terms = extractTopicTerms(g.title, g.note).filter((t) => t.length >= 2)
+    const matchedIntel = intelFeed.filter((item) => terms.some((t) => item.text.toLowerCase().includes(t))).slice(0, 3)
+    const hasSlipped = nodes.some((n) => n.status === 'slipped')
+    let health = 'advancing'
+    let healthLabel = '推进中'
+    if (g.status === 'done' || progressPct >= 100) {
+      health = 'done'
+      healthLabel = '已完结'
+    } else if (hasSlipped || (doneSteps === 0 && nodes.length > 0 && spentMinutes === 0)) {
+      health = 'stalled'
+      healthLabel = '节点停滞'
+    } else if (matchedIntel.length === 0 && intelFeed.length > 0) {
+      health = 'missing_intel'
+      healthLabel = '缺情报采数'
+    }
+    return {
+      id: cleanStr(g.id, 48),
+      horizon: g.horizon === 'medium' ? 'medium' : 'long',
+      title: cleanStr(g.title, 80),
+      note: cleanStr(g.note || '', 160),
+      due: cleanStr(g.due || '', 16),
+      doneSteps,
+      targetSteps: totalSteps,
+      progressPct,
+      spentMinutes,
+      nodes,
+      intelCount: matchedIntel.length,
+      matchedIntel,
+      health,
+      healthLabel,
+    }
+  })
+
+  const rawDays = historyStore?.days && typeof historyStore.days === 'object' ? historyStore.days : {}
+  const dayKeys = Object.keys(rawDays).sort().slice(-7)
+  const dailyBars = dayKeys.map((k) => {
+    const d = rawDays[k] || {}
+    const bk = d.buckets || {}
+    const focusMin = Math.max(0, Math.round(
+      (Number(bk.mainlineMin) || 0) + (Number(bk.videoStudyMin) || 0) + (Number(bk.geminiMin) || 0) || (Number(d.focusMinutes) || 0),
+    ))
+    const funMin = Math.max(0, Math.round((Number(bk.funMin) || 0) || (Number(d.funMinutes) || 0)))
+    const passed = Math.max(0, Math.round(Number(d.bouts?.passed ?? d.passed) || 0))
+    const opened = Math.max(0, Math.round(Number(d.bouts?.opened ?? d.opened) || 0))
+    return { day: k, label: k.slice(5), focusMin, funMin, passed, opened }
+  })
+  const chartsToday = todayView?.charts?.buckets || {}
+  const focusMinToday = Math.max(
+    0,
+    Math.round((Number(chartsToday.mainlineMin) || 0) + (Number(chartsToday.videoStudyMin) || 0) + (Number(chartsToday.geminiMin) || 0) || (Number(todayView?.timeLedger?.focusMinutes) || 0)),
+  )
+  const funMinToday = Math.max(0, Math.round((Number(chartsToday.funMin) || 0) || (Number(todayView?.timeLedger?.funUsedToday) || 0)))
+  const focusMin7d = dailyBars.reduce((s, b) => s + b.focusMin, 0) || focusMinToday
+  const funMin7d = dailyBars.reduce((s, b) => s + b.funMin, 0) || funMinToday
+  const passedBouts7d = dailyBars.reduce((s, b) => s + b.passed, 0)
+  const openedBouts7d = dailyBars.reduce((s, b) => s + b.opened, 0)
+  const deliverRate7d = openedBouts7d > 0 ? Math.round((passedBouts7d * 100) / openedBouts7d) : 0
+  const lockHits7d = Array.isArray(locksOverview?.recentHits) ? locksOverview.recentHits.length : 0
+
+  const activeCampaignCount = campaigns.filter((c) => c.health !== 'done').length
+  const alerts = []
+  if (activeCampaignCount >= 4) {
+    alerts.push(`当前同时推进 ${activeCampaignCount} 条战役，战线过散会稀释工作记忆，建议冻结到 ≤2 条主攻线。`)
+  }
+  if (funMin7d > focusMin7d && !fw.blackoutWindows.length) {
+    alerts.push(`近 7 天娱乐 ${funMin7d}m 高于专注 ${focusMin7d}m，且未设固定禁机硬窗，建议加 09:00-11:30 考场硬窗。`)
+  }
+  if (campaigns.some((c) => c.health === 'missing_intel')) {
+    alerts.push('存在缺情报支撑的战役，优先做 15 分钟真实市场/真题采数再重仓投入。')
+  }
+  if (chaos?.chaotic && chaos?.summary) {
+    alerts.push(`实时乱态预警：${chaos.summary}`)
+  }
+
+  return {
+    generatedAt: now,
+    campaigns,
+    intelFeed,
+    coldMetrics: {
+      focusMinToday,
+      funMinToday,
+      focusMin7d,
+      funMin7d,
+      passedBouts7d,
+      openedBouts7d,
+      deliverRate7d,
+      lockHits7d,
+      blackoutActive: Boolean(blackout?.active),
+      blackoutRemainingMin: Number(blackout?.remainingMin) || 0,
+      dailyBars,
+    },
+    wallGovernance: {
+      winnerHand: cleanStr(locksOverview?.effectiveDecision?.label || locksOverview?.activeLock?.label || '正常自由/自主态', 48),
+      priority: cleanStr(locksOverview?.effectiveDecision?.priority || locksOverview?.activeLock?.priority || 'P6', 12),
+      blackoutWindows: fw.blackoutWindows,
+      blackoutAllowGemini: fw.blackoutAllowGemini,
+      overdoseContinuousMin: fw.overdoseContinuousMin,
+      overdoseDailyMin: fw.overdoseDailyMin,
+      activeCampaignCount,
+      alerts,
+    },
+  }
+}
+
+/**
+ * 导出标准 Obsidian JSON Canvas 1.0 可视化战略战局白板。
+ */
+export function buildWarRoomObsidianCanvas(warRoom = {}) {
+  const wr = warRoom && typeof warRoom === 'object' ? warRoom : {}
+  const cm = wr.coldMetrics || {}
+  const wg = wr.wallGovernance || {}
+  const campaigns = Array.isArray(wr.campaigns) ? wr.campaigns.slice(0, 6) : []
+  const intelFeed = Array.isArray(wr.intelFeed) ? wr.intelFeed.slice(0, 8) : []
+  const nodes = []
+  const edges = []
+
+  nodes.push({
+    id: 'war-metrics',
+    type: 'text',
+    x: 40,
+    y: 40,
+    width: 380,
+    height: 190,
+    color: '5',
+    text: [
+      '## 📊 7 天冷数据战报',
+      `- 今日：专注 ${cm.focusMinToday || 0}m ｜ 娱乐 ${cm.funMinToday || 0}m`,
+      `- 7 日：专注 ${cm.focusMin7d || 0}m ｜ 娱乐 ${cm.funMin7d || 0}m`,
+      `- 交付率：${cm.deliverRate7d || 0}%（${cm.passedBouts7d || 0}/${cm.openedBouts7d || 0} 局）`,
+      `- 撞锁：${cm.lockHits7d || 0} 次 ｜ 禁机中：${cm.blackoutActive ? `是(余${cm.blackoutRemainingMin || 0}m)` : '否'}`,
+    ].join('\n'),
+  })
+
+  nodes.push({
+    id: 'war-wall',
+    type: 'text',
+    x: 460,
+    y: 40,
+    width: 420,
+    height: 190,
+    color: '1',
+    text: [
+      '## 🛡️ 墙的战略对齐与硬治理',
+      `- 主发力手：${wg.winnerHand || '自主推进'} (${wg.priority || 'P6'})`,
+      `- 禁机硬窗：${Array.isArray(wg.blackoutWindows) && wg.blackoutWindows.length ? wg.blackoutWindows.join(', ') : '未设置'}`,
+      `- 过量熔断：连续 ${wg.overdoseContinuousMin || 25}m / 每日 ${wg.overdoseDailyMin || 120}m`,
+      ...(Array.isArray(wg.alerts) && wg.alerts.length ? wg.alerts.slice(0, 2).map((a) => `- ⚠️ ${a}`) : ['- 战略队列处于可控收敛态']),
+    ].join('\n'),
+  })
+
+  campaigns.forEach((c, idx) => {
+    const colX = 40 + idx * 320
+    const campId = `camp-${idx + 1}`
+    const color = c.health === 'done' ? '6' : (c.health === 'advancing' ? '4' : '3')
+    nodes.push({
+      id: campId,
+      type: 'text',
+      x: colX,
+      y: 290,
+      width: 280,
+      height: 170,
+      color,
+      text: [
+        `### 🎯 ${c.title}`,
+        `- 轨道：${c.horizon === 'long' ? '长期北极星' : '阶段战役'} · **${c.healthLabel}**`,
+        `- 进度：${c.doneSteps}/${c.targetSteps} (${c.progressPct}%) · 投入 ${c.spentMinutes}m`,
+        ...(c.due ? [`- 截止：${c.due}`] : []),
+        ...(c.note ? [`- 备注：${c.note.slice(0, 60)}`] : []),
+      ].join('\n'),
+    })
+    edges.push({
+      id: `e-wall-${campId}`,
+      fromNode: 'war-wall',
+      fromSide: 'bottom',
+      toNode: campId,
+      toSide: 'top',
+      label: c.healthLabel,
+    })
+
+    const nodeLines = (Array.isArray(c.nodes) ? c.nodes.slice(0, 5) : []).map((n) => {
+      const icon = n.status === 'passed' ? '✅' : (n.status === 'active' ? '🔵' : (n.status === 'slipped' ? '🔴' : '⚪'))
+      return `${icon} ${n.title}${n.spentMinutes ? ` (${n.spentMinutes}m)` : ''}`
+    })
+    const nCardId = `camp-nodes-${idx + 1}`
+    nodes.push({
+      id: nCardId,
+      type: 'text',
+      x: colX,
+      y: 510,
+      width: 280,
+      height: 170,
+      color: '2',
+      text: ['#### 里程碑链路', ...(nodeLines.length ? nodeLines : ['- 暂未拆出节点，先拆 1 个 5m 起手节点'])].join('\n'),
+    })
+    edges.push({
+      id: `e-${campId}-nodes`,
+      fromNode: campId,
+      fromSide: 'bottom',
+      toNode: nCardId,
+      toSide: 'top',
+    })
+  })
+
+  nodes.push({
+    id: 'war-intel',
+    type: 'text',
+    x: 40,
+    y: 740,
+    width: 640,
+    height: 200,
+    color: '3',
+    text: [
+      '## 🛰️ 情报收集与思维沉淀池',
+      ...(intelFeed.length ? intelFeed.slice(0, 6).map((x) => `- [${x.kind}] ${x.text}`) : ['- 暂无新收集情报']),
+    ].join('\n'),
+  })
+  if (campaigns.length) {
+    edges.push({
+      id: 'e-intel-camp1',
+      fromNode: 'war-intel',
+      fromSide: 'top',
+      toNode: 'camp-nodes-1',
+      toSide: 'bottom',
+      label: '情报喂养',
+    })
+  }
+
+  const canvas = { nodes, edges }
+  return {
+    ok: true,
+    canvas,
+    jsonText: JSON.stringify(canvas, null, 2),
+    nodeCount: nodes.length,
+    edgeCount: edges.length,
+  }
+}
+
+/**
+ * 编译带进 Gemini「限时文本议事窗」的战略战局复盘交接包（<= 1800 字）。
+ */
+export function buildWarRoomGeminiBrief(warRoom = {}) {
+  const wr = warRoom && typeof warRoom === 'object' ? warRoom : {}
+  const cm = wr.coldMetrics || {}
+  const wg = wr.wallGovernance || {}
+  const camps = Array.isArray(wr.campaigns) ? wr.campaigns : []
+  const intel = Array.isArray(wr.intelFeed) ? wr.intelFeed : []
+
+  const lines = [
+    '【战略战局复盘会（限时文本议事窗 · 仅谈战局与取舍，禁止空泛鼓励）】',
+    '角色：你是我的参谋长与冷血督导，用「外部基准率 + 反事实瓶颈隔离」帮我梳理长期战略、情报与墙的硬治理，只谈可验证决策。',
+    `- 冷数据底数：今日专注 ${cm.focusMinToday || 0}m / 娱乐 ${cm.funMinToday || 0}m ｜ 近 7 天专注 ${cm.focusMin7d || 0}m / 娱乐 ${cm.funMin7d || 0}m ｜ 交付率 ${cm.deliverRate7d || 0}%`,
+    `- 墙的对齐：主发力手 ${wg.winnerHand || '自由态'}(${wg.priority || 'P6'}) ｜ 禁机硬窗：${Array.isArray(wg.blackoutWindows) && wg.blackoutWindows.length ? wg.blackoutWindows.join(', ') : '未设'}`,
+    ...(Array.isArray(wg.alerts) && wg.alerts.length ? ['- 系统战略预警：' + wg.alerts.join('；')] : []),
+    '',
+    '【当前战局主线】',
+    ...(camps.length
+      ? camps.slice(0, 6).map((c) => `- [${c.healthLabel}] ${c.title}（${c.doneSteps}/${c.targetSteps}=${c.progressPct}%，已投 ${c.spentMinutes}m，情报 ${c.intelCount} 条）`)
+      : ['- 目前战局为空，需立刻建立 1 条核心北极星主线并拆出第 1 个可验证节点。']),
+    ...(intel.length ? ['', '【近期情报与沉淀】', ...intel.slice(0, 5).map((x) => `- [${x.kind}] ${x.text}`)] : []),
+    '',
+    '请直接逐条给出冷血裁决：',
+    '1) 战线取舍：哪条主线是低杠杆消耗，应该冻结/砍掉，只留哪 1–2 条主攻？',
+    '2) 情报采数：当前哪条核心假设缺少真实数据，给我 1 个 30 分钟最小现实采数实验？',
+    '3) 墙与节奏：禁机硬窗与下一步里程碑该怎么改（如已连桥可直接调 dafeiyu_blackout / dafeiyu_add_checkpoints）。',
+  ]
+  return {
+    ok: true,
+    topic: '战略战局复盘 · 限时文本议事窗',
+    prompt: lines.join('\n').slice(0, 1800),
+  }
+}

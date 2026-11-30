@@ -37,10 +37,11 @@ export function geminiBrief({ owner = '他', topic = '', minutes = 30, mode = 't
     '这次要做：' + (String(topic).trim() || '他手上最要紧的那件事') + '。',
     '方式：' + GEMINI_MODES[m],
   ]
-  // 2026-11-18 触发器：他自己的设定（笔记库 Gemini设定.md）+ 代码读得到的当下事实，放在最前面。
-  const set = settingLines(setting)
+  // 2026-11-18 触发器：他自己的设定（笔记库 Gemini设定.md），过滤与下方硬规则重复的条。
+  const redundantRe = /(?:禁聊方法论|禁聊体系|出回执|每次只说一两句|不说「加油」)/
+  const set = settingLines(setting).filter((l) => !redundantRe.test(l)).slice(0, 4)
   if (set.length) {
-    lines.push('你的设定（他写的，照做）：')
+    lines.push('补充设定：')
     for (const l of set) lines.push('- ' + l)
   }
   const ctx = (Array.isArray(context) ? context : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 8)
@@ -48,7 +49,7 @@ export function geminiBrief({ owner = '他', topic = '', minutes = 30, mode = 't
     lines.push('现在的情况（DSH 读到的事实）：')
     for (const l of ctx) lines.push('- ' + l.slice(0, 160))
   }
-  const facts = about.map((x) => String(x).trim()).filter(Boolean).slice(0, 8)
+  const facts = about.map((x) => String(x).trim()).filter(Boolean).slice(0, 6)
   if (facts.length) {
     lines.push('关于他（别复述，用上就行）：')
     for (const f of facts) lines.push('- ' + f.slice(0, 160))
@@ -59,23 +60,17 @@ export function geminiBrief({ owner = '他', topic = '', minutes = 30, mode = 't
   }
   if (gear) lines.push('他现在在忙：' + gear + '。')
   if (recap?.summary) lines.push('上次跟你连麦的复盘：' + String(recap.summary).slice(0, 200) + (recap.next ? '；说好的下一步：' + String(recap.next).slice(0, 120) : ''))
-  // 2026-11-20 Gemini 桥：他在 Gemini 里装了「大肥鱼」自定义应用，手机最近同步过——工具能用，就别靠口头回执。
   if (bridge) {
     lines.push(
-      '你连着「大肥鱼」应用（手机刚同步过）：',
-      '- 开聊先调 dafeiyu_today，看他今天的时间轴验收点和进度再说话。',
-      '- 他说定了要做什么、几点前交，用 dafeiyu_add_checkpoints 写进去（只能加，不能改小）。',
-      '- 结束时用 dafeiyu_submit_receipt 交回执：至少问 2 个问题、带上他的原话回答再判「过」；用了工具就不用再口头念回执格式。',
+      '大肥鱼桥已连：开聊先调 dafeiyu_today，拍板后调 dafeiyu_add_checkpoints，结束调 dafeiyu_submit_receipt（问满 2 题再判过）。',
     )
   }
   lines.push(
-    '规则：',
-    '- 每次只说一两句，口语，像连麦，不要长篇大论、不要列清单。',
-    '- 禁聊方法论/找地方/情绪/自律体系；遇没纸笔直接降维考口头判断推理、言语或申论立意，第一秒就从真题开考。',
-    '- 你来推进：他沉默、跑题、含糊（"差不多""应该吧"）就追问到具体，把他拉回主题。',
-    '- 他说想去玩、想休息、要走：先问为什么，理由站不住就不同意，告诉他还剩多少时间。',
-    '- 每过 10 分钟用一句"到现在为止：……"小结一次。',
-    '- 时间到、他说结束或说「出回执」时，按这个格式说一段（一项都别省，几点前要写具体钟点）：' + RECEIPT_FORMAT,
+    '硬规则：',
+    '- 默认严格语音 Live 态：每次只说 1–2 句口语；禁聊方法论/情绪/体系，没纸笔直接口头开考。',
+    '- 跑题、沉默或“差不多”立刻追问到具体；想休息/撤退先审理由，站不住直接否决。',
+    '- 非查长文/战略复盘不退回文字闲聊；每 10 分钟一句“到现在为止：……”小结。',
+    '- 结束或到点按格式交回执：' + RECEIPT_FORMAT,
   )
   return lines.join('\n').slice(0, bridge ? 3000 : 2600)
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -29,7 +30,6 @@ import 'locks_balance_page.dart';
 import 'plan_hub_page.dart';
 import 'plan_modality_page.dart';
 import 'records_page.dart';
-import 'strategy_horizons_page.dart';
 import 'usage_analytics_page.dart';
 import 'v6_command_page.dart';
 import 'wanshiming_page.dart';
@@ -41,6 +41,7 @@ import 'seal_page.dart';
 part 'bouts_workspace_hero.dart';
 part 'bouts_workspace_mainline.dart';
 part 'bouts_workspace_details.dart';
+part 'bouts_workspace_warroom.dart';
 
 enum _DetailTab { queue, protocols, clock }
 enum _HorizonTab { today, medium, long }
@@ -81,6 +82,8 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
   Map<String, dynamic>? _seals;
   Map<String, dynamic> _bouts = const {};
   Map<String, dynamic> _scheduler = const {};
+  Map<String, dynamic> _warRoom = const {};
+  int _workspaceTab = 0;
   List<Map<String, dynamic>> _clocks = const [];
   Timer? _poller;
 
@@ -96,7 +99,6 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
   };
   bool _allowDirty = false;
   bool _strictMode = true;
-  bool _showAllCapsules = false;
   _HorizonTab _horizonTab = _HorizonTab.today;
   final _goalCtrl = TextEditingController();
   final _horizonCtrl = TextEditingController();
@@ -235,6 +237,11 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     }).catchError((_) {}));
     unawaited(_channel.v6Op({'action': 'scheduler_overview'}).then((r) {
       if (mounted && r != null && r['ok'] == true) setState(() => _scheduler = r);
+    }).catchError((_) {}));
+    unawaited(_channel.v6Op({'action': 'war_room'}).then((r) {
+      if (mounted && r != null && r['ok'] == true && r['warRoom'] is Map) {
+        setState(() => _warRoom = Map<String, dynamic>.from(r['warRoom'] as Map));
+      }
     }).catchError((_) {}));
     final results = await Future.wait([
       _channel.todayStatus().catchError((_) => null),
@@ -1090,187 +1097,10 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  ActionChip(
-                    label: const Text('调度核'),
-                    onPressed: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.scheduler)),
-                  ),
-                  ActionChip(
-                    label: const Text('🔒 锁'),
-                    onPressed: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
-                  ),
-                  ActionChip(
-                    label: const Text('📝 题库'),
-                    onPressed: () => unawaited(BankManagerPage.open(context, channel: _channel)),
-                  ),
-                  ActionChip(
-                    label: const Text('🧠 复习'),
-                    onPressed: () => unawaited(V6CommandPage.open(context, channel: _channel, initialTab: V6CommandTab.poolAndBus)),
-                  ),
-                  ActionChip(
-                    label: const Text('🎙 Live'),
-                    onPressed: () => unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop)),
-                  ),
-                  ActionChip(
-                    label: const Text('📅 计划'),
-                    onPressed: () => unawaited(PlanModalityPage.open(context, channel: _channel, loopChannel: _loop)),
-                  ),
-                ],
-              ),
             ],
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildLiveKeeperEntryCard(DshColors colors) {
-    final lcRaw = _today['liveCore'];
-    final lc = lcRaw is Map ? Map<String, dynamic>.from(lcRaw) : const <String, dynamic>{};
-    final alwaysOn = lc['alwaysOnLive'] == true;
-    final phase = '${lc['phase'] ?? 'standby'}';
-    final earlyCount = (lc['earlyBailoutCount'] as num?)?.round() ?? 0;
-    final (tone, chipLabel) = switch ((phase, alwaysOn)) {
-      ('live_active', _) => (StatusTone.ok, 'Live 在线'),
-      ('text_mode', _) => (StatusTone.warn, '文本沉淀中'),
-      (_, true) => (StatusTone.ok, '常驻护航开启'),
-      _ => (StatusTone.idle, '待命可开启'),
-    };
-    final subtitle = alwaysOn
-        ? 'Live 语音/看屏严守拉回${earlyCount > 0 ? ' · 今日拦截秒退 $earlyCount 次' : ''} · 随时切文本调 MCP'
-        : '点进脑核调度台：开常驻 Live 看屏护航、双鱼喂料与文本一键互切';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: OverviewCard(
-        key: const ValueKey('today-live-keeper-card'),
-        leading: const OverviewGlyph(AppIcons.voice, tint: 3),
-        title: const Text('Live 脑核调度台'),
-        subtitle: Text(subtitle),
-        trailing: StatusChip(tone: tone, label: chipLabel),
-        onTap: () => unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop)),
-      ),
-    );
-  }
-
-  Widget _buildActionCapsules(DshColors colors) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TileGrid(
-          columns: 2,
-          spacing: 12,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          children: [
-            FeatureCard(
-              key: const ValueKey('today-capsule-plan'),
-              icon: AppIcons.planMode,
-              tint: 4,
-              badge: '三态',
-              title: '计划与托管',
-              subtitle: '准备 · 时间盒 · 托管冲刺',
-              onTap: () => unawaited(PlanModalityPage.open(context, channel: _channel, loopChannel: _loop)),
-            ),
-            FeatureCard(
-              key: const ValueKey('today-capsule-locks'),
-              icon: AppIcons.balance,
-              tint: 5,
-              badge: '6只手',
-              title: '锁与余额',
-              subtitle: '实时锁源 · 验收锁 · 余额',
-              onTap: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
-            ),
-            if (_showAllCapsules) ...[
-              FeatureCard(
-                key: const ValueKey('today-capsule-bank'),
-                icon: AppIcons.skill,
-                tint: 2,
-                badge: '10题5分',
-                title: '题库与复习',
-                subtitle: '刷题挣余额 · FSRS 复习',
-                onTap: () => unawaited(BankManagerPage.open(context, channel: _channel)),
-              ),
-              FeatureCard(
-                key: const ValueKey('today-capsule-analytics'),
-                icon: AppIcons.chart,
-                tint: 1,
-                badge: '趋势',
-                title: '统计与复盘',
-                subtitle: '24h 切片 · 90 天 · AI 总报',
-                onTap: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
-              ),
-              FeatureCard(
-                key: const ValueKey('today-capsule-bridge'),
-                icon: AppIcons.link,
-                tint: 3,
-                badge: 'MCP',
-                title: 'Gemini 桥',
-                subtitle: '一键配桥 · 4 场景直呼',
-                onTap: () => unawaited(
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => GeminiBridgePage(channel: _channel)),
-                  ),
-                ),
-              ),
-              FeatureCard(
-                key: const ValueKey('today-capsule-hub'),
-                icon: AppIcons.settings,
-                tint: 6,
-                badge: '四组',
-                title: '中枢设置',
-                subtitle: '两条鱼 · 锁规则 · 数据 · 诊断',
-                onTap: () => unawaited(CompanionHubPage.open(context, channel: _channel)),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 10),
-        Padding(
-          key: const ValueKey('today-secondary-strip'),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ActionChip(
-                key: const ValueKey('today-capsule-dice'),
-                avatar: const Icon(AppIcons.overlayBall, size: 15),
-                label: const Text('🎲 零决策随机一局'),
-                onPressed: _busy ? null : () => unawaited(_rollDice()),
-              ),
-              ActionChip(
-                key: const ValueKey('today-capsule-atlas'),
-                avatar: const Icon(AppIcons.diagram, size: 15),
-                label: const Text('图谱 · Live · 5m严锁'),
-                onPressed: () => unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop)),
-              ),
-              ActionChip(
-                key: const ValueKey('today-toggle-more-capsules'),
-                avatar: Icon(_showAllCapsules ? AppIcons.close : AppIcons.more, size: 15),
-                label: Text(_showAllCapsules ? '收起工具' : '展开更多工具 (4)'),
-                onPressed: () => setState(() => _showAllCapsules = !_showAllCapsules),
-              ),
-              if (_showAllCapsules) ...[
-                ActionChip(
-                  key: const ValueKey('today-capsule-records'),
-                  avatar: const Icon(AppIcons.history, size: 15),
-                  label: const Text('执行记录'),
-                  onPressed: () => unawaited(RecordsPage.open(context)),
-                ),
-                ActionChip(
-                  key: const ValueKey('today-capsule-strategy'),
-                  avatar: const Icon(AppIcons.planMode, size: 15),
-                  label: const Text('三层战略'),
-                  onPressed: () => unawaited(StrategyHorizonsPage.open(context, channel: _channel)),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
     );
   }
 
@@ -1366,16 +1196,32 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
 
     final sections = <Widget>[
       if (bannerWidget != null) inset(bannerWidget),
-      LockReadinessCard(channel: _channel),
-      inset(TaskCardPanel(channel: _channel)),
+      inset(
+        SegmentedPill<int>(
+          key: const ValueKey('today-workspace-tabs'),
+          segments: const [
+            PillSegment(0, '此刻执行'),
+            PillSegment(1, '战局沙盘'),
+            PillSegment(2, '治理与档案'),
+          ],
+          selected: _workspaceTab,
+          onChanged: (v) => setState(() => _workspaceTab = v),
+        ),
+        bottom: 12,
+      ),
       if (_loading)
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 40),
           child: Center(child: CircularProgressIndicator()),
         )
+      else if (_workspaceTab == 1)
+        _buildWarRoomTab(colors)
+      else if (_workspaceTab == 2)
+        _buildGovernanceArchiveTab(colors)
       else ...[
+        LockReadinessCard(channel: _channel),
+        inset(TaskCardPanel(channel: _channel)),
         inset(_buildSchedulerCockpitCard(colors)),
-        inset(_buildLiveKeeperEntryCard(colors)),
         inset(_buildFocusHeroCard(colors), bottom: 16),
         ?_buildActiveContractCard(colors),
         TodayUsageCard(
@@ -1385,11 +1231,6 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
           onTap: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
         ),
         _buildMainlineCard(colors),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
-          child: Semantics(header: true, child: Text('工具与后台', style: groupTitleStyle(context))),
-        ),
-        _buildActionCapsules(colors),
         const SizedBox(height: 16),
       ],
     ];

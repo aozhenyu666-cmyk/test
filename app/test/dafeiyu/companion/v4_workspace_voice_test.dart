@@ -164,11 +164,6 @@ void main() {
     expect(find.text('此刻焦距 · 进行中'), findsOneWidget);
     expect(find.text('推进 v4.1 收尾'), findsOneWidget);
     expect(find.text('严格锁'), findsOneWidget);
-    expect(find.byKey(const ValueKey('today-capsule-dice')), findsOneWidget);
-    await tester.ensureVisible(find.byKey(const ValueKey('today-toggle-more-capsules')));
-    await tester.tap(find.byKey(const ValueKey('today-toggle-more-capsules')));
-    await settlePhone(tester);
-    expect(find.text('执行记录'), findsOneWidget);
 
     // 调整运行中白名单并点确认按钮，确认命令可靠发出
     await tester.tap(find.text('调整白名单'));
@@ -179,6 +174,13 @@ void main() {
     await settlePhone(tester);
     expect(ch.boutCommands.last['action'], 'allow');
     expect((ch.boutCommands.last['allow'] as List), containsAll(['md.obsidian', 'org.mozilla.firefox']));
+
+    // 切到「治理与档案」验证零决策随机一局与执行记录入口
+    await tester.tap(find.text('治理与档案'));
+    await settlePhone(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('today-capsule-dice')));
+    expect(find.byKey(const ValueKey('today-capsule-dice')), findsOneWidget);
+    expect(find.text('执行记录'), findsOneWidget);
 
     // 进入二级「更多工具 -> 系统明细」验证原工程能力完整保留
     await tester.tap(find.byKey(const ValueKey('today-more-tools-btn')));
