@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildLiveCoreBrief, LIVE_DICE_FACES } from '../lib/live_core.js'
+import { buildLiveCoreBrief, evaluateLiveCore, LIVE_DICE_FACES, updateLiveTextQuota } from '../lib/live_core.js'
 import { geminiBrief } from '../lib/gemini.js'
 import {
   buildGeminiHandoffArchiveText,
@@ -153,4 +153,63 @@ test('战略战局可视化：4层战局诊断 + Obsidian Canvas 1.0 + 战略复
   const brief = buildWarRoomGeminiBrief(wr)
   assert.match(brief.prompt, /战略战局复盘会/)
   assert.match(brief.prompt, /资料分析提速战局/)
+})
+
+test('Live-Earned 文字额度：Live 实名 3:1 挣普通文字时间，静音挂机不计入，扣光后强退回 Live', () => {
+  const t0 = Date.UTC(2026, 10, 30, 8, 0, 0)
+  // 1. Live 真沟通 90 秒 -> 3:1 兑换 30 秒文字额度；第 2 轮加 90 秒 -> 累计 180 秒 Live = 60 秒文字额度
+  const q1 = updateLiveTextQuota(
+    { textQuotaFromLive: true, liveTextRatio: 3, liveQuotaDay: '2026-11-30', lastQuotaTickAt: t0 },
+    { now: t0 + 90_000, day: '2026-11-30', liveOnlineNow: true, liveMutedOrIdleSuspect: false },
+  )
+  assert.equal(q1.liveEarnedSecToday, 90)
+  assert.equal(q1.liveTextRemainingSec, 30)
+
+  // 静音/挂机假在线：Live 秒数完全不涨
+  const mutedTick = updateLiveTextQuota(
+    { textQuotaFromLive: true, liveTextRatio: 3, ...q1 },
+    { now: t0 + 180_000, day: '2026-11-30', liveOnlineNow: true, liveMutedOrIdleSuspect: true },
+  )
+  assert.equal(mutedTick.liveEarnedSecToday, 90)
+
+  const q2 = updateLiveTextQuota(
+    { textQuotaFromLive: true, liveTextRatio: 3, ...mutedTick },
+    { now: t0 + 270_000, day: '2026-11-30', liveOnlineNow: true, liveMutedOrIdleSuspect: false },
+  )
+  assert.equal(q2.liveEarnedSecToday, 180)
+  assert.equal(q2.liveTextRemainingSec, 60)
+
+  // 2. 切入 Gemini 普通文字页消耗 60 秒 -> 额度归零，quotaExhausted=true 且 evaluateLiveCore 立刻撤销 textGraceUntil
+  const spent = updateLiveTextQuota(
+    { textQuotaFromLive: true, liveTextRatio: 3, ...q2, textGraceUntil: t0 + 600_000 },
+    { now: t0 + 330_000, day: '2026-11-30', liveOnlineNow: false, inGeminiTextNow: true, textGraceActive: true },
+  )
+  assert.equal(spent.liveTextRemainingSec, 0)
+  assert.equal(spent.quotaExhausted, true)
+
+  const evicted = evaluateLiveCore({
+    now: t0 + 330_000,
+    inGemini: true,
+    phone: { app: 'com.google.android.apps.bard', screenOn: true, geminiVoiceActive: false },
+    state: {
+      enabled: true,
+      alwaysOnLive: true,
+      keeperStrict: true,
+      preferredMode: 'text',
+      textGraceUntil: t0 + 600_000,
+      textQuotaFromLive: true,
+      liveTextRatio: 3,
+      ...q2,
+    },
+  })
+  assert.equal(evicted.nextState.textGraceUntil, 0)
+  assert.equal(evicted.nextState.preferredMode, 'live')
+
+  // 3. 跨日自动清零
+  const nextDay = updateLiveTextQuota(
+    { textQuotaFromLive: true, liveTextRatio: 3, ...q2 },
+    { now: t0 + 24 * 3600_000, day: '2026-12-01', liveOnlineNow: false },
+  )
+  assert.equal(nextDay.liveEarnedSecToday, 0)
+  assert.equal(nextDay.liveTextRemainingSec, 0)
 })

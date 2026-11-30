@@ -307,6 +307,16 @@ class InterceptPageActivity : Activity() {
     private var currentQuestionKind: String = "mcq"
     private var quizBusy = false
     private var pendingQuizAdvance: Runnable? = null
+    private var liveAutoReturnSecLeft = 3
+    private var liveAutoReturnPaused = false
+    private var liveCountdownLabel: TextView? = null
+    private var liveCountdownToggleBtn: Button? = null
+    private var liveAutoReturnTick: Runnable? = null
+
+    private fun cancelLiveAutoReturn() {
+        liveAutoReturnTick?.let { main.removeCallbacks(it) }
+        liveAutoReturnTick = null
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -434,6 +444,7 @@ class InterceptPageActivity : Activity() {
     override fun onDestroy() {
         main.removeCallbacks(proof)
         main.removeCallbacks(tick)
+        cancelLiveAutoReturn()
         pendingQuizAdvance?.let { main.removeCallbacks(it) }
         pendingQuizAdvance = null
         if (onScreenId == eventId) onScreenId = null
@@ -501,11 +512,15 @@ class InterceptPageActivity : Activity() {
     }
 
     private fun releaseAfterV6Pass(reasonTag: String, openLiveRoll: Boolean = false) {
+        cancelLiveAutoReturn()
         val id = eventId
         if (id != null && !reported) {
             reported = true
             main.removeCallbacks(proof)
             InterceptRuntime.onDismissed(id, reasonTag)
+        }
+        if (openLiveRoll) {
+            ProactiveRuntime.markLiveConnecting(20_000L)
         }
         if (!isFinishing) finish()
         if (openLiveRoll) {
@@ -1594,8 +1609,9 @@ class InterceptPageActivity : Activity() {
         val ctx = this
         val freshArbiter = ArbiterShadow.currentFresh()
         val isHardBlackout = HardBlackoutUiPolicy.shouldHideBypassControls(freshArbiter?.priority, freshArbiter?.source)
+        val isLiveCellLock = !isHardBlackout && (freshArbiter?.priority == "P2" || freshArbiter?.source == "GEMINI_LIVE_CELL")
         val allowGeminiOnBlackout = isHardBlackout && HardBlackoutUiPolicy.allowGeminiShortcut(freshArbiter?.allow)
-        val isStrict = lockMode == InterceptRules.MODE_STRICT || isHardBlackout
+        val isStrict = lockMode == InterceptRules.MODE_STRICT || isHardBlackout || isLiveCellLock
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(18))
@@ -1610,14 +1626,22 @@ class InterceptPageActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, 0, 0, dp(8))
                 addView(TextView(ctx).apply {
-                    text = if (isHardBlackout) "DSH Go · 强制禁机护栏" else "DSH Go · 专注锁屏舱"
+                    text = when {
+                        isHardBlackout -> "DSH Go · 强制禁机护栏"
+                        isLiveCellLock -> "🎙️ 常态 Gemini Live 强制拉回"
+                        else -> "DSH Go · 专注锁屏舱"
+                    }
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     setTextColor(palette.accent)
                     setTypeface(typeface, Typeface.BOLD)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 addView(TextView(ctx).apply {
-                    text = if (isHardBlackout) "绝对禁机 P1.1" else modeChipText()
+                    text = when {
+                        isHardBlackout -> "绝对禁机 P1.1"
+                        isLiveCellLock -> "Live 强制在麦 P2"
+                        else -> modeChipText()
+                    }
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                     setTextColor(if (isStrict) palette.onAccent else palette.onTonal)
                     setTypeface(typeface, Typeface.BOLD)
@@ -1653,6 +1677,8 @@ class InterceptPageActivity : Activity() {
             addView(TextView(ctx).apply {
                 text = if (isHardBlackout) {
                     "当前处于强制禁机时段：不做反复判断，请放下手机专注现实。不开放刷题/花余额/缓冲绕过，仅保留 P0 紧急安全底线。"
+                } else if (isLiveCellLock) {
+                    "常态 Gemini Live 监督中：未开 Live 或退回普通文字页都必须强制切回；普通文字对话时长只能靠连麦 Live 3:1 挣取。"
                 } else if (isStrict) {
                     "当前契约正在严格保护期：下面列出了此刻可用正事 App；若真有急事或需要临时放松，可刷导入题库或长按紧急退出回 DSH。"
                 } else {
@@ -1729,12 +1755,96 @@ class InterceptPageActivity : Activity() {
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(10)
                 })
-            } else if (freshArbiter?.priority == "P2" || freshArbiter?.source == "GEMINI_LIVE_CELL") {
-                addView(pillButton("🎙️ 立刻回到 Gemini Live（语音/看屏）", primary = true) {
-                    releaseAfterV6Pass("p2_return_live", openLiveRoll = true)
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+            } else if (isLiveCellLock) {
+                val quota = ProactiveRuntime.liveQuotaStatus()
+                cancelLiveAutoReturn()
+                liveAutoReturnSecLeft = 3
+                liveAutoReturnPaused = false
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), dp(14), dp(14), dp(14))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(palette.pressed)
+                        setStroke(dp(1).coerceAtLeast(1), palette.accent)
+                    }
+                    addView(TextView(ctx).apply {
+                        text = "今日有效 Live ${quota.earnedLiveMinToday}m ｜ 普通文字余额 ${quota.remainingTextMin}m（${quota.ratio}:1 兑换）"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(palette.ink)
+                        setPadding(0, 0, 0, dp(6))
+                    })
+                    addView(TextView(ctx).apply {
+                        liveCountdownLabel = this
+                        text = "⏱️ ${liveAutoReturnSecLeft} 秒后自动强制切回 Gemini Live…"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTextColor(palette.accent)
+                        setPadding(0, 0, 0, dp(10))
+                    })
+                    addView(pillButton("🎙️ 立即进入 Gemini Live（语音/看屏）", primary = true) {
+                        releaseAfterV6Pass("p2_return_live", openLiveRoll = true)
+                    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                        bottomMargin = dp(8)
+                    })
+                    addView(LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        addView(pillButton("暂停自动跳转", secondary = true, weight = 1f) {
+                            liveAutoReturnPaused = !liveAutoReturnPaused
+                            if (liveAutoReturnPaused) {
+                                cancelLiveAutoReturn()
+                                liveCountdownLabel?.text = "已暂停自动跳转，请点击上方进入 Gemini Live"
+                                liveCountdownToggleBtn?.text = "恢复 3s 跳转"
+                            } else {
+                                liveAutoReturnSecLeft = 3
+                                liveCountdownLabel?.text = "⏱️ 3 秒后自动强制切回 Gemini Live…"
+                                liveCountdownToggleBtn?.text = "暂停自动跳转"
+                                liveAutoReturnTick?.let { main.postDelayed(it, 1_000L) }
+                            }
+                        }.also { liveCountdownToggleBtn = it }, LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                            if (quota.remainingTextSec >= 60) marginEnd = dp(6)
+                        })
+                        if (quota.remainingTextSec >= 60) {
+                            addView(pillButton("💬 用余额进文字 (${quota.remainingTextMin}m)", secondary = true, weight = 1.2f) {
+                                cancelLiveAutoReturn()
+                                ProactiveRuntime.switchLiveMode(
+                                    mode = "text",
+                                    minutes = quota.remainingTextMin.coerceIn(1, 15),
+                                    useEarnedQuota = true,
+                                ) { ok, _ ->
+                                    if (ok) {
+                                        main.post { releaseAfterV6Pass("p2_use_earned_text", openLiveRoll = false) }
+                                    }
+                                }
+                            }, LinearLayout.LayoutParams(0, dp(42), 1.2f))
+                        }
+                    })
+                    if (quota.remainingTextSec < 60) {
+                        addView(TextView(ctx).apply {
+                            text = "普通对话余额不足 1 分钟（当前 ${quota.remainingTextSec}s）：有效连麦 Live 每 3 分钟挣 1 分钟文字对话。"
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                            setTextColor(palette.muted)
+                            setPadding(0, dp(6), 0, 0)
+                        })
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(10)
                 })
+                val tickReturn = object : Runnable {
+                    override fun run() {
+                        if (isFinishing || reported || liveAutoReturnPaused) return
+                        liveAutoReturnSecLeft -= 1
+                        if (liveAutoReturnSecLeft <= 0) {
+                            liveCountdownLabel?.text = "正在强制切回 Gemini Live…"
+                            releaseAfterV6Pass("p2_auto_return_live", openLiveRoll = true)
+                            return
+                        }
+                        liveCountdownLabel?.text = "⏱️ ${liveAutoReturnSecLeft} 秒后自动强制切回 Gemini Live…"
+                        main.postDelayed(this, 1_000L)
+                    }
+                }
+                liveAutoReturnTick = tickReturn
+                main.postDelayed(tickReturn, 1_000L)
             } else if (freshArbiter?.priority == "P3") {
                 addView(LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1834,6 +1944,7 @@ class InterceptPageActivity : Activity() {
                 bottomMargin = dp(10)
             })
 
+            if (!isLiveCellLock) {
             // 1.5 娱乐限制：刷题挣余额 / 花余额放行指引 + 局内切出缓冲（1.3, 4.8, 4.13）
             val isLegacyNeedPass = ArbiterShadow.isNeedPass(ctx, packageName)
             val canBoutBuffer = ProactiveRuntime.canOfferBoutBuffer(lockMode)
@@ -1927,11 +2038,13 @@ class InterceptPageActivity : Activity() {
             addView(qCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
             })
+            } // end !isLiveCellLock
             } // end !isHardBlackout
 
             main.removeCallbacks(tick)
             main.postDelayed(tick, 1_000L)
 
+            if (!isLiveCellLock) {
             // 3. 和大肥鱼讲道理
             val log = TextView(ctx).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -1992,6 +2105,7 @@ class InterceptPageActivity : Activity() {
                 visibility = View.GONE
                 setPadding(0, dp(2), 0, dp(4))
             })
+            } // end !isLiveCellLock
 
             // 4. 急事 3 分钟 + 真·紧急退出（长按 3 秒暂停严格锁 10 分钟并回 DSH）
             addView(LinearLayout(ctx).apply {

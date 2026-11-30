@@ -288,6 +288,7 @@ import {
   formatLiveCoreHistory,
   isLiveSignalsSatisfied,
   trackLiveContinuity,
+  updateLiveTextQuota,
 } from './live_core.js'
 import { routeHybridMemory } from './memory_router.js'
 import {
@@ -8204,15 +8205,33 @@ export function apply(ctx) {
   } catch {
     // agents may not be up yet; the timer retries
   }
-  const personaTimer = setInterval(() => {
-    try {
-      mountPersona()
-    } catch {
-      // never break the engine
-    }
-  }, 2_000)
-  personaTimer.unref?.()
-  ctx.effect?.(() => () => clearInterval(personaTimer))
+  const personaReady = () => {
+    const compSid = config.sessionId || ''
+    const stratSid = (config.dual !== false && config.strategistSessionId && config.strategistSessionId !== compSid)
+      ? config.strategistSessionId
+      : ''
+    const compOk = !compSid || Boolean(personaMounts.get('companion')?.agent)
+    const stratOk = !stratSid || Boolean(personaMounts.get('strategist')?.agent)
+    return compOk && stratOk
+  }
+  let personaTimer = null
+  if (!personaReady()) {
+    personaTimer = setInterval(() => {
+      try {
+        mountPersona()
+        if (personaReady() && personaTimer) {
+          clearInterval(personaTimer)
+          personaTimer = null
+        }
+      } catch {
+        // never break the engine
+      }
+    }, 10_000)
+    personaTimer.unref?.()
+    ctx.effect?.(() => () => {
+      if (personaTimer) clearInterval(personaTimer)
+    })
+  }
 
   const sweeper = setInterval(() => {
     desk.sweep()
@@ -8256,7 +8275,7 @@ export function apply(ctx) {
       }
       for (const x of sessionIds(sid)) pendingReply.delete(x)
     }
-  }, 5_000)
+  }, 15_000)
   sweeper.unref?.()
   ctx.effect?.(() => () => clearInterval(sweeper))
 
@@ -13217,6 +13236,13 @@ export function apply(ctx) {
         feedPreview = collectSisterFeed(now).sisterFeed
       } catch {}
     }
+    const quotaNow = updateLiveTextQuota(st, {
+      now,
+      day: dayString(now, sayZone || 'Asia/Shanghai'),
+      liveOnlineNow: false,
+      inGeminiTextNow: false,
+      textGraceActive: textGraceUntil > now,
+    })
     return {
       v: 1,
       enabled: st.enabled !== false,
@@ -13238,6 +13264,14 @@ export function apply(ctx) {
       preferredMode: st.preferredMode === 'text' ? 'text' : 'live',
       textGraceUntil,
       textGraceActive: textGraceUntil > now,
+      textQuotaFromLive: Boolean(st.textQuotaFromLive),
+      liveTextRatio: quotaNow.liveTextRatio,
+      liveEarnedSecToday: quotaNow.liveEarnedSecToday,
+      liveTextSpentSecToday: quotaNow.liveTextSpentSecToday,
+      liveTextEarnedTotalSec: quotaNow.liveTextEarnedTotalSec,
+      liveTextRemainingSec: quotaNow.liveTextRemainingSec,
+      liveEarnedMinToday: Math.floor(quotaNow.liveEarnedSecToday / 60),
+      liveTextRemainingMin: Math.floor(quotaNow.liveTextRemainingSec / 60),
       earlyBailoutCount: Math.max(0, Number(st.earlyBailoutCount) || 0),
       autoCooldownMs: Math.max(60_000, Number(st.autoCooldownMs) || LIVE_CORE_DEFAULTS.autoCooldownMs),
       muted: mutedUntil > now,
@@ -13365,6 +13399,11 @@ export function apply(ctx) {
         ...(checkRaw === 'camera_required' ? { wantCamera: true } : {}),
         ...(b.alwaysOnLive !== undefined ? { alwaysOnLive: Boolean(b.alwaysOnLive) } : {}),
         ...(b.keeperStrict !== undefined ? { keeperStrict: Boolean(b.keeperStrict) } : {}),
+        ...(b.textQuotaFromLive !== undefined ? { textQuotaFromLive: Boolean(b.textQuotaFromLive) } : {}),
+        ...(b.enableTextQuota === true ? { textQuotaFromLive: true } : {}),
+        ...(b.liveTextRatio !== undefined
+          ? { liveTextRatio: Math.max(1, Math.min(10, Math.round(Number(b.liveTextRatio) || 3))) }
+          : {}),
         ...(b.headsetKeepalive !== undefined ? { headsetKeepalive: Boolean(b.headsetKeepalive) } : {}),
         ...(b.pulseIntervalMin !== undefined && [0, 5, 10, 15].includes(Math.round(Number(b.pulseIntervalMin)))
           ? { pulseIntervalMin: Math.round(Number(b.pulseIntervalMin)) }
@@ -13521,11 +13560,47 @@ export function apply(ctx) {
     }
     if (action === 'switch_mode') {
       const mode = b.mode === 'text' ? 'text' : 'live'
-      const mins = Math.max(5, Math.min(60, Math.round(Number(b.minutes) || 15)))
+      const mins = Math.max(1, Math.min(60, Math.round(Number(b.minutes) || 15)))
       const cur = loadLiveCoreState()
-      const basePatch = mode === 'text'
-        ? { ...cur, preferredMode: 'text', textGraceUntil: now + mins * 60_000, receiptSinceLastLive: true }
-        : { ...cur, preferredMode: 'live', textGraceUntil: 0 }
+      const dayKey = dayString(now, tz)
+      let basePatch
+      let grantedMinutes = mins
+      if (mode === 'text') {
+        const enforceQuota = Boolean(cur.textQuotaFromLive || b.useEarnedQuota === true)
+        const quotaSnap = updateLiveTextQuota(cur, {
+          now,
+          day: dayKey,
+          liveOnlineNow: false,
+          inGeminiTextNow: false,
+          textGraceActive: false,
+        })
+        if (enforceQuota) {
+          if (quotaSnap.liveTextRemainingSec < LIVE_CORE_DEFAULTS.liveTextMinUnlockSec) {
+            const summaryFail = liveCoreSummary(now, { nextState: cur })
+            return {
+              v: 1,
+              ok: false,
+              code: 'insufficient_live_quota',
+              ...summaryFail,
+              liveCore: summaryFail,
+              toast: `普通文字对话余额不足（当前 ${quotaSnap.liveTextRemainingSec}s，需至少 60s）：请先连麦 Gemini Live（${quotaSnap.liveTextRatio}:1 兑换）`,
+            }
+          }
+          const grantedSec = Math.min(mins * 60, quotaSnap.liveTextRemainingSec)
+          grantedMinutes = Math.max(1, Math.floor(grantedSec / 60))
+          basePatch = {
+            ...cur,
+            preferredMode: 'text',
+            textGraceUntil: now + grantedSec * 1000,
+            receiptSinceLastLive: true,
+            lastQuotaTickAt: now,
+          }
+        } else {
+          basePatch = { ...cur, preferredMode: 'text', textGraceUntil: now + mins * 60_000, receiptSinceLastLive: true }
+        }
+      } else {
+        basePatch = { ...cur, preferredMode: 'live', textGraceUntil: 0 }
+      }
       saveLiveCoreState(basePatch)
       const res = evaluateLiveCoreNow(now, {
         force: true,
@@ -13558,7 +13633,7 @@ export function apply(ctx) {
         payload: res.payload,
         result: res,
         toast: mode === 'text'
-          ? `已切至 Gemini 文本模式（${mins} 分钟沉淀保护窗）`
+          ? `已切至 Gemini 文本模式（${grantedMinutes} 分钟沉淀保护窗）`
           : '已生成最新喂料并切回 Gemini Live（语音 + 看屏）',
       }
     }
@@ -14896,24 +14971,46 @@ export function apply(ctx) {
     const v6CadenceOverdue = Boolean(v6CadenceActive && v6Cadence.phase === 'awaiting_verify')
     const v6CadenceRunning = Boolean(v6CadenceActive && v6Cadence.phase === 'running')
 
-    const liveCorePre = loadLiveCoreState()
+    let liveCorePre = loadLiveCoreState()
     const livePlanCheck = isLiveSignalsSatisfied(phone?.liveSignals, liveCorePre?.liveCheckMode, Boolean(phone?.geminiVoiceActive))
     const liveOnlineNow = livePlanCheck.online
     const voiceOnlyMissingVisual = Boolean(livePlanCheck.voiceOnlyMissingVisual)
     const liveDropGraceMs = Math.max(15, Number(v6StateNow?.framework?.liveDropGraceSec) || 15) * 1000
     const continuityNow = trackLiveContinuity(liveCorePre, { now, day: dayKeyV6, liveOnlineNow, graceMs: liveDropGraceMs })
+    const inGeminiPreQuota = inGemini(phone, geminiPackages()) || Boolean(geminiSessionView(now))
+    const quotaNowPre = updateLiveTextQuota(liveCorePre, {
+      now,
+      day: dayKeyV6,
+      liveOnlineNow,
+      liveMutedOrIdleSuspect: Boolean(livePlanCheck.liveMutedOrIdleSuspect),
+      inGeminiTextNow: Boolean(inGeminiPreQuota && !liveOnlineNow),
+      textGraceActive: Number(liveCorePre?.textGraceUntil) > now,
+    })
+    const quotaMoved =
+      quotaNowPre.liveEarnedSecToday !== liveCorePre.liveEarnedSecToday ||
+      quotaNowPre.liveTextSpentSecToday !== liveCorePre.liveTextSpentSecToday ||
+      quotaNowPre.liveQuotaDay !== liveCorePre.liveQuotaDay ||
+      quotaNowPre.quotaExhausted ||
+      (now - (Number(liveCorePre.lastQuotaTickAt) || 0) >= 15_000)
     if (
       continuityNow.liveContinuousSec !== liveCorePre.liveContinuousSec ||
       continuityNow.liveLongestSecToday !== liveCorePre.liveLongestSecToday ||
       continuityNow.liveDropCountToday !== liveCorePre.liveDropCountToday ||
       continuityNow.liveStreakStartedAt !== liveCorePre.liveStreakStartedAt ||
-      (liveOnlineNow && now - (Number(liveCorePre.lastVoiceActiveAt) || 0) >= 15_000)
+      (liveOnlineNow && now - (Number(liveCorePre.lastVoiceActiveAt) || 0) >= 15_000) ||
+      quotaMoved
     ) {
-      saveLiveCoreState({
+      liveCorePre = {
         ...liveCorePre,
         ...continuityNow,
+        liveQuotaDay: quotaNowPre.liveQuotaDay,
+        liveEarnedSecToday: quotaNowPre.liveEarnedSecToday,
+        liveTextSpentSecToday: quotaNowPre.liveTextSpentSecToday,
+        lastQuotaTickAt: quotaNowPre.lastQuotaTickAt,
+        ...(quotaNowPre.quotaExhausted ? { textGraceUntil: 0, preferredMode: 'live' } : {}),
         ...(liveOnlineNow ? { lastVoiceActiveAt: now } : {}),
-      })
+      }
+      saveLiveCoreState(liveCorePre)
     }
     const dayBlockActNow = (() => { try { return v4Hub?.dayBlockActiveSessionView?.(now) || null } catch { return null } })()
     const dayBlockOverdueNow = (() => { try { return v4Hub?.dayBlockOverdueSessionView?.(now) || null } catch { return null } })()
@@ -15035,7 +15132,9 @@ export function apply(ctx) {
               ? '检测到你从 Gemini Live 退回到了普通文字页，未进入 15 分钟文本保护窗，必须切回 Live 通话'
               : '计划×Live 长连护航已开启，检测到语音/投影共享/摄像头未达标，已锁定非相关应用'),
         allow: [...geminiPackages()],
-        unlockHow: '按当前检查模式开启 Gemini Live / 录屏 / 摄像头，或在图谱页切至 L0 闭关/15m 文本缓冲',
+        liveEarnedSecToday: quotaNowPre.liveEarnedSecToday,
+        liveTextRemainingSec: quotaNowPre.liveTextRemainingSec,
+        unlockHow: '按当前检查模式开启 Gemini Live / 录屏 / 摄像头，或在图谱页用 Live 挣来余额切换普通文字对话',
       }
     } else if (v6CadenceRunning && !emergencyActive && !breakActive && !['P0', 'P1', 'P1.1', 'P2', 'P3', 'P3.5', 'P4'].includes(lockArbiter?.priority)) {
       lockArbiter = {

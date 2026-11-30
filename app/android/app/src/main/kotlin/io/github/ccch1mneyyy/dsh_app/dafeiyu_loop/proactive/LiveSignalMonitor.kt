@@ -219,10 +219,11 @@ object LiveSignalMonitor {
     )
 
     private const val GEMINI_CONTEXT_TTL_MS = 30 * 60_000L
-    private const val SIGNAL_DEBOUNCE_MS = 1_200L
-    private const val SHIZUKU_PROBE_INTERVAL_MS = 4_000L
-    private const val FGS_PROBE_INTERVAL_MS = 3_000L
-    private const val TRAFFIC_PROBE_INTERVAL_MS = 10_000L
+    private const val SIGNAL_DEBOUNCE_MS = 2_000L
+    private const val SHIZUKU_PROBE_INTERVAL_MS = 15_000L
+    private const val FGS_PROBE_INTERVAL_MS = 12_000L
+    private const val TRAFFIC_PROBE_INTERVAL_MS = 30_000L
+    private const val SNAPSHOT_CACHE_MS = 800L
     private const val TRAFFIC_ACTIVE_MIN_BYTES = 12_000L
     private const val EVENT_FGS_START = 19
     private const val EVENT_FGS_STOP = 20
@@ -239,6 +240,7 @@ object LiveSignalMonitor {
     private val displayWatched = AtomicBoolean(false)
     private val recordingWatched = AtomicBoolean(false)
     private val shizukuRefreshing = AtomicBoolean(false)
+    private val fgsRefreshing = AtomicBoolean(false)
     private val trafficRefreshing = AtomicBoolean(false)
     private val activeBusyCameras = ConcurrentHashMap.newKeySet<String>()
 
@@ -255,6 +257,9 @@ object LiveSignalMonitor {
     @Volatile private var cachedGeminiNetBytesDelta: Long = 0L
     @Volatile private var lastTrafficProbeElapsedMs: Long = 0L
     @Volatile private var lastTrafficTotalBytes: Long = -1L
+    @Volatile private var lastProbeElapsedMs: Long = 0L
+    @Volatile private var lastProbeKey: String = ""
+    @Volatile private var lastProbeSnap: LiveSignalSnapshot? = null
 
     fun setOnSignalChanged(cb: ((Context) -> Unit)?) {
         onSignalChanged = cb
@@ -412,13 +417,39 @@ object LiveSignalMonitor {
         mode == AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)
 
-    private fun refreshAsyncProbesIfDue(context: Context) {
+    internal fun shouldRunHeavyProbes(
+        screenInteractive: Boolean,
+        requireLiveNow: Boolean,
+        inGeminiPkg: Boolean,
+        geminiNotifActive: Boolean,
+        recentGeminiAudioContext: Boolean,
+    ): Boolean = screenInteractive && (requireLiveNow || inGeminiPkg || geminiNotifActive || recentGeminiAudioContext)
+
+    internal fun shouldProbeTrafficFallback(
+        heavyAllowed: Boolean,
+        kernelAvailable: Boolean,
+        notifListenerEnabled: Boolean,
+        geminiFgsActive: Boolean,
+    ): Boolean = heavyAllowed && !kernelAvailable && !notifListenerEnabled && geminiFgsActive
+
+    private fun isScreenInteractive(context: Context): Boolean = runCatching {
+        (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive != false
+    }.getOrDefault(true)
+
+    private fun refreshAsyncProbesIfDue(context: Context, heavyAllowed: Boolean) {
+        if (!heavyAllowed) return
         val appCtx = context.applicationContext ?: context
         val nowElapsed = SystemClock.elapsedRealtime()
 
-        if (nowElapsed - lastFgsProbeElapsedMs >= FGS_PROBE_INTERVAL_MS) {
+        if (nowElapsed - lastFgsProbeElapsedMs >= FGS_PROBE_INTERVAL_MS && fgsRefreshing.compareAndSet(false, true)) {
             lastFgsProbeElapsedMs = nowElapsed
-            probeGeminiFgsActive(appCtx)
+            probeExecutor.execute {
+                try {
+                    probeGeminiFgsActive(appCtx)
+                } finally {
+                    fgsRefreshing.set(false)
+                }
+            }
         }
 
         if (nowElapsed - lastShizukuProbeElapsedMs >= SHIZUKU_PROBE_INTERVAL_MS && shizukuRefreshing.compareAndSet(false, true)) {
@@ -441,7 +472,16 @@ object LiveSignalMonitor {
             }
         }
 
-        if (nowElapsed - lastTrafficProbeElapsedMs >= TRAFFIC_PROBE_INTERVAL_MS && trafficRefreshing.compareAndSet(false, true)) {
+        val notifEnabled = NotificationShield.isListenerEnabled(appCtx)
+        if (shouldProbeTrafficFallback(
+                heavyAllowed = heavyAllowed,
+                kernelAvailable = cachedKernelProbe.available,
+                notifListenerEnabled = notifEnabled,
+                geminiFgsActive = cachedGeminiFgsActive,
+            ) &&
+            nowElapsed - lastTrafficProbeElapsedMs >= TRAFFIC_PROBE_INTERVAL_MS &&
+            trafficRefreshing.compareAndSet(false, true)
+        ) {
             lastTrafficProbeElapsedMs = nowElapsed
             probeExecutor.execute {
                 try {
@@ -467,7 +507,7 @@ object LiveSignalMonitor {
             ).apply { isAccessible = true }
             val proc = method.invoke(null, arrayOf("sh", "-c", script), null, null) as? java.lang.Process
                 ?: return@runCatching KernelLiveProbeResult(available = false)
-            val finished = proc.waitFor(1_500L, TimeUnit.MILLISECONDS)
+            val finished = proc.waitFor(1_200L, TimeUnit.MILLISECONDS)
             if (!finished) {
                 runCatching { proc.destroyForcibly() }
                 return@runCatching KernelLiveProbeResult(available = false)
@@ -633,24 +673,46 @@ object LiveSignalMonitor {
         frontPkgNow: String?,
         screenText: String?,
         liveCheckMode: String = LiveSignalSnapshot.CHECK_MODE_ANY,
+        requireLiveNow: Boolean = false,
     ): LiveSignalSnapshot {
         ensureWatchers(context)
-        refreshAsyncProbesIfDue(context)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val frontNorm = frontPkgNow?.trim().orEmpty()
+        val normMode = normalizeCheckMode(liveCheckMode)
+        val cacheKey = "$frontNorm:$normMode:${if (screenText.isNullOrBlank()) 0 else 1}"
+        if (lastProbeSnap != null && lastProbeKey == cacheKey && (nowElapsed - lastProbeElapsedMs) in 0L until SNAPSHOT_CACHE_MS) {
+            return lastProbeSnap!!
+        }
+
+        val notifState = NotificationShield.currentLiveNotifState()
+        val inGeminiPkg = frontNorm in GEMINI_PACKAGES
+        if (inGeminiPkg || notifState.geminiLiveNotif) {
+            lastGeminiContextElapsedMs = nowElapsed
+        }
+        val inOtherComm = frontNorm in OTHER_COMM_PACKAGES
+        val recentGeminiAudioContextPre = !inOtherComm &&
+            lastGeminiContextElapsedMs > 0L &&
+            (nowElapsed - lastGeminiContextElapsedMs) <= GEMINI_CONTEXT_TTL_MS
+        val heavyAllowed = shouldRunHeavyProbes(
+            screenInteractive = isScreenInteractive(context),
+            requireLiveNow = requireLiveNow,
+            inGeminiPkg = inGeminiPkg,
+            geminiNotifActive = notifState.geminiLiveNotif,
+            recentGeminiAudioContext = recentGeminiAudioContextPre,
+        )
+        refreshAsyncProbesIfDue(context, heavyAllowed)
+
         val kernel = cachedKernelProbe
         val fgsActive = cachedGeminiFgsActive
         val netActive = cachedGeminiNetActive
         val netBytes = cachedGeminiNetBytesDelta
-        val notifState = NotificationShield.currentLiveNotifState()
         val notifEnabled = NotificationShield.isListenerEnabled(context)
         val shareText = LiveKeeperPolicy.isScreenShareText(screenText)
         val uiLive = isActiveLiveUiText(frontPkgNow, screenText)
 
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val frontNorm = frontPkgNow?.trim().orEmpty()
-        if (frontNorm in GEMINI_PACKAGES || notifState.geminiLiveNotif || uiLive) {
+        if (uiLive) {
             lastGeminiContextElapsedMs = nowElapsed
         }
-        val inOtherComm = frontNorm in OTHER_COMM_PACKAGES
         val recentGeminiAudioContext = !inOtherComm &&
             lastGeminiContextElapsedMs > 0L &&
             (nowElapsed - lastGeminiContextElapsedMs) <= GEMINI_CONTEXT_TTL_MS
@@ -734,6 +796,53 @@ object LiveSignalMonitor {
             geminiFgsActive = fgsActive,
             geminiNetActive = netActive,
             geminiNetBytesDelta = netBytes,
-        )
+        ).also { snap ->
+            lastProbeElapsedMs = nowElapsed
+            lastProbeKey = cacheKey
+            lastProbeSnap = snap
+        }
+    }
+}
+
+data class LiveQuotaSnapshot(
+    val textQuotaFromLive: Boolean = false,
+    val ratio: Int = 3,
+    val earnedLiveSecToday: Int = 0,
+    val spentTextSecToday: Int = 0,
+    val remainingTextSec: Int = 0,
+) {
+    val earnedLiveMinToday: Int get() = earnedLiveSecToday / 60
+    val remainingTextMin: Int get() = remainingTextSec / 60
+}
+
+enum class LiveHardBlockAction {
+    NONE,
+    BLOCK_TO_LIVE,
+    BLOCK_GEMINI_TEXT_TO_LIVE,
+}
+
+/** 纯 JVM 可测：常态 Gemini Live 强控硬拦截裁决策略（闭掉「从未连麦不抓」「允许 App 逃逸」「文字页仅轻提示」三处漏洞）。 */
+object LiveHardBlockPolicy {
+    fun decide(
+        requireLive: Boolean,
+        liveOnline: Boolean,
+        inTextGrace: Boolean,
+        inConnectingWindow: Boolean,
+        emergencyOrDisarmed: Boolean,
+        inQuietOrNight: Boolean,
+        isAlwaysSafePkg: Boolean,
+        isGeminiPkg: Boolean,
+        inDropGraceAfterActive: Boolean,
+    ): LiveHardBlockAction {
+        if (!requireLive || liveOnline || inTextGrace || inConnectingWindow || emergencyOrDisarmed || inQuietOrNight) {
+            return LiveHardBlockAction.NONE
+        }
+        if (isAlwaysSafePkg) return LiveHardBlockAction.NONE
+        if (inDropGraceAfterActive) return LiveHardBlockAction.NONE
+        return if (isGeminiPkg) {
+            LiveHardBlockAction.BLOCK_GEMINI_TEXT_TO_LIVE
+        } else {
+            LiveHardBlockAction.BLOCK_TO_LIVE
+        }
     }
 }

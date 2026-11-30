@@ -104,6 +104,10 @@ export const LIVE_CORE_DEFAULTS = Object.freeze({
   quizReliefThreshold: 5,
   yieldLogDedupMs: 10 * 60_000,
   historyLimit: 40,
+  liveTextRatio: 3,
+  liveTextQuotaMaxSec: 3600,
+  liveTextMinUnlockSec: 60,
+  liveHeartbeatStepCapSec: 120,
 })
 
 export const LIVE_ENERGY_TIERS = Object.freeze({
@@ -301,6 +305,12 @@ function normalizeLiveState(raw) {
     lastYieldLoggedAt: Math.max(0, Number(s.lastYieldLoggedAt) || 0),
     lastYieldLoggedReason: String(s.lastYieldLoggedReason || ''),
     quizReliefCount: Math.max(0, Number(s.quizReliefCount) || 0),
+    textQuotaFromLive: Boolean(s.textQuotaFromLive),
+    liveTextRatio: Math.max(1, Math.min(10, Math.round(Number(s.liveTextRatio) || LIVE_CORE_DEFAULTS.liveTextRatio))),
+    liveQuotaDay: String(s.liveQuotaDay || ''),
+    liveEarnedSecToday: Math.max(0, Math.round(Number(s.liveEarnedSecToday) || 0)),
+    liveTextSpentSecToday: Math.max(0, Math.round(Number(s.liveTextSpentSecToday) || 0)),
+    lastQuotaTickAt: Math.max(0, Number(s.lastQuotaTickAt) || 0),
   }
 }
 
@@ -401,6 +411,56 @@ export function trackLiveContinuity(
     liveContinuousSec: startedAt > 0 ? continuousSec : 0,
     liveLongestSecToday: longest,
     liveDropCountToday: drops,
+  }
+}
+
+/**
+ * 追踪并结算「Gemini Live 有效沟通时长兑换普通文字对话额度」（默认 3 秒 Live 挣 1 秒普通文字，屏蔽静音/挂机假在线）。
+ */
+export function updateLiveTextQuota(
+  stateRaw = null,
+  {
+    now = Date.now(),
+    day = '',
+    liveOnlineNow = false,
+    liveMutedOrIdleSuspect = false,
+    inGeminiTextNow = false,
+    textGraceActive = false,
+  } = {},
+) {
+  const st = normalizeLiveState(stateRaw)
+  const ts = Math.max(0, Number(now) || Date.now())
+  const dayKey = String(day || '').trim() || new Date(ts).toISOString().slice(0, 10)
+  const sameDay = !st.liveQuotaDay || st.liveQuotaDay === dayKey
+  const ratio = Math.max(1, Math.min(10, Math.round(Number(st.liveTextRatio) || LIVE_CORE_DEFAULTS.liveTextRatio)))
+  let earnedSec = sameDay ? st.liveEarnedSecToday : 0
+  let spentSec = sameDay ? st.liveTextSpentSecToday : 0
+  const lastAt = sameDay ? st.lastQuotaTickAt : 0
+  const rawDt = lastAt > 0 ? Math.floor((ts - lastAt) / 1000) : 0
+  const dtSec = Math.max(0, Math.min(LIVE_CORE_DEFAULTS.liveHeartbeatStepCapSec, rawDt))
+
+  if (liveOnlineNow && !liveMutedOrIdleSuspect && dtSec > 0) {
+    earnedSec += dtSec
+  } else if (inGeminiTextNow && textGraceActive && dtSec > 0) {
+    spentSec += dtSec
+  }
+
+  const earnedTextCapSec = Math.min(
+    LIVE_CORE_DEFAULTS.liveTextQuotaMaxSec,
+    Math.floor(earnedSec / ratio),
+  )
+  const remainingSec = Math.max(0, earnedTextCapSec - spentSec)
+  const quotaExhausted = Boolean(st.textQuotaFromLive && textGraceActive && remainingSec <= 0)
+
+  return {
+    liveQuotaDay: dayKey,
+    liveTextRatio: ratio,
+    liveEarnedSecToday: earnedSec,
+    liveTextSpentSecToday: spentSec,
+    lastQuotaTickAt: ts,
+    liveTextEarnedTotalSec: earnedTextCapSec,
+    liveTextRemainingSec: remainingSec,
+    quotaExhausted,
   }
 }
 
@@ -751,15 +811,29 @@ export function evaluateLiveCore({
     const inferredDropAgoMs = (!voiceActiveNow && st.lastVoiceActiveAt > 0) ? Math.max(0, ts - st.lastVoiceActiveAt) : 0
     const dropAgoMs = explicitDropAgoMs > 0 ? explicitDropAgoMs : inferredDropAgoMs
     const resolvedTargetMode = targetMode === 'text' ? 'text' : (targetMode === 'live' ? 'live' : 'live')
+    const dayKeyNow = zoneYmd(ts, tzName)
     const continuity = trackLiveContinuity(st, {
       now: ts,
-      day: zoneYmd(ts, tzName),
+      day: dayKeyNow,
       liveOnlineNow: voiceActiveNow,
+    })
+    const quotaNow = updateLiveTextQuota(st, {
+      now: ts,
+      day: dayKeyNow,
+      liveOnlineNow: voiceActiveNow,
+      liveMutedOrIdleSuspect: Boolean(liveCheckRes.liveMutedOrIdleSuspect),
+      inGeminiTextNow: Boolean(inGemini && !voiceActiveNow),
+      textGraceActive: st.textGraceUntil > ts,
     })
 
     const nextBase = {
       ...st,
       ...continuity,
+      liveQuotaDay: quotaNow.liveQuotaDay,
+      liveEarnedSecToday: quotaNow.liveEarnedSecToday,
+      liveTextSpentSecToday: quotaNow.liveTextSpentSecToday,
+      lastQuotaTickAt: quotaNow.lastQuotaTickAt,
+      ...(quotaNow.quotaExhausted ? { textGraceUntil: 0, preferredMode: 'live' } : {}),
       lastVoiceActiveAt: voiceActiveNow ? ts : st.lastVoiceActiveAt,
       receiptSinceLastLive: voiceActiveNow ? false : st.receiptSinceLastLive,
     }

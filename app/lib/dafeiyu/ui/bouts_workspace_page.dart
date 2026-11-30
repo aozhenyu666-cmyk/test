@@ -69,12 +69,14 @@ class BoutsWorkspacePage extends StatefulWidget {
   State<BoutsWorkspacePage> createState() => _BoutsWorkspacePageState();
 }
 
-class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
+class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBindingObserver {
   late final ProactiveChannel _channel = widget.channel ?? ProactiveChannel();
   late final LoopChannel _loop = widget.loopChannel ?? LoopChannel();
 
   bool _loading = true;
   bool _busy = false;
+  bool _refreshInFlight = false;
+  bool _initialAuxLoaded = false;
   String? _banner;
 
   Map<String, dynamic> _today = const {};
@@ -83,6 +85,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
   Map<String, dynamic> _bouts = const {};
   Map<String, dynamic> _scheduler = const {};
   Map<String, dynamic> _warRoom = const {};
+  Map<String, dynamic> _liveSignals = const {};
   int _workspaceTab = 0;
   List<Map<String, dynamic>> _clocks = const [];
   Timer? _poller;
@@ -201,11 +204,31 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_refresh());
     unawaited(_loadAppLabels());
-    _poller = Timer.periodic(const Duration(seconds: 5), (_) {
+    _startPoller();
+  }
+
+  void _startPoller() {
+    _poller?.cancel();
+    _poller = Timer.periodic(const Duration(seconds: 12), (_) {
       if (mounted) unawaited(_refresh(silent: true));
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startPoller();
+      if (mounted) unawaited(_refresh(silent: true));
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _poller?.cancel();
+      _poller = null;
+    }
   }
 
   /// 每次 setState 都跳一下：推出去的「局详情」页跟着重建，和局页永远是同一份状态。
@@ -223,6 +246,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tick.dispose();
     _poller?.cancel();
     _goalCtrl.dispose();
@@ -230,47 +254,67 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     super.dispose();
   }
 
-  Future<void> _refresh({bool silent = false}) async {
-    if (!silent && mounted) setState(() => _loading = true);
-    unawaited(_channel.sealsOp({'action': 'list'}).then((r) {
-      if (mounted && r != null && r['ok'] == true) setState(() => _seals = r);
-    }).catchError((_) {}));
-    unawaited(_channel.v6Op({'action': 'scheduler_overview'}).then((r) {
-      if (mounted && r != null && r['ok'] == true) setState(() => _scheduler = r);
-    }).catchError((_) {}));
-    unawaited(_channel.v6Op({'action': 'war_room'}).then((r) {
+  Future<void> _loadWarRoomOnly() async {
+    try {
+      final r = await _channel.v6Op({'action': 'war_room'});
       if (mounted && r != null && r['ok'] == true && r['warRoom'] is Map) {
         setState(() => _warRoom = Map<String, dynamic>.from(r['warRoom'] as Map));
       }
-    }).catchError((_) {}));
-    final results = await Future.wait([
-      _channel.todayStatus().catchError((_) => null),
-      _channel.boutsStatus().catchError((_) => null),
-      _channel.clockList().catchError((_) => const <Map<String, dynamic>>[]),
-    ]);
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      final t = results[0];
-      if (t is Map<String, dynamic>) {
-        _today = t;
-        final defAllow = t['defaultAllow'];
-        if (!_allowDirty && defAllow is List && defAllow.isNotEmpty) {
-          _selectedAllow
-            ..clear()
-            ..addAll(defAllow.map((e) => '$e').where((s) => s.isNotEmpty));
+    } catch (_) {}
+  }
+
+  Future<void> _refresh({bool silent = false}) async {
+    if (silent && _refreshInFlight) return;
+    _refreshInFlight = true;
+    try {
+      if (!silent && mounted) setState(() => _loading = true);
+      final needAux = !silent || !_initialAuxLoaded;
+      if (needAux) {
+        unawaited(_channel.sealsOp({'action': 'list'}).then((r) {
+          if (mounted && r != null && r['ok'] == true) setState(() => _seals = r);
+        }).catchError((_) {}));
+        unawaited(_channel.v6Op({'action': 'scheduler_overview'}).then((r) {
+          if (mounted && r != null && r['ok'] == true) setState(() => _scheduler = r);
+        }).catchError((_) {}));
+      }
+      unawaited(_channel.v6LiveSignals().then((sig) {
+        if (mounted && sig != null) setState(() => _liveSignals = sig);
+      }).catchError((_) {}));
+      if (_workspaceTab == 1) {
+        unawaited(_loadWarRoomOnly());
+      }
+      final results = await Future.wait<Object?>([
+        _channel.todayStatus().catchError((_) => null),
+        _channel.boutsStatus().catchError((_) => null),
+        needAux ? _channel.clockList().catchError((_) => const <Map<String, dynamic>>[]) : Future<Object?>.value(null),
+      ]);
+      if (needAux) _initialAuxLoaded = true;
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        final t = results[0];
+        if (t is Map<String, dynamic>) {
+          _today = t;
+          final defAllow = t['defaultAllow'];
+          if (!_allowDirty && defAllow is List && defAllow.isNotEmpty) {
+            _selectedAllow
+              ..clear()
+              ..addAll(defAllow.map((e) => '$e').where((s) => s.isNotEmpty));
+          }
         }
-      }
-      final b = results[1];
-      if (b is Map<String, dynamic>) {
-        _bouts = b;
-        if (!silent && _banner != null && _banner!.startsWith('工作台暂未响应')) _banner = null;
-      } else if (t is! Map<String, dynamic> && !silent) {
-        _banner = '工作台暂未响应，下拉刷新重试或点击右上角查看诊断';
-      }
-      final c = results[2];
-      if (c is List<Map<String, dynamic>>) _clocks = c;
-    });
+        final b = results[1];
+        if (b is Map<String, dynamic>) {
+          _bouts = b;
+          if (!silent && _banner != null && _banner!.startsWith('工作台暂未响应')) _banner = null;
+        } else if (t is! Map<String, dynamic> && !silent) {
+          _banner = '工作台暂未响应，下拉刷新重试或点击右上角查看诊断';
+        }
+        final c = results[2];
+        if (c is List<Map<String, dynamic>>) _clocks = c;
+      });
+    } finally {
+      _refreshInFlight = false;
+    }
   }
 
   Map<String, dynamic>? get _runningBout {
@@ -948,6 +992,185 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
     }
   }
 
+  Future<void> _toggleAlwaysOnLive(bool nextOn) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.liveCoreOp({
+        'action': 'set_config',
+        'alwaysOnLive': nextOn,
+        'keeperStrict': true,
+        'textQuotaFromLive': true,
+      });
+      await _refresh(silent: true);
+      if (!mounted) return;
+      setState(() {
+        _banner = res?['ok'] == true
+            ? (nextOn ? '✓ 常态 Gemini Live 强控已开启（Live 3:1 挣文字时间）' : '已暂停常态 Live 强控，保留验收锁护航')
+            : '更新常态 Live 强控失败，请重试';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _connectGeminiLiveNow() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.liveCoreOp({'action': 'switch_mode', 'mode': 'live'});
+      final payload = res?['payload'] is Map
+          ? Map<String, dynamic>.from(res!['payload'] as Map)
+          : const <String, dynamic>{};
+      final topic = '${payload['topic'] ?? '常态 Gemini Live 监督'}'.trim();
+      final brief = '${payload['brief'] ?? ''}'.trim();
+      final voice = '${payload['voiceLine'] ?? '已进入 Gemini Live，直接开口开始'}'.trim();
+      if (brief.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: brief));
+      }
+      await _channel.triggerGeminiAutoLive(
+        topic: topic,
+        brief: brief,
+        voiceLine: voice,
+        autoClickLive: true,
+        requestScreenShare: res?['wantScreenShare'] != false,
+      );
+      if (!mounted) return;
+      setState(() => _banner = '🎙️ 正在直连 Gemini Live…');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _switchLiveTextWithQuota() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.liveCoreOp({
+        'action': 'switch_mode',
+        'mode': 'text',
+        'useEarnedQuota': true,
+      });
+      await _refresh(silent: true);
+      if (!mounted) return;
+      if (res?['ok'] != true) {
+        setState(() => _banner = '${res?['toast'] ?? '文字对话余额不足（需先连麦 Live 3:1 挣取）'}');
+        return;
+      }
+      final payload = res?['payload'] is Map
+          ? Map<String, dynamic>.from(res!['payload'] as Map)
+          : const <String, dynamic>{};
+      final brief = '${payload['brief'] ?? ''}'.trim();
+      if (brief.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: brief));
+      }
+      await _channel.triggerGeminiAutoLive(
+        topic: '${payload['topic'] ?? 'Gemini 文本议事'}',
+        brief: brief,
+        voiceLine: '',
+        autoClickLive: false,
+        requestScreenShare: false,
+      );
+      if (!mounted) return;
+      setState(() => _banner = '${res?['toast'] ?? '💬 已扣减余额进入文本议事'}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _buildLiveAndVerifyCoreCard(DshColors colors) {
+    final lc = _today['liveCore'] is Map
+        ? Map<String, dynamic>.from(_today['liveCore'] as Map)
+        : const <String, dynamic>{};
+    final unified = _today['unifiedMode'] is Map
+        ? Map<String, dynamic>.from(_today['unifiedMode'] as Map)
+        : const <String, dynamic>{};
+    final locksOv = _today['locksOverview'] is Map
+        ? Map<String, dynamic>.from(_today['locksOverview'] as Map)
+        : const <String, dynamic>{};
+    final activeLock = locksOv['activeLock'] is Map
+        ? Map<String, dynamic>.from(locksOv['activeLock'] as Map)
+        : const <String, dynamic>{};
+    final alwaysOn = lc['alwaysOnLive'] == true || unified['liveRequiredNow'] == true;
+    final liveOnline = _liveSignals['liveOnline'] == true || unified['liveOnline'] == true;
+    final earnedSec = (lc['liveEarnedSecToday'] as num?)?.toInt() ?? 0;
+    final earnedMin = (lc['liveEarnedMinToday'] as num?)?.toInt() ?? (earnedSec ~/ 60);
+    final remTextSec = (lc['liveTextRemainingSec'] as num?)?.toInt() ?? 0;
+    final remTextMin = (lc['liveTextRemainingMin'] as num?)?.toInt() ?? (remTextSec ~/ 60);
+    final ratio = (lc['liveTextRatio'] as num?)?.toInt() ?? 3;
+    final quotaEnabled = lc['textQuotaFromLive'] == true;
+    final canOpenText = !quotaEnabled || remTextSec >= 60;
+    final lockPri = '${activeLock['priority'] ?? locksOv['winnerPriority'] ?? 'P6'}';
+    final lockLabel = '${activeLock['label'] ?? locksOv['winnerLabel'] ?? '验收锁就绪'}';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: OverviewCard(
+        key: const ValueKey('today-live-core-card'),
+        leading: OverviewGlyph(AppIcons.voice, tint: liveOnline ? 2 : 5),
+        title: const Text('常态 Gemini Live × 验收锁'),
+        subtitle: Text(
+          liveOnline
+              ? 'Live 通话监督在线（$lockPri · $lockLabel）'
+              : (alwaysOn ? '未连麦即强制切回 Live（$lockPri · $lockLabel）' : '按需连麦（$lockPri · $lockLabel）'),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Switch.adaptive(
+          key: const ValueKey('today-live-always-on-switch'),
+          value: alwaysOn,
+          onChanged: _busy ? null : (v) => unawaited(_toggleAlwaysOnLive(v)),
+        ),
+        onTap: () => unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop)),
+        footer: Padding(
+          padding: const EdgeInsets.only(left: OverviewCard.inset),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: StatusChip(
+                      tone: liveOnline ? StatusTone.ok : (alwaysOn ? StatusTone.warn : StatusTone.idle),
+                      label: liveOnline ? 'Live 在线计分中' : (alwaysOn ? '未在麦 · 切出强拉' : '未开启常驻'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '有效连麦 ${earnedMin}m · 文字余额 ${remTextMin}m（$ratio:1）',
+                      textAlign: TextAlign.end,
+                      style: TextStyle(fontSize: 11.5, color: colors.textTertiary, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.icon(
+                    key: const ValueKey('today-live-connect-btn'),
+                    onPressed: _busy ? null : () => unawaited(_connectGeminiLiveNow()),
+                    icon: const Icon(AppIcons.voice, size: 16),
+                    label: Text(liveOnline ? '保持 Live 监督' : '🎙️ 立即连麦 Live'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('today-live-text-quota-btn'),
+                    onPressed: (_busy || !canOpenText) ? null : () => unawaited(_switchLiveTextWithQuota()),
+                    icon: const Icon(AppIcons.askAi, size: 16),
+                    label: Text(canOpenText ? '💬 用余额进文字 (${remTextMin}m)' : '💬 余额不足 (${remTextSec}s)'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSchedulerCockpitCard(DshColors colors) {
     final nextAct = _scheduler['nextAction'] is Map
         ? Map<String, dynamic>.from(_scheduler['nextAction'] as Map)
@@ -1205,7 +1428,10 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
             PillSegment(2, '治理与档案'),
           ],
           selected: _workspaceTab,
-          onChanged: (v) => setState(() => _workspaceTab = v),
+          onChanged: (v) {
+            setState(() => _workspaceTab = v);
+            if (v == 1) unawaited(_loadWarRoomOnly());
+          },
         ),
         bottom: 12,
       ),
@@ -1230,6 +1456,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
           ledger: timeLedger,
           onTap: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
         ),
+        inset(_buildLiveAndVerifyCoreCard(colors)),
         _buildMainlineCard(colors),
         const SizedBox(height: 16),
       ],
@@ -1270,9 +1497,14 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
                       ),
                     ),
                   ),
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 28),
-                    sliver: SliverList.list(children: sections),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(0, 4, 0, 28),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: sections,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -1282,11 +1514,18 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> {
       );
     }
 
-    return AppPage.list(
+    return AppPage(
       title: 'Today · 今日总揽',
       subtitle: const Text('一句话开局 · 使用情况 · 主线'),
       actions: headerActions,
-      children: sections,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: sections,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -278,4 +278,119 @@ class LiveSignalMonitorTest {
         assertFalse(fgsNetSnap.liveMutedOrIdleSuspect)
         assertTrue(fgsNetSnap.probeTier == "fgs_traffic")
     }
+
+    @Test
+    fun liveHardBlockPolicyClosesColdStartAndTextPageLoopholes() {
+        // 冷启动（从未开启 Live，inDropGraceAfterActive=false）：非豁免第三方 App 直接硬拦截
+        assertTrue(
+            LiveHardBlockPolicy.decide(
+                requireLive = true,
+                liveOnline = false,
+                inTextGrace = false,
+                inConnectingWindow = false,
+                emergencyOrDisarmed = false,
+                inQuietOrNight = false,
+                isAlwaysSafePkg = false,
+                isGeminiPkg = false,
+                inDropGraceAfterActive = false,
+            ) == LiveHardBlockAction.BLOCK_TO_LIVE,
+        )
+
+        // Gemini 普通文字页在无文字余额/非 textGrace 下同样硬拦截
+        assertTrue(
+            LiveHardBlockPolicy.decide(
+                requireLive = true,
+                liveOnline = false,
+                inTextGrace = false,
+                inConnectingWindow = false,
+                emergencyOrDisarmed = false,
+                inQuietOrNight = false,
+                isAlwaysSafePkg = false,
+                isGeminiPkg = true,
+                inDropGraceAfterActive = false,
+            ) == LiveHardBlockAction.BLOCK_GEMINI_TEXT_TO_LIVE,
+        )
+
+        // 正在自动切入 Gemini Live 握手窗（20s）或文字余额窗内必须放行，不得互掐
+        assertTrue(
+            LiveHardBlockPolicy.decide(
+                requireLive = true,
+                liveOnline = false,
+                inTextGrace = false,
+                inConnectingWindow = true,
+                emergencyOrDisarmed = false,
+                inQuietOrNight = false,
+                isAlwaysSafePkg = false,
+                isGeminiPkg = true,
+                inDropGraceAfterActive = false,
+            ) == LiveHardBlockAction.NONE,
+        )
+        assertTrue(
+            LiveHardBlockPolicy.decide(
+                requireLive = true,
+                liveOnline = false,
+                inTextGrace = true,
+                inConnectingWindow = false,
+                emergencyOrDisarmed = false,
+                inQuietOrNight = false,
+                isAlwaysSafePkg = false,
+                isGeminiPkg = true,
+                inDropGraceAfterActive = false,
+            ) == LiveHardBlockAction.NONE,
+        )
+        // 代理 App / 系统应用 / Live 已在线始终放行
+        assertTrue(
+            LiveHardBlockPolicy.decide(
+                requireLive = true,
+                liveOnline = false,
+                inTextGrace = false,
+                inConnectingWindow = false,
+                emergencyOrDisarmed = false,
+                inQuietOrNight = false,
+                isAlwaysSafePkg = true,
+                isGeminiPkg = false,
+                inDropGraceAfterActive = false,
+            ) == LiveHardBlockAction.NONE,
+        )
+    }
+
+    @Test
+    fun heavyProbesAndTrafficFallbackGateContention() {
+        // 息屏状态：一律不跑重探针（0 Shizuku 子进程、0 UsageStats/NetworkStats Binder）
+        assertFalse(
+            LiveSignalMonitor.shouldRunHeavyProbes(
+                screenInteractive = false,
+                requireLiveNow = true,
+                inGeminiPkg = true,
+                geminiNotifActive = true,
+                recentGeminiAudioContext = true,
+            ),
+        )
+        // 已接入 Shizuku 或通知监听时，完全跳过 NetworkStatsManager 防止干扰代理 VPN 节点
+        assertFalse(
+            LiveSignalMonitor.shouldProbeTrafficFallback(
+                heavyAllowed = true,
+                kernelAvailable = true,
+                notifListenerEnabled = false,
+                geminiFgsActive = true,
+            ),
+        )
+        assertFalse(
+            LiveSignalMonitor.shouldProbeTrafficFallback(
+                heavyAllowed = true,
+                kernelAvailable = false,
+                notifListenerEnabled = true,
+                geminiFgsActive = true,
+            ),
+        )
+        // 仅当无 Shizuku 且无通知权限且 Gemini 前台服务在线时，才允许流量兜底
+        assertTrue(
+            LiveSignalMonitor.shouldProbeTrafficFallback(
+                heavyAllowed = true,
+                kernelAvailable = false,
+                notifListenerEnabled = false,
+                geminiFgsActive = true,
+            ),
+        )
+    }
 }
