@@ -312,57 +312,24 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
       _toast('该 Skill 已锁定（Lock），请先解锁再修订');
       return;
     }
-    final ctrl = TextEditingController(text: '${sk['summary'] ?? ''}');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surfaceRaised,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: EditorialTokens.hairlineGold),
-        ),
-        title: Text('修订 Skill · ${sk['name'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '当前版本 v${sk['currentRev'] ?? 1} · 提交后生成不可变新版本',
-              style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 10.5),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: ctrl,
-              maxLines: 4,
-              style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
-              decoration: const InputDecoration(
-                labelText: '新版约束/动作条款 *',
-                labelStyle: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('生成新版本'),
-          ),
-        ],
-      ),
+    final nextText = await MengToPromptDialog.show(
+      context,
+      title: '修订 Skill · ${sk['name'] ?? ''}',
+      subtitle: '当前版本 v${sk['currentRev'] ?? 1} · 提交后生成不可变新版本',
+      initialText: '${sk['summary'] ?? ''}',
+      labelText: '新版约束/动作条款 *',
+      confirmLabel: '生成新版本',
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
+    if (nextText != null && nextText.isNotEmpty) {
       final res = await _channel.companyOp({
         'action': 'skills_manage',
         'skillId': '${sk['id']}',
         'skillAction': 'revise',
-        'summary': ctrl.text.trim(),
+        'summary': nextText,
       });
       await _refresh();
       _toast(res?['ok'] == true ? '已生成 v${EditorialTokens.asMap(res?['skill'])['currentRev'] ?? ''} 不可变修订' : '${res?['error'] ?? '修订失败'}');
     }
-    ctrl.dispose();
   }
 
   Future<void> _openSkillRevisionsSheet(Map<String, dynamic> sk) async {
@@ -1038,24 +1005,17 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
           title: '近期实战成就（同步《万世铭》）',
           trailing: TextButton(
             onPressed: () async {
-              final c = TextEditingController();
-              final ok = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  backgroundColor: EditorialTokens.surfaceRaised,
-                  title: const Text('录入实战结项成就（同步《万世铭》）'),
-                  content: TextField(controller: c, decoration: const InputDecoration(labelText: '完成了哪场真实硬仗 *')),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-                    FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('刻碑入馆')),
-                  ],
-                ),
+              final title = await MengToPromptDialog.show(
+                context,
+                title: '录入实战结项成就（同步《万世铭》）',
+                labelText: '完成了哪场真实硬仗 *',
+                maxLines: 2,
+                confirmLabel: '刻碑入馆',
               );
-              if (ok == true && c.text.trim().isNotEmpty) {
-                await _channel.selfOsOp({'action': 'achievement_add', 'title': c.text.trim(), 'engraveToWanshiming': true});
+              if (title != null && title.isNotEmpty) {
+                await _channel.selfOsOp({'action': 'achievement_add', 'title': title, 'engraveToWanshiming': true});
                 await _refresh();
               }
-              c.dispose();
             },
             child: const Text('+ 成就立碑', style: TextStyle(color: EditorialTokens.gold, fontSize: 12)),
           ),

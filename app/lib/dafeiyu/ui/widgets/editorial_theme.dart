@@ -1,6 +1,7 @@
 import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// MengTo × Obsidian 暗墨玻璃与工程边框设计系统（framed-tech-dark-border-gradient / dark-glass-clean-layout / beautiful-shadows）。
 class EditorialTokens {
@@ -572,6 +573,143 @@ class SheetDragHandle extends StatelessWidget {
             ),
             ?trailing,
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 自管理 TextEditingController 生命周期的暗墨玻璃输入弹窗（彻底杜绝退场动画期内过早 dispose 报错）。
+class MengToPromptDialog extends StatefulWidget {
+  const MengToPromptDialog({
+    super.key,
+    required this.title,
+    this.subtitle = '',
+    this.initialText = '',
+    this.labelText,
+    this.hintText,
+    this.maxLines = 4,
+    this.autofocus = false,
+    this.confirmLabel = '确定',
+    this.showPasteButton = false,
+  });
+
+  final String title;
+  final String subtitle;
+  final String initialText;
+  final String? labelText;
+  final String? hintText;
+  final int maxLines;
+  final bool autofocus;
+  final String confirmLabel;
+  final bool showPasteButton;
+
+  static Future<String?> show(
+    BuildContext context, {
+    required String title,
+    String subtitle = '',
+    String initialText = '',
+    String? labelText,
+    String? hintText,
+    int maxLines = 4,
+    bool autofocus = false,
+    String confirmLabel = '确定',
+    bool showPasteButton = false,
+  }) =>
+      showDialog<String>(
+        context: context,
+        builder: (_) => MengToPromptDialog(
+          title: title,
+          subtitle: subtitle,
+          initialText: initialText,
+          labelText: labelText,
+          hintText: hintText,
+          maxLines: maxLines,
+          autofocus: autofocus,
+          confirmLabel: confirmLabel,
+          showPasteButton: showPasteButton,
+        ),
+      );
+
+  @override
+  State<MengToPromptDialog> createState() => _MengToPromptDialogState();
+}
+
+class _MengToPromptDialogState extends State<MengToPromptDialog> {
+  late final TextEditingController _ctrl = TextEditingController(text: widget.initialText);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: EditorialTokens.surfaceRaised,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: EditorialTokens.hairlineGold),
+      ),
+      title: Text(
+        widget.title,
+        style: const TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800),
+      ),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.subtitle.isNotEmpty) ...[
+                Text(
+                  widget.subtitle,
+                  style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 11),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (widget.showPasteButton) ...[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      final data = await Clipboard.getData('text/plain');
+                      if (mounted && data?.text != null) {
+                        _ctrl.text = data!.text!;
+                      }
+                    },
+                    icon: const Icon(Icons.content_paste, size: 15),
+                    label: const Text('粘贴剪贴板'),
+                  ),
+                ),
+              ],
+              TextField(
+                controller: _ctrl,
+                autofocus: widget.autofocus,
+                maxLines: widget.maxLines,
+                style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: widget.labelText,
+                  labelStyle: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
+                  hintText: widget.hintText,
+                  hintStyle: const TextStyle(color: EditorialTokens.inkSubtle, fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+          onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
+          child: Text(widget.confirmLabel),
         ),
       ],
     );

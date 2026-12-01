@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../channels/proactive_state.dart';
 import 'horizon_dossier_page.dart';
@@ -561,66 +560,24 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
   }
 
   Future<void> _openImportPlaybookDialog() async {
-    final ctrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surfaceRaised,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: EditorialTokens.hairlineGold),
-        ),
-        title: const Text('导入 Gemini【大肥鱼分析剧本】', style: TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              '粘贴 Gemini 生成的分步剧本，自动解析成 NextTodo 依赖轨道并开启逐步揭示锁。',
-              style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () async {
-                  final data = await Clipboard.getData('text/plain');
-                  if (data?.text != null) ctrl.text = data!.text!;
-                },
-                icon: const Icon(Icons.content_paste, size: 15),
-                label: const Text('粘贴剪贴板'),
-              ),
-            ),
-            TextField(
-              controller: ctrl,
-              maxLines: 7,
-              style: const TextStyle(color: EditorialTokens.ink, fontSize: 12),
-              decoration: const InputDecoration(
-                hintText: '【大肥鱼分析剧本】省考选岗\nStep 1 | 目标：... | 需调用：浏览器 15m | 奖励：+15m\n揭示材料：...\n思考验收：...',
-                hintStyle: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 11),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('解析导入轨道'),
-          ),
-        ],
-      ),
+    final rawText = await MengToPromptDialog.show(
+      context,
+      title: '导入 Gemini【大肥鱼分析剧本】',
+      subtitle: '粘贴 Gemini 生成的分步剧本，自动解析成 NextTodo 依赖轨道并开启逐步揭示锁。',
+      hintText: '【大肥鱼分析剧本】省考选岗\nStep 1 | 目标：... | 需调用：浏览器 15m | 奖励：+15m\n揭示材料：...\n思考验收：...',
+      maxLines: 7,
+      confirmLabel: '解析导入轨道',
+      showPasteButton: true,
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
+    if (rawText != null && rawText.isNotEmpty) {
       setState(() => _busy = true);
-      final res = await _channel.dagOp({'action': 'import_playbook', 'rawText': ctrl.text.trim(), 'track': 'primary'});
+      final res = await _channel.dagOp({'action': 'import_playbook', 'rawText': rawText, 'track': 'primary'});
       await _refresh();
       if (mounted) {
         setState(() => _busy = false);
         _toast(res?['ok'] == true ? '已导入轨道并锁定未解锁步骤' : '${res?['error'] ?? '导入被 CFO WIP 闸门拦截'}');
       }
     }
-    ctrl.dispose();
   }
 
   Future<void> _openBoardroomModal() async {
@@ -711,38 +668,19 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
   }
 
   Future<void> _throwInspirationQuick(String activeTaskId) async {
-    final ctrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surfaceRaised,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: EditorialTokens.hairline),
-        ),
-        title: const Text('1 秒杂念中转匣（绝不切出当下）', style: TextStyle(color: EditorialTokens.ink, fontSize: 15, fontWeight: FontWeight.w700)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(color: EditorialTokens.ink),
-          decoration: const InputDecoration(hintText: '突然想起来的事先丢进来，收工再部署...'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('暂存'),
-          ),
-        ],
-      ),
+    final text = await MengToPromptDialog.show(
+      context,
+      title: '1 秒杂念中转匣（绝不切出当下）',
+      hintText: '突然想起来的事先丢进来，收工再部署...',
+      maxLines: 3,
+      autofocus: true,
+      confirmLabel: '暂存',
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
-      await _channel.dagOp({'action': 'inspirations_add', 'text': ctrl.text.trim(), 'sourceTaskId': activeTaskId});
+    if (text != null && text.isNotEmpty) {
+      await _channel.dagOp({'action': 'inspirations_add', 'text': text, 'sourceTaskId': activeTaskId});
       _toast('已扔进舒时待部署杂念池，继续当前一棒');
       await _refresh();
     }
-    ctrl.dispose();
   }
 
   @override
