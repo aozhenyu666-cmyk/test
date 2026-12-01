@@ -31,7 +31,8 @@ const nonEmpty = (s, fallback) => (typeof s === 'string' && s.trim() ? s.trim() 
  * @param {number} p.neutralWorkQuotaMin 中立通讯 App 工作时段共享总量上限（默认 35 分钟）
  */
 export function buildLockDecision({ arbiter = null, work = null, installed = [], tierOf = () => 'other', quota = null,
-  lease = null, radarDeny = [], today = [], neutralWorkQuotaMin = DEFAULT_NEUTRAL_WORK_QUOTA_MIN, now = Date.now() } = {}) {
+  lease = null, radarDeny = [], today = [], neutralWorkQuotaMin = DEFAULT_NEUTRAL_WORK_QUOTA_MIN,
+  requireFunReport = false, spendPass = null, customAllow = [], now = Date.now() } = {}) {
   const a = arbiter || { priority: 'P6', source: 'AUTONOMY_RELAXED', label: '自主推进态' }
   const pkgs = (Array.isArray(installed) ? installed : []).map((x) => ({ pkg: String(x?.pkg || ''), label: String(x?.label || '') })).filter((x) => x.pkg)
   const ofTier = (t) => pkgs.filter((x) => tierOf(x.pkg, x.label) === t).map((x) => x.pkg)
@@ -79,6 +80,11 @@ export function buildLockDecision({ arbiter = null, work = null, installed = [],
     commQuota,
   }
 
+  const safeCustomAllow = uniq(Array.isArray(customAllow) ? customAllow : []).filter((p) => {
+    const t = tierOf(p, labelOf(p))
+    return t !== 'fun' && t !== 'game'
+  })
+
   if (a.priority === 'P0') {
     return { ...base, mode: 'open', allow: [], deny: [], needPass: [], why: nonEmpty(a.why, '紧急放行中'), unlockHow: nonEmpty(a.unlockHow, '倒计时结束后恢复') }
   }
@@ -124,7 +130,7 @@ export function buildLockDecision({ arbiter = null, work = null, installed = [],
           : a.priority === 'P3' ? 'CONTRACT_OVERDUE_STRICT'
             : a.priority === 'P3.5' ? 'TAKEOVER_STRICT'
               : a.priority === 'P4' ? 'BOUT_STRICT' : '')
-    const strictWorkAllow = [...WORK_DEFAULT, ...ofTier('work'), ...GEMINI_PACKAGES, ...PROXY_PACKAGES]
+    const strictWorkAllow = [...WORK_DEFAULT, ...ofTier('work'), ...safeCustomAllow, ...GEMINI_PACKAGES, ...PROXY_PACKAGES]
     const extra = role === 'GEMINI_LIVE_CELL'
       ? [...GEMINI_PACKAGES, ...PROXY_PACKAGES]
       : (['CONTRACT_OVERDUE_STRICT', 'TAKEOVER_STRICT', 'BOUT_STRICT'].includes(role) ? strictWorkAllow : [])
@@ -156,10 +162,10 @@ export function buildLockDecision({ arbiter = null, work = null, installed = [],
     }
   }
 
-  // 干活态（契约柔性期、局、忙时、专时）：白名单 = 工作层 + 这一段声明的 App + 手上的通行证 + 未超额度的中立通讯 App。
+  // 干活态（契约柔性期、局、忙时、专时）：白名单 = 工作层 + 自定义白名单 + 这一段声明的 App + 手上的通行证 + 未超额度的中立通讯 App。
   if (a.priority === 'P5' || work?.active) {
     const allow = uniq([
-      ...WORK_DEFAULT, ...ofTier('work'),
+      ...WORK_DEFAULT, ...ofTier('work'), ...safeCustomAllow,
       ...(Array.isArray(a.allow) && !a.allow.includes('*') ? a.allow : []),
       ...(Array.isArray(work?.allow) ? work.allow : []),
       ...(leaseApp ? [leaseApp] : []),
@@ -186,8 +192,10 @@ export function buildLockDecision({ arbiter = null, work = null, installed = [],
     }
   }
 
-  // 自由态：只锁临时锁、额度用完的那一层（底座与永不锁 App 绝不进 deny / needPass）。
+  // 自由态：只锁临时锁、未报备娱乐（若开启强制报备）以及额度用完的那一层（底座与永不锁 App 绝不进 deny / needPass）。
   const q = quota || { funOut: false, gameOut: false }
+  const spendPassActive = Boolean(spendPass && Number(spendPass.until) > now)
+  const funReportNeeded = Boolean(requireFunReport && !spendPassActive)
   const deny = []
   for (const d of Array.isArray(radarDeny) ? radarDeny : []) {
     const pkg = String(d?.app || '').trim()
@@ -197,19 +205,29 @@ export function buildLockDecision({ arbiter = null, work = null, installed = [],
   }
   if (q.funOut) for (const p of ofTier('fun')) if (!safeBase(p)) deny.push({ app: p, until: 0, why: '今天的娱乐额度用完了' })
   if (q.gameOut) for (const p of ofTier('game')) if (!safeBase(p)) deny.push({ app: p, until: 0, why: '今天的游戏额度用完了' })
+  if (funReportNeeded) {
+    for (const p of [...ofTier('fun'), ...ofTier('game')]) {
+      if (!safeBase(p)) deny.push({ app: p, until: 0, why: '进入娱乐前请先在大肥鱼报备用途（玩什么）并扣减基础积分/余额' })
+    }
+  }
   const seen = new Set()
   const denyUniq = deny.filter((d) => (seen.has(d.app) ? false : seen.add(d.app)))
   const needPassFree = q.funOut ? ofTier('dual').filter((p) => p !== leaseApp && !safeBase(p)) : []
+  const funReportBlocking = Boolean(funReportNeeded && !q.funOut && !q.gameOut && denyUniq.some((d) => String(d.why || '').includes('报备')))
   return {
     ...base,
     mode: 'free',
     allow: [],
     deny: denyUniq,
     needPass: needPassFree,
-    why: nonEmpty(q.line, denyUniq.length ? (denyUniq[0].why || '临时锁定中') : '自由态'),
+    why: funReportBlocking
+      ? '自由态娱乐需先报备用途（玩什么）并划扣基础积分/余额'
+      : nonEmpty(q.line, denyUniq.length ? (denyUniq[0].why || '临时锁定中') : '自由态'),
     unlockHow: q.funOut
       ? '额度用完：通过一局验收 +15 分钟，或明天再来'
-      : (denyUniq.length ? '临时锁：到期自动解除，或回到正事 App / 使用紧急放行' : '额度内随便用'),
+      : (funReportBlocking
+          ? '打开大肥鱼「锁与余额」点击「娱乐报备」，写清玩什么即可按分钟放行'
+          : (denyUniq.length ? '临时锁：到期自动解除，或回到正事 App / 使用紧急放行' : '额度内随便用')),
   }
 }
 

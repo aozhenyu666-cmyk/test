@@ -196,7 +196,7 @@ function findZoneIn(predicate) {
 
 test('分时花余额：验收逾期严禁花（verify-overdue）、白天未过保底上限 30m 且自动截断、过保底解除、午休不占白天槽', async () => {
   const DAYTIME_TZ = findZoneIn((m) => (m >= 8 * 60 && m < 11 * 60 + 50) || (m >= 14 * 60 && m < 17 * 60 + 50))
-  const LUNCH_TZ = findZoneIn((m) => m >= 12 * 60 && m < 13 * 60 + 50)
+  const LUNCH_TZ = findZoneIn((m) => m >= 13 * 60 + 5 && m < 13 * 60 + 55)
   assert.ok(DAYTIME_TZ, '应能找到当前处于白天工作窗的时区')
   assert.ok(LUNCH_TZ, '应能找到当前处于午休窗的时区')
 

@@ -41,6 +41,7 @@ export function createLocksOverviewRuntime(deps) {
     daytimeSpentMinToday,
     sealHm,
     workStoreNow,
+    evalHardBlackoutNow = null,
   } = deps
 
   function formatRecentActionEntry(e, tz) {
@@ -138,11 +139,13 @@ export function createLocksOverviewRuntime(deps) {
         action = e.downgradedByHardCap ? '行为提醒(满额降级)' : '行为雷达触发'
         target = targetApps() || String(e.kind || '')
         break
-      case 'balance-spend':
+      case 'balance-spend': {
         actor = actorOf(e.by || 'panel')
-        action = '花余额放松'
-        target = `${Number(e.minutes) || 0} 分钟` + (e.window === 'lunch' ? '（午休窗）' : e.window === 'evening' ? '（晚间窗）' : e.window === 'daytime' ? '（白天槽）' : '')
+        action = e.what ? '娱乐报备' : '花余额放松'
+        const winTag = e.window === 'lunch' ? '（午休窗）' : e.window === 'evening' ? '（晚间窗）' : e.window === 'daytime' ? '（白天槽）' : ''
+        target = `${Number(e.minutes) || 0} 分钟${e.what ? ' · ' + String(e.what) : ''}${winTag}`
         break
+      }
       case 'intensity-tighten':
       case 'intensity-change':
       case 'intensity-promoted':
@@ -222,9 +225,11 @@ export function createLocksOverviewRuntime(deps) {
       allVerifyCleared: false, nextDueBlock: null, activeVerifyBlock: null, activeStrictBlock: null,
       overdueVerifyBlocks: [], dayBlocks: [],
     }
-    const lockArbiter = (() => { try { return v4Hub?.computeLockArbiter?.(now) } catch { return null } })() || {
+    const hardBlackoutNow = (() => { try { return evalHardBlackoutNow ? evalHardBlackoutNow(now, tz) : null } catch { return null } })()
+    const lockArbiter = (() => { try { return v4Hub?.computeLockArbiter?.(now, { hardBlackout: hardBlackoutNow }) } catch { return null } })() || {
       active: false, priority: 'P6', source: 'AUTONOMY_RELAXED', label: '自主推进态', why: '', unlockHow: '',
     }
+    const hardBlackoutActive = Boolean(hardBlackoutNow?.active || lockArbiter?.priority === 'P1.1' || lockArbiter?.source === 'HARD_BLACKOUT')
     const verifyOverdue = Boolean(overdueSeal || overdueContract || dayBlockOverdue || lockArbiter?.priority === 'P3' || lockArbiter?.source === 'CONTRACT_OVERDUE_STRICT')
 
     const activeLock = {
@@ -314,6 +319,16 @@ export function createLocksOverviewRuntime(deps) {
           ? '深夜睡眠护栏生效中（00:30–07:00 锁定娱乐）'
           : (evLock ? `晚间娱乐上限（${ev.cap} 分钟）已用完，锁到明早 07:00` : `未触发 · 18:00 起晚间上限 ${ev.cap}m，00:30–07:00 深夜锁`),
         unlockHow: '次日晨间 07:00 自动解封（电话/短信/地图/支付始终放行）',
+      },
+      {
+        id: 'HARD_BLACKOUT',
+        priority: 'P1.1',
+        name: '每日 1h 考试静默 & 绝对禁机',
+        active: hardBlackoutActive,
+        summary: hardBlackoutActive
+          ? String(hardBlackoutNow?.reason || '每日考试静默 / 绝对禁机生效中')
+          : `每日固定 1 小时考试静默（${hardBlackoutNow?.dailySilentExam?.window || '12:00-13:00'} · 仅纸笔交流 · 禁设深夜）`,
+        unlockHow: String(hardBlackoutNow?.unlockHow || '考试静默窗口结束自动解除（期间不可用手机/不可改点）'),
       },
       {
         id: 'GEMINI_LIVE_CELL',
@@ -557,7 +572,9 @@ export function createLocksOverviewRuntime(deps) {
           : (floorPassed ? '白天工作时段（今日保底已过，自由花余额）' : '白天工作时段（零散上限 30m）')
 
     let spendBlockReason = ''
-    if (verifyOverdue) {
+    if (hardBlackoutActive) {
+      spendBlockReason = '当前处于每日考试静默 / 绝对禁机时段，全面禁止手机娱乐与报备'
+    } else if (verifyOverdue) {
       spendBlockReason = '当前有已到点未过保底的验收点（严锁中），请先交付验收或保底再解锁，不可用零散余额绕过'
     } else if (evLock) {
       spendBlockReason = '今晚的娱乐上限已用完，锁到明早 07:00'
@@ -584,6 +601,8 @@ export function createLocksOverviewRuntime(deps) {
 
     const wallet = {
       availableMin: Number(tl.funLeft) || 0,
+      baseFunMin: Number(tl.funQuota) || 30,
+      requireFunReport: config.requireFunReport !== false,
       carryInMin: Number(tl.carry) || 0,
       earnedBankMin,
       earnedBankCap: 60,
@@ -603,7 +622,13 @@ export function createLocksOverviewRuntime(deps) {
       spendBlockReason,
       nextFreeWindowText,
       activeSpendPass: sp
-        ? { until: Number(sp.until), minutes: Number(sp.minutes) || 0, reason: String(sp.reason || ''), untilHm: zoneHm(Number(sp.until), tz) }
+        ? {
+            until: Number(sp.until),
+            minutes: Number(sp.minutes) || 0,
+            what: String(sp.what || ''),
+            reason: String(sp.reason || ''),
+            untilHm: zoneHm(Number(sp.until), tz),
+          }
         : null,
       lockShadow: config.lockShadow !== false,
     }
@@ -713,6 +738,8 @@ export function createLocksOverviewRuntime(deps) {
       winnerId,
       dayWorkWallEnabled,
       verifyClearedToday: Boolean(dayVerify?.allVerifyCleared),
+      dailySilentExam: hardBlackoutNow?.dailySilentExam || null,
+      hardBlackout: hardBlackoutNow || null,
       effectiveDecision,
       hands,
       lastIntercept,

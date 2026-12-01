@@ -9,6 +9,8 @@ extension _LocksBalanceSections on _LocksBalancePageState {
     required Map<String, dynamic> overview,
   }) {
     final defaultAllow = _resolveDefaultAllow(overview);
+    final silentExam = _resolveDailySilentExam(overview);
+    final silentWin = '${silentExam['window'] ?? '12:00-13:00'}';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: GlassSurface(
@@ -26,7 +28,7 @@ extension _LocksBalanceSections on _LocksBalancePageState {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '反向白名单单开舱（填平发呆洼地）',
+                      '白名单槽位（${defaultAllow.length}/4）& 单开舱',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleSmall,
@@ -40,11 +42,60 @@ extension _LocksBalanceSections on _LocksBalancePageState {
                     ),
                     onPressed: _busy ? null : () => unawaited(_handleEditDefaultAllow(overview)),
                     icon: const Icon(AppIcons.verified, size: 15),
-                    label: Text('调整手机默认白名单（${defaultAllow.length}）'),
+                    label: Text('修改白名单（${defaultAllow.length}/4）'),
                   ),
                 ],
               ),
+              if (defaultAllow.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final pkg in defaultAllow.take(4))
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        label: Text(_allowLabelOf(pkg), style: theme.textTheme.labelSmall),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Icon(AppIcons.lockActive, size: 16, color: colors.warning),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '每日 1h 考试静默：$silentWin',
+                            style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            '仅纸笔交流 · 手机与双鱼全静默（禁设 23:00–07:00）',
+                            style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      key: const ValueKey('locks-daily-silent-exam-btn'),
+                      onPressed: _busy ? null : () => unawaited(_handleEditDailySilentExam(overview)),
+                      child: const Text('调时段'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,

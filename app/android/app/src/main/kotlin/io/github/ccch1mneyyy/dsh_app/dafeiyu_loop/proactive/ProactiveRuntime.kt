@@ -2077,7 +2077,7 @@ object ProactiveRuntime {
         val inDropGraceAfterActive = lastGeminiVoiceActiveAt > 0L &&
             (now - lastGeminiVoiceActiveAt) < v6LiveDropGraceSec.coerceIn(5, 600) * 1000L
 
-        if (requireLiveNow && !emergencyOrDisarmed && !nightOrQuiet && !inTextGrace && !inConnecting && !isSafeLivePkg) {
+        if (requireLiveNow && !FishLiveRelay.isStandaloneInstalled(app) && !emergencyOrDisarmed && !nightOrQuiet && !inTextGrace && !inConnecting && !isSafeLivePkg) {
             val isGem = packageName in GEMINI_PACKAGES
             val screenTextNow = if (isGem) {
                 runCatching { io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.MaskedSummaryHelper.maskedSummary(600) }.getOrNull()
@@ -2698,21 +2698,25 @@ object ProactiveRuntime {
                     }
                     Log.i(TAG, "geminiAutoPull(voiceOnly): topic=$pullTopic")
                 } else if (autoClickLive) {
-                    if (autoPull["force"] == true && VisibleSurface.isHeldBy(VisibleSurface.OWNER_INTERCEPT)) {
-                        releaseCompanionLock()
-                    }
-                    GeminiAutoLauncher.launchAndAutomateLive(
-                        app = app,
-                        topic = pullTopic,
-                        brief = pullBrief,
-                        voiceLine = if (latestLiveSignals.voiceLiveActive) "" else voiceLine,
-                        mode = pullMode,
-                        autoClickLive = true,
-                        requestScreenShare = requestScreenShare,
-                        requestCamera = requestCamera,
-                        directLive = pullDirectLive,
-                    ) { opened ->
-                        Log.i(TAG, "geminiAutoPull(live): topic=$pullTopic mode=$pullMode share=$requestScreenShare opened=$opened")
+                    if (FishLiveRelay.forwardBrief(app, pullTopic, pullBrief, directLive = pullDirectLive)) {
+                        Log.i(TAG, "geminiAutoPull(relayed to FishLive): topic=$pullTopic")
+                    } else {
+                        if (autoPull["force"] == true && VisibleSurface.isHeldBy(VisibleSurface.OWNER_INTERCEPT)) {
+                            releaseCompanionLock()
+                        }
+                        GeminiAutoLauncher.launchAndAutomateLive(
+                            app = app,
+                            topic = pullTopic,
+                            brief = pullBrief,
+                            voiceLine = if (latestLiveSignals.voiceLiveActive) "" else voiceLine,
+                            mode = pullMode,
+                            autoClickLive = true,
+                            requestScreenShare = requestScreenShare,
+                            requestCamera = requestCamera,
+                            directLive = pullDirectLive,
+                        ) { opened ->
+                            Log.i(TAG, "geminiAutoPull(live): topic=$pullTopic mode=$pullMode share=$requestScreenShare opened=$opened")
+                        }
                     }
                 } else {
                     GeminiAutoLauncher.launch(
@@ -3320,6 +3324,7 @@ object ProactiveRuntime {
 
     private fun onLiveHardwareSignalChanged(ctx: Context) {
         if (!::app.isInitialized) return
+        if (FishLiveRelay.isStandaloneInstalled(ctx)) return
         val requireLiveNow = (liveCoreAlwaysOn || unifiedPlanLiveRequired) && liveCoreStrict
         liveSignalExecutor.execute {
             val front = runCatching { NowFeed.snapshot(SystemClock.elapsedRealtime()).app }.getOrNull()
@@ -3436,6 +3441,7 @@ object ProactiveRuntime {
 
     private fun checkGeminiTextPageDrop(now: Long, frontPkg: String?, screenText: String?) {
         if (!::app.isInitialized) return
+        if (FishLiveRelay.isStandaloneInstalled(app)) return
         val requireLive = liveCoreAlwaysOn || unifiedPlanLiveRequired
         if (!requireLive || !liveCoreStrict) return
         if (inEmergencyPass(now) || LockSafety.disarmed(app, now)) return
@@ -4194,16 +4200,20 @@ object ProactiveRuntime {
                 val wantShare = res["wantScreenShare"] != false
                 main.post {
                     markLiveConnecting(20_000L)
-                    GeminiAutoLauncher.launchAndAutomateLive(
-                        app = app,
-                        topic = topic,
-                        brief = brief,
-                        voiceLine = voiceLine,
-                        mode = "instant",
-                        autoClickLive = true,
-                        requestScreenShare = wantShare,
-                    ) { opened ->
-                        done?.invoke(opened, topic)
+                    if (FishLiveRelay.forwardBrief(app, topic, brief, directLive = false)) {
+                        done?.invoke(true, topic)
+                    } else {
+                        GeminiAutoLauncher.launchAndAutomateLive(
+                            app = app,
+                            topic = topic,
+                            brief = brief,
+                            voiceLine = voiceLine,
+                            mode = "instant",
+                            autoClickLive = true,
+                            requestScreenShare = wantShare,
+                        ) { opened ->
+                            done?.invoke(opened, topic)
+                        }
                     }
                 }
             },

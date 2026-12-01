@@ -631,10 +631,10 @@ test('[locksOverview & recentActions & jsonl compaction] 全量 8 锁大盘、�
     assert.ok(ov)
     assert.equal(typeof ov.activeLock.active, 'boolean')
     assert.equal(typeof ov.activeLock.verifyOverdue, 'boolean')
-    assert.equal(ov.allLocks.length, 8)
+    assert.equal(ov.allLocks.length, 9)
     assert.deepEqual(
       ov.allLocks.map((x) => x.priority),
-      ['P0', 'P1', 'P2', 'P3', 'P3.5', 'P4', 'P5', 'P6'],
+      ['P0', 'P1', 'P1.1', 'P2', 'P3', 'P3.5', 'P4', 'P5', 'P6'],
     )
     assert.equal(ov.wallet.carryInMin, 45)
     assert.equal(ov.wallet.earnedBankCap, 60)
@@ -661,7 +661,7 @@ test('[locksOverview & recentActions & jsonl compaction] 全量 8 锁大盘、�
     // GET /today 同步返回 locksOverview
     const todayRes = await get('/today')
     assert.ok(todayRes.locksOverview)
-    assert.equal(todayRes.locksOverview.allLocks.length, 8)
+    assert.equal(todayRes.locksOverview.allLocks.length, 9)
 
     // seals.jsonl & ctx-budget.jsonl 超过 512KB 自动压缩保留最新 300 行
     const bigLine = JSON.stringify({ at: Date.now(), role: 'companion', chars: 500, tokens: 120, kept: ['persona', 'pad-' + 'x'.repeat(180)], dropped: [] }) + '\n'

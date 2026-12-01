@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_live"
+        android:shortcutId="direct_live"
+        android:shortcutLongLabel="@string/shortcut_direct_long"
+        android:shortcutShortLabel="@string/shortcut_direct_short">
+        <intent
+            android:action="io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_DIRECT_LIVE"
+            android:targetClass="io.github.ccch1mneyyy.dsh_app.fish.live.ui.QuickLaunchActivity"
+            android:targetPackage="io.github.ccch1mneyyy.dsh_app.fish.live" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_tile_live"
+        android:shortcutId="inject_live"
+        android:shortcutLongLabel="@string/shortcut_inject_long"
+        android:shortcutShortLabel="@string/shortcut_inject_short">
+        <intent
+            android:action="io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_INJECT_LIVE"
+            android:targetClass="io.github.ccch1mneyyy.dsh_app.fish.live.ui.QuickLaunchActivity"
+            android:targetPackage="io.github.ccch1mneyyy.dsh_app.fish.live" />
+    </shortcut>
+</shortcuts>

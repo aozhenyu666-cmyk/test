@@ -482,6 +482,13 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".dafeiyu_loop.proactive.FishLiveStatsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_LIVE_STATS_BROADCAST" />
+            </intent-filter>
+        </receiver>
         <!-- Chat artifacts: hands one file at a time to the app that opens it (files/FilesPlugin.kt). -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -525,5 +532,6 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
         <package android:name="io.github.ccch1mneyyy.dsh_app.fish.guardian" />
+        <package android:name="io.github.ccch1mneyyy.dsh_app.fish.live" />
     </queries>
 </manifest>

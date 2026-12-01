@@ -15,6 +15,60 @@ import { test as jlTest, validate as jlValidate } from './jsonlogic.js'
 const DAY_MS = 86_400_000
 const HOUR_MS = 3_600_000
 
+export const DAILY_SILENT_EXAM_DURATION_MIN = 60
+export const DAILY_SILENT_EXAM_MIN_START = 7 * 60
+export const DAILY_SILENT_EXAM_MAX_START = 22 * 60
+export const DAILY_SILENT_EXAM_DEFAULT_START = 12 * 60
+
+export function formatHmMin(minuteOfDay) {
+  const m = ((Math.round(Number(minuteOfDay) || 0) % 1440) + 1440) % 1440
+  const hh = String(Math.floor(m / 60)).padStart(2, '0')
+  const mm = String(m % 60).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+export function validateDailySilentExamStart(rawStart) {
+  let startMin = NaN
+  if (typeof rawStart === 'number' && Number.isFinite(rawStart)) {
+    startMin = Math.round(rawStart)
+  } else if (typeof rawStart === 'string') {
+    const clean = rawStart.trim()
+    if (/^\d{1,4}$/.test(clean)) {
+      startMin = Math.round(Number(clean))
+    } else {
+      const m = clean.match(/^(\d{1,2}):(\d{2})(?:\s*[-~–].*)?$/)
+      if (m) {
+        const hh = Number(m[1])
+        const mm = Number(m[2])
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+          startMin = hh * 60 + mm
+        }
+      }
+    }
+  }
+  if (!Number.isFinite(startMin) || startMin < 0 || startMin >= 1440) {
+    return {
+      ok: false,
+      error: 'invalid-time',
+      text: '请输入 07:00–22:00 之间的有效开始时间（如 12:00 或 14:30）。',
+    }
+  }
+  if (startMin < DAILY_SILENT_EXAM_MIN_START || startMin > DAILY_SILENT_EXAM_MAX_START) {
+    return {
+      ok: false,
+      error: 'sleep-window-forbidden',
+      text: '每日 1 小时考试静默不可设在深夜睡眠时段（23:00–07:00 / 24 点后），请选择 07:00–22:00 之间的开始时间。',
+    }
+  }
+  const endMin = startMin + DAILY_SILENT_EXAM_DURATION_MIN
+  return {
+    ok: true,
+    startMin,
+    endMin,
+    window: `${formatHmMin(startMin)}-${formatHmMin(endMin)}`,
+  }
+}
+
 export const DEFAULT_FRAMEWORK = Object.freeze({
   modalityPreset: 'plan_live_strict',
   liveCheckMode: 'any_live',
@@ -49,6 +103,8 @@ export const DEFAULT_FRAMEWORK = Object.freeze({
   blackoutEnabled: true,
   blackoutWindows: Object.freeze([]),
   blackoutAllowGemini: true,
+  dailySilentExamEnabled: true,
+  dailySilentExamStartMin: DAILY_SILENT_EXAM_DEFAULT_START,
   fragmentedWindows: Object.freeze(['11:30-13:30', '17:30-19:30']),
   deskMoatWindows: Object.freeze(['09:00-11:30', '14:30-17:30', '20:00-22:00']),
 })
@@ -348,6 +404,13 @@ export function normalizeFramework(raw = {}) {
       typeof s.blackoutWindows === 'string' ? s.blackoutWindows.split(/[,，\n;]+/) : s.blackoutWindows,
       DEFAULT_FRAMEWORK.blackoutWindows,
     ),
+    dailySilentExamEnabled: s.dailySilentExamEnabled !== undefined
+      ? Boolean(s.dailySilentExamEnabled)
+      : DEFAULT_FRAMEWORK.dailySilentExamEnabled,
+    dailySilentExamStartMin: (() => {
+      const checked = validateDailySilentExamStart(s.dailySilentExamStartMin ?? s.dailySilentExamStartHm)
+      return checked.ok ? checked.startMin : DEFAULT_FRAMEWORK.dailySilentExamStartMin
+    })(),
     fragmentedWindows: cleanWindows(s.fragmentedWindows, DEFAULT_FRAMEWORK.fragmentedWindows),
     deskMoatWindows: cleanWindows(s.deskMoatWindows, DEFAULT_FRAMEWORK.deskMoatWindows),
   }
@@ -3423,6 +3486,18 @@ export function evaluateHardBlackout(frameworkRaw = {}, {
 } = {}) {
   const fw = normalizeFramework(frameworkRaw)
   const gemPkgs = Array.isArray(geminiPackages) ? geminiPackages.filter(Boolean) : []
+  const dailyStart = fw.dailySilentExamStartMin
+  const dailyEnd = dailyStart + DAILY_SILENT_EXAM_DURATION_MIN
+  const dailySilentWin = `${formatHmMin(dailyStart)}-${formatHmMin(dailyEnd)}`
+  const dailySilentExam = {
+    enabled: fw.dailySilentExamEnabled,
+    startMin: dailyStart,
+    endMin: dailyEnd,
+    window: dailySilentWin,
+    durationMin: DAILY_SILENT_EXAM_DURATION_MIN,
+    minStartHm: formatHmMin(DAILY_SILENT_EXAM_MIN_START),
+    maxStartHm: formatHmMin(DAILY_SILENT_EXAM_MAX_START),
+  }
   if (emergencyActive) {
     return {
       active: false,
@@ -3432,6 +3507,7 @@ export function evaluateHardBlackout(frameworkRaw = {}, {
       allowGemini: fw.blackoutAllowGemini,
       windows: fw.blackoutWindows,
       enabled: fw.blackoutEnabled,
+      dailySilentExam,
       allow: [],
       reason: 'P0 紧急通行放行中，暂挂绝对禁机',
     }
@@ -3447,18 +3523,39 @@ export function evaluateHardBlackout(frameworkRaw = {}, {
     return {
       active: true,
       kind: 'manual',
+      silentExam: !allowGemini,
       untilMs: manualUntil,
       remainingMin,
       allowGemini,
       windows: fw.blackoutWindows,
       enabled: fw.blackoutEnabled,
+      dailySilentExam,
       allow: allowGemini ? [...gemPkgs] : [],
       reason,
       unlockHow: `剩余 ${remainingMin} 分钟到点自动解封（禁机期内不可刷题、不可花余额、不可缩短）`,
     }
   }
+  const mod = ((Math.round(Number(minuteOfDay) || 0) % 1440) + 1440) % 1440
+  if (fw.dailySilentExamEnabled && mod >= dailyStart && mod < dailyEnd) {
+    const remainingMin = Math.max(1, dailyEnd - mod)
+    const untilMs = now + remainingMin * 60_000
+    return {
+      active: true,
+      kind: 'daily_silent_exam',
+      silentExam: true,
+      window: dailySilentWin,
+      untilMs,
+      remainingMin,
+      allowGemini: false,
+      windows: fw.blackoutWindows,
+      enabled: fw.blackoutEnabled,
+      dailySilentExam,
+      allow: [],
+      reason: `每日固定 1 小时考试静默模态（${dailySilentWin} · 余 ${remainingMin}m · 仅纸笔交流，手机全面静默）`,
+      unlockHow: `考试静默 ${dailySilentWin} 结束自动解除（期间不可用手机/不可改点/双鱼与提醒全面静音）`,
+    }
+  }
   if (fw.blackoutEnabled && fw.blackoutWindows.length) {
-    const mod = ((Math.round(Number(minuteOfDay) || 0) % 1440) + 1440) % 1440
     const matchedWin = inAnyWindow(mod, fw.blackoutWindows)
     if (matchedWin) {
       const range = parseHmRange(matchedWin)
@@ -3471,12 +3568,14 @@ export function evaluateHardBlackout(frameworkRaw = {}, {
       return {
         active: true,
         kind: 'window',
+        silentExam: !allowGemini,
         window: matchedWin,
         untilMs,
         remainingMin,
         allowGemini,
         windows: fw.blackoutWindows,
         enabled: fw.blackoutEnabled,
+        dailySilentExam,
         allow: allowGemini ? [...gemPkgs] : [],
         reason: allowGemini
           ? `命中固定禁机硬窗 ${matchedWin}（余 ${remainingMin}m · 仅留 Gemini）`
@@ -3493,6 +3592,7 @@ export function evaluateHardBlackout(frameworkRaw = {}, {
     allowGemini: fw.blackoutAllowGemini,
     windows: fw.blackoutWindows,
     enabled: fw.blackoutEnabled,
+    dailySilentExam,
     allow: [],
     reason: '未在强制禁机时段',
   }

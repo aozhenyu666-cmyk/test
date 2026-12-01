@@ -29,6 +29,8 @@ export const BASE_EXTRA = Object.freeze([
 export const WORK_DEFAULT = Object.freeze([
   'com.google.android.apps.bard', 'com.google.android.googlequicksearchbox', 'com.openai.chatgpt', 'com.anthropic.claude',
   'com.baidu.netdisk', 'com.hpbr.bosszhipin', 'md.obsidian', 'cn.wps.moffice_eng',
+  'com.fenbi.android.servant', 'com.fenbi.android.leo', 'com.fenbi.android.solar',
+  'com.huatu.handclass', 'com.huatu.ztk', 'com.offcn.android',
 ])
 
 export const NEUTRAL_COMM_PACKAGES = Object.freeze(['com.tencent.mm', 'com.tencent.mobileqq'])
@@ -40,7 +42,8 @@ export const TASK_APP_SCOPES = Object.freeze({
     key: 'exam',
     label: '刷题/行测',
     packages: Object.freeze([
-      'com.fenbi.android.solar', 'com.fenbi.android.leo', 'com.huatu.ztk', 'com.offcn.android',
+      'com.fenbi.android.servant', 'com.fenbi.android.solar', 'com.fenbi.android.leo',
+      'com.huatu.handclass', 'com.huatu.ztk', 'com.offcn.android',
       'com.ichi2.anki', 'com.duolingo', 'com.youdao.dict', 'com.eudic',
       'md.obsidian', 'cn.wps.moffice_eng', 'notion.id', 'com.baidu.netdisk',
       'com.google.android.apps.bard', 'com.google.android.googlequicksearchbox',

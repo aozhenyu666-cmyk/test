@@ -607,11 +607,12 @@ test('Today 工作台接口（GET /today + POST /today/start 默认严格锁 + /
     assert.equal(started.body.ok, true)
     assert.equal(started.body.strict, true)
 
+    assert.ok(started.body.allow.includes('org.mozilla.firefox'))
     const t1 = await call(h, 'GET', '/today')
     assert.equal(t1.body.running?.title, 'Today首屏联调收尾')
     assert.equal(t1.body.strict, true)
     assert.equal(t1.body.heartbeat, 'ACTIVE')
-    assert.ok(t1.body.defaultAllow.includes('org.mozilla.firefox'))
+    assert.ok(t1.body.running?.allow?.includes('org.mozilla.firefox'))
 
     // 4) 运行中 POST /bouts action=allow 热改白名单 + action=relax 切温和
     const allowRes = await call(h, 'POST', '/bouts', {

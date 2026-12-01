@@ -314,6 +314,7 @@ import {
   deleteStagingEntry as v6DeleteStagingEntry,
   evaluateChaosState as v6EvaluateChaosState,
   evaluateHardBlackout as v6EvaluateHardBlackout,
+  validateDailySilentExamStart as v6ValidateDailySilentExamStart,
   evaluateOverdoseGuard as v6EvaluateOverdoseGuard,
   evaluateSchedulerRules as v6EvaluateSchedulerRules,
   evaluateStubbornGate as v6EvaluateStubbornGate,
@@ -1922,6 +1923,7 @@ export function apply(ctx) {
     }
     return null
   }
+  const emergencyPassView = (now = Date.now(), tz = zoneOr(config.timeZone)) => activeEmergencyInfo(now, tz)
   const isEmergencyPassOrDisarmActive = (now = Date.now(), tz = zoneOr(config.timeZone)) => Boolean(activeEmergencyInfo(now, tz))
 
   const loadGeminiGate = (now = Date.now(), tz = zoneOr(config.timeZone)) =>
@@ -2052,6 +2054,7 @@ export function apply(ctx) {
   // 2026-11-20 公约挑场景用：上一拍裁决器是不是在锁。
   let lastLockActive = false
   let dayPlanWatchUntil = 0
+  let presetWatchUntil = 0
   // 2026-11-22 P0 修复：伴侣力度锁边沿与裁决器锁边沿分离跟踪，避免默认验收工作窗激活时压死 graceUntil 放行边沿。
   let prevForceLocked = false
   let prevArbiterLocked = false
@@ -2426,6 +2429,9 @@ export function apply(ctx) {
     const p = String(arb?.priority || 'P6')
     if (p === 'P0' || ctxInfo.emActive) return { id: 'EMERGENCY_SUSPEND', name: '急事 3 分钟通行证' }
     if (p === 'P1' || ctxInfo.nightLocked || ctxInfo.evLock) return { id: 'NIGHT_CURFEW', name: '深夜睡眠 & 晚间上限锁' }
+    if (p === 'P1.1' || arb?.source === 'HARD_BLACKOUT') {
+      return { id: 'HARD_BLACKOUT', name: arb?.kind === 'daily_silent_exam' ? '每日 1 小时考试静默模态' : '绝对禁机 / 考场模式' }
+    }
     if (arb?.source === 'SISTER_BREAK' || p === 'P1.2') return { id: 'SISTER_BREAK', name: '双鱼审核放风中' }
     if (p === 'P2' || ctxInfo.gemSessionActive) return { id: 'GEMINI_LIVE_CELL', name: 'Gemini 连麦舱' }
     if (p === 'P3' || p === 'P3.5' || ctxInfo.overdueOrTakeover) {
@@ -7820,6 +7826,22 @@ export function apply(ctx) {
     daytimeSpentMinToday,
     sealHm: (m) => sealHm(m),
     workStoreNow,
+    evalHardBlackoutNow: (n = Date.now(), t = zoneOr(config.timeZone)) => {
+      try {
+        const st = loadV6(n)
+        return v6EvaluateHardBlackout(st?.framework, {
+          minuteOfDay: localMinute(lastPhone, zoneMinuteOfDay(n, t)),
+          now: n,
+          blackoutUntil: st?.blackoutUntil,
+          blackoutAllowGeminiNow: st?.blackoutAllowGeminiNow,
+          blackoutReason: st?.blackoutReason,
+          emergencyActive: Boolean(emergencyPassView(n)),
+          geminiPackages: geminiPackages(),
+        })
+      } catch {
+        return null
+      }
+    },
   })
 
   const {
@@ -9665,7 +9687,24 @@ export function apply(ctx) {
     const overdueSeal = lockingSeal(sealsState, { now, today })
     const overdueContract = Boolean((() => { try { return v4Hub?.contractSessionView?.(now, { escalatedOnly: true }) } catch { return null } })())
     const overdueDayBlock = Boolean((() => { try { return v4Hub?.dayBlockOverdueSessionView?.(now) } catch { return null } })())
-    const arbiterNow = (() => { try { return v4Hub?.computeLockArbiter?.(now) } catch { return null } })()
+    const arbiterNow = (() => {
+      try {
+        const stV6 = loadV6(now)
+        const hbNow = v6EvaluateHardBlackout(stV6?.framework, {
+          minuteOfDay: min,
+          now,
+          blackoutUntil: stV6?.blackoutUntil,
+          blackoutAllowGeminiNow: stV6?.blackoutAllowGeminiNow,
+          blackoutReason: stV6?.blackoutReason,
+          emergencyActive: Boolean(emergencyPassView(now)),
+          geminiPackages: geminiPackages(),
+        })
+        return v4Hub?.computeLockArbiter?.(now, { hardBlackout: hbNow })
+      } catch {
+        return null
+      }
+    })()
+    const hardBlackoutBlocked = Boolean(arbiterNow?.priority === 'P1.1' || arbiterNow?.source === 'HARD_BLACKOUT')
     const verifyOverdue = Boolean(overdueSeal || overdueContract || overdueDayBlock || arbiterNow?.priority === 'P3' || arbiterNow?.source === 'CONTRACT_OVERDUE_STRICT')
     const eveningLocked = Boolean(eveningLockUntil(now, tz))
     const wdRaw = wallDecision(wallCfgNow(), now, tz)
@@ -9685,7 +9724,8 @@ export function apply(ctx) {
     const daytimeRem = Math.max(0, daytimeCapMin - daytimeSpentMin)
 
     let spendBlockedReason = ''
-    if (verifyOverdue) spendBlockedReason = 'verify-overdue'
+    if (hardBlackoutBlocked) spendBlockedReason = 'hard-blackout'
+    else if (verifyOverdue) spendBlockedReason = 'verify-overdue'
     else if (eveningLocked) spendBlockedReason = 'evening-cap'
     else if (nightLocked) spendBlockedReason = 'night-lock'
     else if (window === 'daytime' && !floorPassed && daytimeRem < SPEND_MIN) spendBlockedReason = 'daytime-cap'
@@ -9702,10 +9742,17 @@ export function apply(ctx) {
       spendBlockedReason,
     }
   }
-  function spendBalance({ minutes, reason, by = 'panel' }, now = Date.now()) {
+  function spendBalance({ minutes, reason, what = '', by = 'panel' }, now = Date.now()) {
     const tz = zoneOr(config.timeZone)
     const gate = spendGateStatus(now, tz)
     const { today, window, floorPassed, daytimeSpentMin, daytimeCapMin, daytimeRem, tlNow, spendBlockedReason } = gate
+    if (spendBlockedReason === 'hard-blackout') {
+      return {
+        ok: false,
+        error: 'hard-blackout',
+        text: '当前处于每日考试静默 / 绝对禁机时段，全面禁止手机娱乐与报备。',
+      }
+    }
     if (spendBlockedReason === 'verify-overdue') {
       return {
         ok: false,
@@ -9728,22 +9775,29 @@ export function apply(ctx) {
           : `白天工作时段零散槽位仅剩 ${daytimeRem} 分钟（不足 ${SPEND_MIN} 分钟最低起花），12:00–14:00 午休及 18:00 后可自由花余额，或先过今日保底立即解除白天限制。`,
       }
     }
+    const cleanWhat = String(what || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+    const rawReason = String(reason || '').replace(/\s+/g, ' ').trim()
+    const mergedReason = cleanWhat
+      ? (rawReason ? (rawReason.includes(cleanWhat) ? rawReason : `玩「${cleanWhat}」：${rawReason}`) : `娱乐报备：${cleanWhat}`)
+      : rawReason
     const balance = Number(tlNow?.funLeft) || 0
     const rawMin = Math.round(Number(minutes) || 0)
     const effectiveMinutes = window === 'daytime' && !floorPassed ? Math.min(rawMin, daytimeRem) : rawMin
-    const c = checkSpend({ minutes: effectiveMinutes, reason, balance })
+    const c = checkSpend({ minutes: effectiveMinutes, reason: mergedReason, balance })
     if (!c.ok) return c
     const until = now + c.minutes * 60_000
-    commit({ spendPass: { until, minutes: c.minutes, reason: c.reason, at: now, by, window } })
-    record({ state: 'balance-spend', at: now, day: today, window, minutes: c.minutes, reason: c.reason, by })
+    commit({ spendPass: { until, minutes: c.minutes, reason: c.reason, what: cleanWhat, at: now, by, window } })
+    record({ state: 'balance-spend', at: now, day: today, window, minutes: c.minutes, reason: c.reason, what: cleanWhat, by })
     const truncated = window === 'daytime' && !floorPassed && rawMin > c.minutes && c.minutes === daytimeRem && balance >= daytimeRem
     const capNote = truncated ? `（白天未过保底零散上限剩 ${daytimeRem} 分钟，已截断按 ${c.minutes} 分钟放行）` : ''
+    const whatLabel = cleanWhat ? ` · 报备用途：${cleanWhat}` : ''
     return {
       ok: true,
       minutes: c.minutes,
+      what: cleanWhat,
       window,
       until,
-      text: '好，' + c.minutes + ' 分钟（到 ' + zoneHm(until, tz) + '）' + capNote + '。理由记下了：' + c.reason + '。花完自动回到默认验收。',
+      text: '好，' + c.minutes + ' 分钟（到 ' + zoneHm(until, tz) + '）' + whatLabel + capNote + '。理由记下了：' + c.reason + '。花完自动回到拦截状态。',
     }
   }
   function startWork({ hours, sprint = false, by = 'panel' }, now = Date.now()) {
@@ -10388,9 +10442,9 @@ export function apply(ctx) {
       return { v: 1, ok: true, ...pack }
     }
     if (action === 'spend') {
-      const r = spendBalance({ minutes: b.minutes, reason: b.reason, by: 'panel' }, now)
+      const r = spendBalance({ minutes: b.minutes, reason: b.reason, what: b.what, by: 'panel' }, now)
       if (!r.ok) return { v: 1, ok: false, error: r.error, text: r.text }
-      return { ...view(state), until: r.until, minutes: r.minutes, text: r.text }
+      return { ...view(state), until: r.until, minutes: r.minutes, what: r.what, text: r.text }
     }
     if (action === 'start') {
       const r = startWork({ hours: b.hours, sprint: b.sprint === true, by: 'panel' }, now)
@@ -10834,6 +10888,10 @@ export function apply(ctx) {
     const extraDeny = (Array.isArray(config.blockExtra) ? config.blockExtra : [])
       .filter((b) => b && Number(b.until) > now && !isNeverLockPkg(b.app))
       .map((b) => ({ app: b.app, until: Number(b.until), why: b.why || '临时锁' }))
+    const tfCur = tierFnNow()
+    const customAllow = Array.isArray(config.defaultAllow)
+      ? cleanAllowList(config.defaultAllow).filter((p) => !['fun', 'game'].includes(tfCur(p)))
+      : []
     const dec = buildLockDecision({
       arbiter: lockArbiter,
       work: {
@@ -10849,12 +10907,15 @@ export function apply(ctx) {
         ],
       },
       installed: lastInstalled,
-      tierOf: tierFnNow(),
+      tierOf: tfCur,
       quota,
       lease: taskLease,
       radarDeny: [...extraDeny, ...busDeny],
       today: Array.isArray(phone?.today) && phone.today.length ? phone.today : (Array.isArray(lastPhone?.today) ? lastPhone.today : []),
       neutralWorkQuotaMin: DEFAULT_NEUTRAL_WORK_QUOTA_MIN,
+      requireFunReport: config.requireFunReport !== false,
+      spendPass: config.spendPass || null,
+      customAllow,
       now,
     })
     const reverseSess = reverseCapsuleSessionView(now)
@@ -11927,12 +11988,80 @@ export function apply(ctx) {
       return { v: 1, ok: true, blackout, extended: alreadyActive }
     }
 
+    if (action === 'daily_silent_exam_set') {
+      const curBlackout = v6EvaluateHardBlackout(st.framework, {
+        minuteOfDay: mod,
+        now,
+        blackoutUntil: st.blackoutUntil,
+        blackoutAllowGeminiNow: st.blackoutAllowGeminiNow,
+        blackoutReason: st.blackoutReason,
+        emergencyActive: Boolean(emergencyPassView(now)),
+        geminiPackages: geminiPackages(),
+      })
+      if (curBlackout.active && curBlackout.kind === 'daily_silent_exam') {
+        return {
+          v: 1,
+          ok: false,
+          error: 'active-now',
+          blackout: curBlackout,
+          text: '当前正处于每日 1 小时考试静默期，期间不可改点躲避，结束后再调整。',
+        }
+      }
+      if (b.enabled === false) {
+        return {
+          v: 1,
+          ok: false,
+          error: 'cannot-disable',
+          text: '每日固定 1 小时考试静默不可关闭，只能调整在 07:00–22:00 之间的开始时间。',
+        }
+      }
+      const checked = v6ValidateDailySilentExamStart(b.startMin ?? b.startHm ?? b.window)
+      if (!checked.ok) {
+        return { v: 1, ok: false, error: checked.error, text: checked.text }
+      }
+      st.framework = v6NormalizeFramework({
+        ...st.framework,
+        dailySilentExamEnabled: true,
+        dailySilentExamStartMin: checked.startMin,
+      })
+      presetWatchUntil = now + 2 * 60_000
+      saveV6(st)
+      record({ state: 'v6-daily-silent-exam-set', at: now, window: checked.window, startMin: checked.startMin })
+      const blackout = v6EvaluateHardBlackout(st.framework, {
+        minuteOfDay: mod,
+        now,
+        blackoutUntil: st.blackoutUntil,
+        blackoutAllowGeminiNow: st.blackoutAllowGeminiNow,
+        blackoutReason: st.blackoutReason,
+        emergencyActive: Boolean(emergencyPassView(now)),
+        geminiPackages: geminiPackages(),
+      })
+      return {
+        v: 1,
+        ok: true,
+        framework: st.framework,
+        dailySilentExam: blackout.dailySilentExam,
+        blackout,
+        text: `已将每日固定 1 小时考试静默设为 ${checked.window}（仅纸笔 · 不可设在 23:00–07:00 / 24 点后）`,
+      }
+    }
+
     if (action === 'blackout_config') {
+      let dailySilentPatch = {}
+      if (b.dailySilentExamStartMin !== undefined || b.dailySilentExamStartHm !== undefined) {
+        const checked = v6ValidateDailySilentExamStart(b.dailySilentExamStartMin ?? b.dailySilentExamStartHm)
+        if (!checked.ok) {
+          return { v: 1, ok: false, error: checked.error, text: checked.text }
+        }
+        dailySilentPatch = { dailySilentExamStartMin: checked.startMin }
+      }
       st.framework = v6NormalizeFramework({
         ...st.framework,
         ...(b.blackoutEnabled !== undefined ? { blackoutEnabled: Boolean(b.blackoutEnabled) } : {}),
         ...(b.blackoutAllowGemini !== undefined ? { blackoutAllowGemini: Boolean(b.blackoutAllowGemini) } : {}),
         ...(b.blackoutWindows !== undefined ? { blackoutWindows: b.blackoutWindows } : {}),
+        ...(b.dailySilentExamEnabled !== undefined ? { dailySilentExamEnabled: Boolean(b.dailySilentExamEnabled) } : {}),
+        ...dailySilentPatch,
       })
       presetWatchUntil = now + 2 * 60_000
       saveV6(st)
@@ -14517,10 +14646,9 @@ export function apply(ctx) {
       lastPhone = { ...(lastPhone || { today: [] }), geminiMinutesToday: Math.max(0, Math.round(Number(body.phone.geminiMinutesToday))) }
     }
     // 第九轮：预案。手机一切 App 就会来问一次 /plan，所以严格模式能在这一问的回答里就落下去。
-    let presetWatchUntil = 0
     try {
       const pr = presetRt.tick(phone, now)
-      presetWatchUntil = Number(pr?.watchUntil) || 0
+      presetWatchUntil = Math.max(presetWatchUntil, Number(pr?.watchUntil) || 0)
       // 真的落了锁（不是影子、不只是说一句）：行为大脑记一笔，接下来 5 分钟的片段前因是「刚被锁」。
       if (pr.fires.some((f) => !f.shadow && f.ops.some((o) => o !== 'say' && o !== 'log'))) {
         brainRt.noteLock(now)
@@ -15482,7 +15610,7 @@ export function apply(ctx) {
       emergencyActive,
       isNight: nightLocked || Boolean(lastRhythm?.night),
       isMeal: tzMealTop,
-      isQuiet: tzQuietTop,
+      isQuiet: tzQuietTop || isHardBlackoutNow,
     })
     let liveCoreRes = null
     try {
@@ -15491,7 +15619,7 @@ export function apply(ctx) {
         tz,
         arbiter: lockArbiter,
         planModal,
-        mealOrQuiet: tzMealTop || tzQuietTop,
+        mealOrQuiet: tzMealTop || tzQuietTop || isHardBlackoutNow,
         inGemini: inGeminiTop,
         emergencyActive,
         runningQuiz: isRunningQuizNow(now, phone, ledger),
@@ -15499,7 +15627,7 @@ export function apply(ctx) {
         ledger,
         commit: body?.liveCoreCheck !== false,
       })
-      if (liveCoreRes?.triggered && !geminiAutoPull && !openedThisTick && !hardCapped && v4Hub.getPullMode(now) !== 'gentle') {
+      if (!isHardBlackoutNow && liveCoreRes?.triggered && !geminiAutoPull && !openedThisTick && !hardCapped && v4Hub.getPullMode(now) !== 'gentle') {
         geminiAutoPull = {
           triggered: true,
           at: now,
@@ -15532,6 +15660,7 @@ export function apply(ctx) {
     const ssIntervalDue = !ssState.lastSparkAt || (now - ssState.lastSparkAt >= SUPER_SPARK_DEFAULTS.autoCooldownMs)
     const ssAwakeWork = modNowTop >= 8 * 60 && modNowTop <= 22 * 60
     const ssNotBlocked = !emergencyActive
+      && !isHardBlackoutNow
       && !nightLocked
       && !lastRhythm?.night
       && !tzMealTop
@@ -15547,6 +15676,12 @@ export function apply(ctx) {
     if (ssAwakeWork && ssNotBlocked && ssNotFocused && ssIntervalDue && ssLowOutput && !ssQuietForLive) {
       const cand = buildSuperSparkNow(now, { phone, idleMinutes: Number(phone?.minutes || 0) })
       if (cand?.triggered) superSpark = cand
+    }
+    if (isHardBlackoutNow && (hardBlackoutPlan?.silentExam || hardBlackoutPlan?.allowGemini === false)) {
+      nextSpeaker = null
+      Object.assign(out, { speak: false, reason: 'hard-blackout-silent' })
+      geminiAutoPull = null
+      superSpark = null
     }
     const chaosPlan = v6EvaluateChaosState({
       phone,
@@ -15568,7 +15703,7 @@ export function apply(ctx) {
         const tel = v6ComputePoolTelemetry(s.pool, now)
         const win = v6EvaluateWindowMode(s.framework, modNowTop)
         const cadTick = v6CadenceTick || v6TickCadence(s.cadence, now, dayKeyV6)
-        const dueAlert = Boolean(cadTick.dueAlert && !emergencyActive && !nightLocked)
+        const dueAlert = Boolean(cadTick.dueAlert && !emergencyActive && !nightLocked && !isHardBlackoutNow)
         const anchorAsk = cadTick.cadence?.knowledgeAnchor?.question
           ? `顺带答一嘴：${cadTick.cadence.knowledgeAnchor.question}`
           : ''
@@ -16679,8 +16814,9 @@ export function apply(ctx) {
       }
       const uniqueMatched = cleanAllowList(matched)
       if (uniqueMatched.length) return uniqueMatched
-      return cleanAllowList(examPkgs.length ? examPkgs : ['com.fenbi.android.solar', 'com.huatu.ztk', 'com.offcn.android', 'com.ichi2.anki', 'md.obsidian'])
+      return cleanAllowList(examPkgs.length ? examPkgs : ['com.fenbi.android.servant', 'com.fenbi.android.solar', 'com.fenbi.android.leo', 'com.huatu.handclass', 'com.huatu.ztk', 'com.offcn.android', 'com.ichi2.anki', 'md.obsidian'])
     }
+    const MAX_USER_WHITELIST_SLOTS = 4
     if (action === 'allow' || action === 'set_default_allow') {
       const { allow, rejectedGames } = sanitizeAllowWithGameGuard(body?.allow || body?.apps?.allow || body?.apps?.need || [])
       if (!allow.length) {
@@ -16689,10 +16825,37 @@ export function apply(ctx) {
           ok: false,
           error: rejectedGames.length ? 'pure-game' : 'empty-allow',
           rejectedGames,
+          maxSlots: MAX_USER_WHITELIST_SLOTS,
           defaultAllow: defaultAllowApps(),
           toast: rejectedGames.length
             ? `纯游戏不可加入白名单：${rejectedGames.join('、')}`
             : '白名单至少保留一个有效应用。',
+        }
+      }
+      if (action === 'set_default_allow') {
+        const tfNow = tierFnNow()
+        const rejectedFun = allow.filter((p) => ['fun', 'game'].includes(tfNow(p)))
+        if (rejectedFun.length) {
+          return {
+            v: 1,
+            ok: false,
+            error: 'fun-not-allowed',
+            rejectedGames: [...rejectedGames, ...rejectedFun],
+            maxSlots: MAX_USER_WHITELIST_SLOTS,
+            defaultAllow: defaultAllowApps(),
+            toast: `娱乐/游戏应用不可占用白名单名额：${rejectedFun.join('、')}`,
+          }
+        }
+        if (allow.length > MAX_USER_WHITELIST_SLOTS) {
+          return {
+            v: 1,
+            ok: false,
+            error: 'too-many-slots',
+            maxSlots: MAX_USER_WHITELIST_SLOTS,
+            rejectedGames,
+            defaultAllow: defaultAllowApps(),
+            toast: `自定义白名单最多保留 ${MAX_USER_WHITELIST_SLOTS} 个名额（当前选了 ${allow.length} 个，请精简后再保存）。`,
+          }
         }
       }
       const now = Date.now()
@@ -16721,11 +16884,14 @@ export function apply(ctx) {
         ...(setRes || {}),
         ok: true,
         allow,
+        maxSlots: MAX_USER_WHITELIST_SLOTS,
         defaultAllow: defaultAllowApps(),
         rejectedGames,
         toast: rejectedGames.length
           ? `已更新白名单（${allow.length} 个），并拦截纯游戏：${rejectedGames.join('、')}`
-          : (live ? '已热更新本局与默认白名单' : '已更新默认白名单'),
+          : (action === 'set_default_allow'
+              ? `已更新自定义白名单（${allow.length}/${MAX_USER_WHITELIST_SLOTS} 个名额）`
+              : (live ? '已热更新本局与默认白名单' : '已更新默认白名单')),
       }
     }
     if (action === 'reverse_capsule') {
@@ -16912,9 +17078,9 @@ export function apply(ctx) {
       overrides: tierOverridesNow(),
       extra: parsedAllow,
     })
-    const allow = scope.allow.length ? cleanAllowList(scope.allow) : (parsedAllow.length ? parsedAllow : defaultAllowApps())
-    config = { ...config, defaultAllow: allow }
-    try { writeConfig(config) } catch {}
+    const scopeAllow = scope.allow.length ? cleanAllowList(scope.allow) : (parsedAllow.length ? parsedAllow : defaultAllowApps())
+    const customSavedAllow = cleanAllowList(config.defaultAllow)
+    const allow = cleanAllowList([...scopeAllow, ...customSavedAllow, ...parsedAllow])
     const r = startBout(String(body?.protocolId || 'execute'), {
       apps: { need: allow, allow },
       goal,

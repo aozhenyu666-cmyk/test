@@ -18,6 +18,7 @@ Future<List<LoopApp>?> showInstalledAppsPicker(
   Set<String> excludedPackages = const {},
   List<String> recentPackages = const [],
   bool allowEmpty = false,
+  int? maxSelected,
   String? emptyError,
   String confirmLabel = '确认',
 }) {
@@ -33,6 +34,7 @@ Future<List<LoopApp>?> showInstalledAppsPicker(
       excludedPackages: excludedPackages,
       recentPackages: recentPackages,
       allowEmpty: allowEmpty,
+      maxSelected: maxSelected,
       emptyError: emptyError,
       confirmLabel: confirmLabel,
     ),
@@ -50,6 +52,7 @@ class _InstalledAppsPickerDialog extends StatefulWidget {
     required this.excludedPackages,
     required this.recentPackages,
     required this.allowEmpty,
+    required this.maxSelected,
     required this.emptyError,
     required this.confirmLabel,
   });
@@ -63,6 +66,7 @@ class _InstalledAppsPickerDialog extends StatefulWidget {
   final Set<String> excludedPackages;
   final List<String> recentPackages;
   final bool allowEmpty;
+  final int? maxSelected;
   final String? emptyError;
   final String confirmLabel;
 
@@ -149,6 +153,8 @@ class _InstalledAppsPickerDialogState extends State<_InstalledAppsPickerDialog> 
       _error = null;
       if (_selected.containsKey(pkg)) {
         _selected.remove(pkg);
+      } else if (widget.maxSelected != null && _selected.length >= widget.maxSelected!) {
+        _error = '最多只能选 ${widget.maxSelected} 个白名单名额，请先点掉 1 个再替换';
       } else {
         _selected[pkg] = label.isEmpty ? pkg : label;
       }
@@ -173,6 +179,10 @@ class _InstalledAppsPickerDialogState extends State<_InstalledAppsPickerDialog> 
     }
     if (picked.isEmpty && !widget.allowEmpty) {
       setState(() => _error = widget.emptyError ?? '请至少勾选一个应用，或输入完整包名（如 md.obsidian）');
+      return;
+    }
+    if (widget.maxSelected != null && picked.length > widget.maxSelected!) {
+      setState(() => _error = '最多只能选 ${widget.maxSelected} 个白名单名额（当前 ${picked.length} 个）');
       return;
     }
     Navigator.of(context).pop(picked);
@@ -247,7 +257,7 @@ class _InstalledAppsPickerDialogState extends State<_InstalledAppsPickerDialog> 
                 ),
                 if (effectiveCount > 0)
                   Text(
-                    '已选 $effectiveCount',
+                    widget.maxSelected != null ? '已选 $effectiveCount/${widget.maxSelected}' : '已选 $effectiveCount',
                     style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.primary),
                   ),
               ],

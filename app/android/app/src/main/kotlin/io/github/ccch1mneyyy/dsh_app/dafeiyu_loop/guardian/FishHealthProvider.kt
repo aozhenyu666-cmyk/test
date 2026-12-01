@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.FishLiveRelay
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ProactiveRuntime
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService
 import io.github.ccch1mneyyy.dsh_app.runtime.DshService
@@ -44,6 +45,7 @@ class FishHealthProvider : ContentProvider() {
                 GuardianProtocol.M_CHALLENGE -> handleChallenge(c, e, uid)
                 GuardianProtocol.M_ENSURE_ENGINE -> handleEnsureEngine(c, e, uid)
                 GuardianProtocol.M_REPORT_OFFLINE -> handleReportOffline(c, e, uid)
+                M_LIVE_STATUS -> handleLiveStatus(c, e, uid)
                 else -> err("unknown_method:$method")
             }
         } catch (t: Throwable) {
@@ -174,6 +176,30 @@ class FishHealthProvider : ContentProvider() {
         }
     }
 
+    private fun handleLiveStatus(c: Context, e: Bundle, uid: Int): Bundle {
+        val declaredPkg = e.getString(GuardianProtocol.K_PKG).orEmpty()
+        if (uid <= 0 || declaredPkg != FishLiveRelay.FISH_LIVE_PKG) return err("unexpected_package:$declaredPkg")
+        val uidPkgs = GuardianPairing.uidPackages(c, uid)
+        if (declaredPkg !in uidPkgs) return err("uid_package_mismatch")
+        val callerCert = GuardianPairing.certSha256(c, declaredPkg)
+        val ownCert = GuardianPairing.certSha256(c, c.packageName)
+        if (!GuardianAuthCore.isValidHexSha256(callerCert) ||
+            !GuardianAuthCore.isValidHexSha256(ownCert) ||
+            !callerCert.equals(ownCert, ignoreCase = true)
+        ) {
+            return err("cert_mismatch")
+        }
+        val ctrl = RuntimeController.get(c)
+        return ok().apply {
+            putInt(GuardianProtocol.K_V, GuardianProtocol.PROTOCOL_VERSION)
+            putString(GuardianProtocol.K_TARGET_PKG, c.packageName)
+            putString(GuardianProtocol.K_ENGINE_PHASE, ctrl.phase.wire)
+            putBoolean(GuardianProtocol.K_SERVICE_RUNNING, DshService.isRunning)
+            putBoolean("engineWanted", EngineKeeper.wanted(c))
+            putBoolean(GuardianProtocol.K_A11Y_CONNECTED, PhoneA11yService.isConnected())
+        }
+    }
+
     private fun ok() = Bundle().apply { putBoolean(GuardianProtocol.K_OK, true) }
     private fun err(msg: String) = Bundle().apply {
         putBoolean(GuardianProtocol.K_OK, false)
@@ -188,5 +214,6 @@ class FishHealthProvider : ContentProvider() {
 
     companion object {
         private const val TAG = "FishHealthProvider"
+        const val M_LIVE_STATUS = "liveStatus"
     }
 }

@@ -439,6 +439,7 @@ object LiveSignalMonitor {
     private fun refreshAsyncProbesIfDue(context: Context, heavyAllowed: Boolean) {
         if (!heavyAllowed) return
         val appCtx = context.applicationContext ?: context
+        if (FishLiveRelay.isStandaloneInstalled(appCtx)) return
         val nowElapsed = SystemClock.elapsedRealtime()
 
         if (nowElapsed - lastFgsProbeElapsedMs >= FGS_PROBE_INTERVAL_MS && fgsRefreshing.compareAndSet(false, true)) {

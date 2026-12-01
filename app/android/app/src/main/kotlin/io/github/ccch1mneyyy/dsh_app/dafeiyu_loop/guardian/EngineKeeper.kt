@@ -46,7 +46,25 @@ object EngineKeeper {
     @Volatile private var lastHealAt = 0L
     @Volatile private var lastNoticeAt = 0L
     @Volatile private var lastAutoSelfCheckAt = 0L
+    @Volatile private var lastSelfWakeAt = 0L
+    @Volatile private var pendingSelfWakeToken: String? = null
     const val AUTO_SELF_CHECK_GAP_MS = 120_000L
+    private const val SELF_WAKE_COOLDOWN_MS = 10 * 60_000L
+
+    internal fun issueSelfWakeToken(): String {
+        val tok = java.util.UUID.randomUUID().toString()
+        pendingSelfWakeToken = tok
+        return tok
+    }
+
+    internal fun consumeSelfWakeToken(token: String): Boolean {
+        val cur = pendingSelfWakeToken ?: return false
+        if (token.isNotBlank() && cur == token) {
+            pendingSelfWakeToken = null
+            return true
+        }
+        return false
+    }
 
     /** 跨进程读得到（看门狗在 `:watchdog`）：一个小文件，不走 SharedPreferences 缓存。缺省 = 想要（老版本的行为）。 */
     fun wanted(context: Context): Boolean = runCatching {
@@ -112,7 +130,23 @@ object EngineKeeper {
         if (res?.status in setOf("already_running", "already_starting", "started")) {
             cancelNotice(app)
         }
-        if (res?.needsForeground == true) postNotice(app)
+        if (res?.needsForeground == true) {
+            val a11y = io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService.instance
+            val canSelfWake = a11y != null && (lastSelfWakeAt == 0L || now - lastSelfWakeAt >= SELF_WAKE_COOLDOWN_MS)
+            var woke = false
+            if (canSelfWake) {
+                lastSelfWakeAt = now
+                val wakeIntent = Intent(app, EngineWakeActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    putExtra("selfWake", true)
+                    putExtra("selfToken", issueSelfWakeToken())
+                    putExtra("holdSec", 10)
+                }
+                woke = runCatching { a11y!!.startActivity(wakeIntent); true }.getOrDefault(false)
+                EngineExitLog.note(app, "keeperSelfWake", "source=$source woke=$woke")
+            }
+            if (!woke) postNotice(app)
+        }
         return res?.status ?: "failed"
     }
 

@@ -41,6 +41,10 @@ class LocksBalancePage extends StatefulWidget {
 
 class _LocksBalancePageState extends State<LocksBalancePage> {
   static const _defaultWhitelistPresets = <LoopApp>[
+    LoopApp('com.fenbi.android.servant', '粉笔'),
+    LoopApp('com.fenbi.android.solar', '粉笔职教/题库'),
+    LoopApp('com.huatu.handclass', '华图在线'),
+    LoopApp('com.ichi2.anki', 'Anki'),
     LoopApp('md.obsidian', 'Obsidian'),
     LoopApp('com.tencent.mm', '微信'),
     LoopApp('com.google.android.apps.bard', 'Gemini'),
@@ -60,7 +64,15 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
   Map<String, Object?>? _wall;
   bool? _lockShadow;
   List<String>? _defaultAllowOverride;
+  int? _dailySilentStartOverride;
   final Map<String, String> _knownLabels = {
+    'com.fenbi.android.servant': '粉笔',
+    'com.fenbi.android.leo': '粉笔公考/小猿',
+    'com.fenbi.android.solar': '粉笔职教/题库',
+    'com.huatu.handclass': '华图在线',
+    'com.huatu.ztk': '华图题库',
+    'com.offcn.android': '中公教育',
+    'com.ichi2.anki': 'Anki',
     'md.obsidian': 'Obsidian',
     'com.tencent.mm': '微信',
     'com.google.android.apps.bard': 'Gemini',
@@ -224,6 +236,7 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
 
     return {
       'availableMin': availableMin,
+      'baseFunMin': 30,
       'carryInMin': ledger?.carry ?? 0,
       'earnedBankMin': ledger?.earnedBank ?? 0,
       'earnedBankCap': 60,
@@ -345,9 +358,10 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
       return;
     }
 
-    final out = await showDialog<(int, String)>(
+    final baseFunMin = _asInt(wallet['baseFunMin'], 30);
+    final out = await showDialog<(int, String, String)>(
       context: context,
-      builder: (_) => const _SpendBalanceDialog(),
+      builder: (_) => _SpendBalanceDialog(baseFunMin: baseFunMin),
     );
     if (out == null || !mounted) return;
     setState(() => _busy = true);
@@ -355,6 +369,7 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
       'action': 'spend',
       'minutes': out.$1,
       'reason': out.$2,
+      'what': out.$3,
     });
     if (res?['ok'] == true) {
       unawaited(_channel.tickNow().catchError((_) => false));
@@ -535,18 +550,66 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
 
   String _allowLabelOf(String pkg) => _knownLabels[pkg] ?? pkg;
 
+  Map<String, dynamic> _resolveDailySilentExam(Map<String, dynamic> overview) {
+    final raw = _asMap(overview['dailySilentExam']);
+    final v6 = _asMap(_today['v6']);
+    final fw = _asMap(v6['framework']);
+    final fallbackStart = _asInt(fw['dailySilentExamStartMin'], 720).clamp(420, 1320);
+    final startMin = _dailySilentStartOverride ?? _asInt(raw['startMin'], fallbackStart).clamp(420, 1320);
+    final endMin = startMin + 60;
+    String hm(int m) => '${((m ~/ 60) % 24).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
+    return {
+      'enabled': raw['enabled'] != false,
+      'startMin': startMin,
+      'endMin': endMin,
+      'window': _dailySilentStartOverride != null
+          ? '${hm(startMin)}-${hm(endMin)}'
+          : ('${raw['window'] ?? ''}'.trim().isNotEmpty ? '${raw['window']}' : '${hm(startMin)}-${hm(endMin)}'),
+    };
+  }
+
+  Future<void> _handleEditDailySilentExam(Map<String, dynamic> overview) async {
+    if (_busy) return;
+    final current = _resolveDailySilentExam(overview);
+    final initialStart = _asInt(current['startMin'], 720).clamp(420, 1320);
+    final pickedStart = await showDialog<int>(
+      context: context,
+      builder: (_) => _DailySilentExamDialog(initialStartMin: initialStart),
+    );
+    if (pickedStart == null || !mounted) return;
+    setState(() => _busy = true);
+    final res = await _channel.v6Op({
+      'action': 'daily_silent_exam_set',
+      'startMin': pickedStart,
+    });
+    if (res != null && res['ok'] == true) {
+      _dailySilentStartOverride = pickedStart;
+      unawaited(_channel.tickNow().catchError((_) => false));
+    }
+    await _refresh();
+    if (!mounted) return;
+    final ok = res != null && res['ok'] == true;
+    final msg = '${res?['text'] ?? (ok ? '已保存每日 1 小时考试静默时段' : '保存每日静默时段失败（请检查引擎是否在线）')}';
+    setState(() {
+      _busy = false;
+      _banner = msg;
+    });
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   Future<void> _handleEditDefaultAllow(Map<String, dynamic> overview) async {
     if (_busy) return;
     final current = _resolveDefaultAllow(overview);
     final picked = await showInstalledAppsPicker(
       context,
-      title: '调整手机默认专注白名单',
+      title: '自定义白名单 App（最多 4 个名额）',
       loop: _loop,
       presets: _defaultWhitelistPresets,
-      presetsLabel: '常用工具 / 沟通应用快捷勾选',
-      initialSelected: current,
+      presetsLabel: '常用刷题 / 笔记 / 沟通快捷勾选（内置已含粉笔/华图/中公）',
+      initialSelected: current.take(4).toList(),
+      maxSelected: 4,
       allowEmpty: false,
-      emptyError: '至少保留一个默认白名单应用',
+      emptyError: '至少保留一个白名单应用（最多 4 个）',
       confirmLabel: '保存并持久化',
     );
     if (picked == null || !mounted) return;
@@ -800,11 +863,16 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
     final unlockHow = '${activeLock['unlockHow'] ?? '完成当前验收或等待放行窗口'}';
 
     final availableMin = _asInt(wallet['availableMin']);
+    final baseFunMin = _asInt(wallet['baseFunMin'], 30);
     final carryInMin = _asInt(wallet['carryInMin']);
     final earnedBankMin = _asInt(wallet['earnedBankMin']);
     final earnedBankCap = _asInt(wallet['earnedBankCap'], 60).clamp(1, 600);
     final earnedWorkMin = _asInt(wallet['earnedWorkMin']);
     final penaltyMin = _asInt(wallet['penaltyMin']);
+    final activeSpendPass = _asMap(wallet['activeSpendPass']);
+    final passWhat = '${activeSpendPass['what'] ?? ''}'.trim();
+    final passReason = '${activeSpendPass['reason'] ?? ''}'.trim();
+    final passUntilHm = '${activeSpendPass['untilHm'] ?? ''}'.trim();
     final daytimeSpentMin = _asInt(wallet['daytimeSpentMin']);
     final daytimeCapMin = _asInt(wallet['daytimeCapMin'], 30).clamp(1, 300);
     final daytimeRemainingMin = _asInt(wallet['daytimeRemainingMin'], (daytimeCapMin - daytimeSpentMin).clamp(0, daytimeCapMin));
@@ -1036,16 +1104,23 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '$currentWindowLabel · 自由花销：$nextFreeWindowText',
-                      style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                      activeSpendPass.isNotEmpty
+                          ? '🎮 娱乐已报备放行：${passWhat.isNotEmpty ? passWhat : passReason}${passUntilHm.isNotEmpty ? '（至 $passUntilHm）' : ''}'
+                          : '$currentWindowLabel · 未报备娱乐默认拦截 · 自由窗：$nextFreeWindowText',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: activeSpendPass.isNotEmpty ? colors.success : colors.textTertiary,
+                        fontWeight: activeSpendPass.isNotEmpty ? FontWeight.w600 : null,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Row(
                       children: [
+                        _MiniBalanceMetric(label: '每日基础积分', value: '$baseFunMin分', accent: scheme.primary),
+                        const SizedBox(width: 6),
                         _MiniBalanceMetric(label: '昨日结转', value: '${carryInMin}m', accent: colors.info),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         _MiniBalanceMetric(label: '今日刷题', value: '$earnedBankMin/${earnedBankCap}m', accent: colors.success),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         _MiniBalanceMetric(
                           label: penaltyMin > 0 ? '工作/扣罚' : '今日工作',
                           value: penaltyMin > 0 ? '+$earnedWorkMin/-${penaltyMin}m' : '${earnedWorkMin}m',
@@ -1090,7 +1165,7 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
                             style: FilledButton.styleFrom(shape: AppShape.card),
                             onPressed: _busy ? null : () => unawaited(_handleSpendTap(wallet, verifyOverdue)),
                             icon: const Icon(AppIcons.play, size: 17),
-                            label: const Text('花余额放松'),
+                            label: const Text('娱乐报备（扣积分）'),
                           ),
                         ),
                         const SizedBox(width: 10),

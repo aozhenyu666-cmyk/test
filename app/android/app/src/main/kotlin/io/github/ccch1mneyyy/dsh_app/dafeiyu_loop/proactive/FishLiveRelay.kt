@@ -1,0 +1,78 @@
+package io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+
+/**
+ * 轻量跨端桥接：当独立纯原生 App `FishLive`（io.github.ccch1mneyyy.dsh_app.fish.live）已安装时，
+ * 大肥鱼自动让出 Gemini Live 后台重探针与断线锁页控制权，只做单向目标投喂与接收统计回传。
+ * 完全不碰 MCP 文本桥，大肥鱼引擎停了或未装新 App 时自动退回原行为。
+ */
+object FishLiveRelay {
+    const val FISH_LIVE_PKG = "io.github.ccch1mneyyy.dsh_app.fish.live"
+    const val ACTION_FEED_TARGET = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_FEED_TARGET"
+    const val ACTION_LIVE_STATS_BROADCAST = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_LIVE_STATS_BROADCAST"
+
+    data class RemoteLiveStats(
+        val todayEffectiveSec: Int = 0,
+        val longestStreakSec: Int = 0,
+        val liveOnline: Boolean = false,
+        val closingNote: String = "",
+        val updatedAtWall: Long = 0L,
+    )
+
+    @Volatile var latestStats: RemoteLiveStats = RemoteLiveStats()
+        internal set
+
+    fun isStandaloneInstalled(context: Context?): Boolean {
+        val ctx = context ?: return false
+        return runCatching {
+            val pm = ctx.packageManager ?: return@runCatching false
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageInfo(FISH_LIVE_PKG, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(FISH_LIVE_PKG, 0)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun forwardBrief(
+        context: Context,
+        topic: String,
+        brief: String,
+        directLive: Boolean,
+        autoLaunch: Boolean = true,
+    ): Boolean {
+        if (!isStandaloneInstalled(context)) return false
+        return runCatching {
+            val intent = Intent(ACTION_FEED_TARGET).apply {
+                setPackage(FISH_LIVE_PKG)
+                putExtra("topic", topic)
+                putExtra("brief", brief)
+                putExtra("directLive", directLive)
+                putExtra("autoLaunch", autoLaunch)
+                putExtra("source", "dafeiyu")
+            }
+            context.applicationContext.sendBroadcast(intent)
+            true
+        }.getOrDefault(false)
+    }
+}
+
+class FishLiveStatsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != FishLiveRelay.ACTION_LIVE_STATS_BROADCAST) return
+        FishLiveRelay.latestStats = FishLiveRelay.RemoteLiveStats(
+            todayEffectiveSec = intent.getIntExtra("todayEffectiveSec", 0).coerceAtLeast(0),
+            longestStreakSec = intent.getIntExtra("longestStreakSec", 0).coerceAtLeast(0),
+            liveOnline = intent.getBooleanExtra("liveOnline", false),
+            closingNote = intent.getStringExtra("closingNote").orEmpty().take(300),
+            updatedAtWall = intent.getLongExtra("updatedAtWall", System.currentTimeMillis()),
+        )
+    }
+}

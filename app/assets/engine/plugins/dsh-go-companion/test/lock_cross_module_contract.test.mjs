@@ -234,9 +234,10 @@ test('Contract 2: 自定义严格锁时长 30m 精确生效，且收局后 prese
   }
 })
 
-test('Contract 3: Option A 白天默认防分心、午休 12:00-14:00 自动放风、toggle_day_wall 关闭后无幽灵锁', async (tc) => {
+test('Contract 3: Option A 白天默认防分心、12:00-13:00 每日考试静默 + 午休余段 13:30 自动放风、toggle_day_wall 关闭后无幽灵锁', async (tc) => {
   const WORK_10AM = Date.UTC(2026, 10, 23, 2, 0, 0) // 10:00 Asia/Shanghai
-  const LUNCH_1230 = Date.UTC(2026, 10, 23, 4, 30, 0) // 12:30 Asia/Shanghai
+  const EXAM_1230 = Date.UTC(2026, 10, 23, 4, 30, 0) // 12:30 Asia/Shanghai
+  const LUNCH_1330 = Date.UTC(2026, 10, 23, 5, 30, 0) // 13:30 Asia/Shanghai
 
   tc.mock.timers.enable({ apis: ['Date'], now: WORK_10AM })
   try {
@@ -271,8 +272,19 @@ test('Contract 3: Option A 白天默认防分心、午休 12:00-14:00 自动放�
       assert.ok(pDay.session?.allow.includes('md.obsidian'))
       assert.equal(pDay.lock.allow.includes('com.ss.android.ugc.aweme'), false)
 
-      // 2) 切到午休 12:30：自动休眠放风（无严格锁）
-      tc.mock.timers.setTime(LUNCH_1230)
+      // 2a) 12:30 默认触发每日 1 小时考试静默模态（P1.1 HARD_BLACKOUT）
+      tc.mock.timers.setTime(EXAM_1230)
+      const pExam = (await call(h(), 'POST', '/plan', {
+        roll: 0,
+        timeZone: TZ,
+        phone: { app: 'com.ss.android.ugc.aweme', label: '抖音', fun: true, minutes: 1, screenOn: true },
+      })).body
+      assert.equal(pExam.lockArbiter.active, true)
+      assert.equal(pExam.lockArbiter.priority, 'P1.1')
+      assert.equal(pExam.lock.mode, 'allowlist')
+
+      // 2b) 切到午休余段 13:30：Option A 必须自动休眠放风（无严格锁）
+      tc.mock.timers.setTime(LUNCH_1330)
       const pLunch = (await call(h(), 'POST', '/plan', {
         roll: 0,
         timeZone: TZ,

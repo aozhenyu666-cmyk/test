@@ -1,7 +1,7 @@
 name: Build 大肥鱼 Android APK (phone test)
 on:
   push:
-    branches: [feat/dafeiyu-v3-on-1016, feat/dafeiyu-v3-on-130]
+    branches: [feat/dafeiyu-v3-on-1016, feat/dafeiyu-v3-on-130, feat/super-dafeiyu-v4-exp]
     paths:
       - ".github/workflows/build-dafeiyu-apk.yml"
       - "app/**"

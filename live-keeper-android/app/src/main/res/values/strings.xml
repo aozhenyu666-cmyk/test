@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">语锚Live</string>
+    <string name="a11y_service_label">语锚Live · Gemini 语音与引擎护航</string>
+    <string name="a11y_service_description">辅助自动粘贴简报、点击官方 Gemini Live / 共享屏 / 摄像头、支持标定坐标手势点击，并在大肥鱼引擎掉线时协助自动稳住拉起。</string>
+    <string name="notif_listener_label">语锚Live · 通话态实名感知</string>
+    <string name="tile_label">语锚Live</string>
+    <string name="shortcut_direct_short">直冲 Live</string>
+    <string name="shortcut_direct_long">⚡ 直冲 Gemini Live</string>
+    <string name="shortcut_inject_short">灌料进 Live</string>
+    <string name="shortcut_inject_long">📋 打包碎片并进 Live</string>
+</resources>
