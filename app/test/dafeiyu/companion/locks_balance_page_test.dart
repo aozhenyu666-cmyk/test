@@ -287,16 +287,27 @@ void main() {
     await settlePhone(tester);
 
     expect(find.text('锁与余额总控'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('P4 · 专心局护航中'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('P4 · 专心局护航中'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('45 分钟'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('45 分钟'), findsOneWidget);
     expect(find.text('10 / 30m'), findsOneWidget);
     expect(find.text('0 / 120m'), findsOneWidget);
-    expect(find.text('鲸澜 · 临时封禁（拼多多）'), findsOneWidget);
-    for (final prio in ['P0', 'P1', 'P2', 'P3', 'P3.5', 'P4', 'P5', 'P6']) {
-      expect(find.byKey(ValueKey('lock-item-$prio')), findsOneWidget);
-    }
 
     // 花余额放松弹窗 -> 发 spend
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('locks-spend-btn')),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.tap(find.byKey(const ValueKey('locks-spend-btn')));
     await settlePhone(tester);
     expect(find.byKey(const ValueKey('locks-spend-dialog')), findsOneWidget);
@@ -310,12 +321,33 @@ void main() {
     );
 
     // 急事 3 分钟通道
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('locks-emergency-btn')),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.tap(find.byKey(const ValueKey('locks-emergency-btn')));
     await settlePhone(tester);
     expect(find.byKey(const ValueKey('locks-emergency-dialog')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('locks-emergency-confirm')));
     await settlePhone(tester);
     expect(ch.emergencyMinutes, [3]);
+
+    for (final prio in ['P0', 'P1', 'P2', 'P3', 'P3.5', 'P4', 'P5', 'P6']) {
+      await tester.scrollUntilVisible(
+        find.byKey(ValueKey('lock-item-$prio')),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.byKey(ValueKey('lock-item-$prio')), findsOneWidget);
+    }
+
+    await tester.scrollUntilVisible(
+      find.text('鲸澜 · 临时封禁（拼多多）'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('鲸澜 · 临时封禁（拼多多）'), findsOneWidget);
 
     // 跳转 App 使用时长统计独立页
     await tester.scrollUntilVisible(
