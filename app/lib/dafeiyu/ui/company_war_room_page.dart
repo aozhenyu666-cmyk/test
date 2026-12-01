@@ -11,8 +11,7 @@ import 'widgets/company_charts.dart';
 import 'widgets/dependency_rail_painter.dart';
 import 'widgets/editorial_theme.dart';
 
-/// DSH Go · 完整公司制超级调度大盘 & NextTodo 地铁依赖轨道（暗墨鎏金编辑风）。
-/// 融合：NextTodo DAG 轨道 × SELF OS 预设裁剪 × 点对点 JIT 变砖锁 × CFO 7天损益 × Shape Up 山丘图 × 舒时单轨运行条。
+/// DSH Go · 完整公司制超级调度大盘 & NextTodo 地铁依赖轨道（MengTo 暗墨玻璃与工程边框设计系统）。
 class CompanyWarRoomPage extends StatefulWidget {
   const CompanyWarRoomPage({
     super.key,
@@ -122,7 +121,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     if (res?['deferredT1'] == true) {
       _toast('${res?['message'] ?? '放松调整将在明日生效'}');
     } else {
-      _toast(next ? '🧱 已启用「默认近变砖底态」：未申请节点或余额前仅留 5 生存通道' : '已调整底态');
+      _toast(next ? '已启用默认近变砖底态：未申请节点或余额前仅留 5 生存通道' : '已调整底态');
     }
   }
 
@@ -139,7 +138,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     await _refresh();
     if (!mounted) return;
     setState(() => _busy = false);
-    _toast(res?['ok'] == true ? '✓ 已切至「${gear == 'rescue3m' ? '残血3m保火种' : (gear == 'full' ? '满电攻坚' : '常规推进')}」' : '切换未成功');
+    _toast(res?['ok'] == true ? '已切至${gear == 'rescue3m' ? '残血 3m 保火种' : (gear == 'full' ? '满电攻坚' : '常规推进')}' : '切换未成功');
   }
 
   Future<void> _redeemReward() async {
@@ -152,6 +151,173 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     _toast('${res?['note'] ?? res?['error'] ?? '兑换完成'}');
   }
 
+  Future<void> _openBotInspectorSheet(Map<String, dynamic> bot) async {
+    final bid = '${bot['id'] ?? ''}';
+    final st = '${bot['state'] ?? 'idle'}';
+    final (stCode, stColor) = switch (st) {
+      'needs_you' => ('NEEDS YOU', EditorialTokens.crimson),
+      'working' => ('WORKING', EditorialTokens.gold),
+      'review' => ('REVIEW', EditorialTokens.sky),
+      _ => ('IDLE', EditorialTokens.inkMuted),
+    };
+    final pol = EditorialTokens.asMap(_company['policy']);
+    final floorMin = EditorialTokens.asInt(pol['dailyFloorMinutes'], 60);
+    final cooldownMin = EditorialTokens.asInt(pol['popupCooldownMinutes'], 25);
+    final adaptiveMode = '${pol['adaptiveMode'] ?? 'standard'}';
+    final pendingT1 = (pol['pendingT1Relaxations'] is List) ? (pol['pendingT1Relaxations'] as List).length : 0;
+    final watchdogAlert = '${_company['watchdogAlert'] ?? ''}';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.viewInsetsOf(ctx).bottom + 14),
+        child: MengToFrostedShell(
+          highlighted: st == 'needs_you',
+          accent: stColor,
+          radius: 24,
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SheetDragHandle(
+                  eyebrow: 'PIBOT // AGENT INSPECTOR',
+                  title: '${bot['name'] ?? ''}',
+                  trailing: MonoTag(text: stCode, color: stColor),
+                ),
+                const SizedBox(height: 14),
+                MengToGlassCard(
+                  leftAccentColor: stColor,
+                  radius: 14,
+                  padding: const EdgeInsets.all(12),
+                  elevation: MengToElevation.none,
+                  child: Text(
+                    '${bot['summary'] ?? ''}',
+                    style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 13, height: 1.45),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                MengToGlassCard(
+                  radius: 14,
+                  padding: const EdgeInsets.all(12),
+                  elevation: MengToElevation.none,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'SAFETY ENVELOPE // 策略包络线',
+                        style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 10, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          MonoTag(text: 'FLOOR ${floorMin}m', color: EditorialTokens.gold),
+                          MonoTag(text: 'COOLDOWN ${cooldownMin}m', color: EditorialTokens.sky),
+                          MonoTag(text: 'MODE $adaptiveMode', color: EditorialTokens.emerald),
+                          if (pendingT1 > 0) MonoTag(text: 'T+1 PENDING ($pendingT1)', color: EditorialTokens.crimson),
+                        ],
+                      ),
+                      if (watchdogAlert.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(watchdogAlert, style: const TextStyle(color: EditorialTokens.crimson, fontSize: 11.5, height: 1.35)),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (bid == 'life-risk-desk')
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      unawaited(SelfOsCabinetPage.open(context, channel: _channel, initialTab: 1).then((_) => _refresh()));
+                    },
+                    icon: const Icon(Icons.radar_rounded, size: 17),
+                    label: const Text('打开第 9 部现实风控拆弹台'),
+                  )
+                else if (bid == 'fish-verifier')
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            unawaited(SelfOsCabinetPage.open(context, channel: _channel, initialTab: 4).then((_) => _refresh()));
+                          },
+                          child: const Text('PiBot 技能 & 审计'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            unawaited(_openBoardroomModal());
+                          },
+                          child: const Text('周度董事会'),
+                        ),
+                      ),
+                    ],
+                  )
+                else if (bid == 'pc-deeptutor')
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        '本机电脑端 DeepTutor 端口 :3782（离线自动安全退回 pc_unknown，绝不误判摸鱼）。',
+                        style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 11.5, height: 1.4),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          unawaited(_refresh());
+                        },
+                        icon: const Icon(Icons.sync_rounded, size: 17),
+                        label: const Text('立即拉取 :3782 验卷回执与微题'),
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            unawaited(_openBoardroomModal());
+                          },
+                          child: const Text('打开周度董事会'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            unawaited(_openImportPlaybookDialog());
+                          },
+                          child: const Text('导入 Gemini 剧本'),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openJitLaunchSheet(Map<String, dynamic> task) async {
     final initApps = (task['allowApps'] is List) ? {for (final x in task['allowApps'] as List) '$x'} : <String>{};
     var mins = EditorialTokens.asInt(task['leaseMinutes'], 20).clamp(5, 120);
@@ -161,85 +327,95 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
 
     final ok = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: EditorialTokens.surface,
+      backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('JIT 点对点白名单开工单', style: TextStyle(color: EditorialTokens.goldBright, fontSize: 18, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Text('${task['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 15, fontWeight: FontWeight.w700)),
-                if (revealBody.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: EditorialTokens.cardDeco(highlighted: true, radius: 12),
-                    child: Text(revealBody, style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 12.5, height: 1.45)),
+          padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.viewInsetsOf(ctx).bottom + 14),
+          child: MengToFrostedShell(
+            highlighted: true,
+            radius: 24,
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SheetDragHandle(
+                    eyebrow: 'JIT WHITELIST // POINT-TO-POINT',
+                    title: '${task['title'] ?? '单步开工单'}',
                   ),
-                ],
-                if (thinkPrompt.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text('验收问题：$thinkPrompt', style: const TextStyle(color: EditorialTokens.gold, fontSize: 12, fontWeight: FontWeight.w600)),
-                ],
-                const SizedBox(height: 12),
-                const Text('本步精确调用哪几个 App？（其余全锁，到点瞬间强拉回砖）', style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final app in _quickApps)
-                      FilterChip(
-                        label: Text(app.$1, style: const TextStyle(fontSize: 11.5)),
-                        selected: initApps.contains(app.$2) || initApps.contains(app.$1),
-                        selectedColor: EditorialTokens.gold.withValues(alpha: 0.25),
-                        onSelected: (v) => setSheet(() {
-                          if (v) {
-                            initApps.add(app.$2);
-                          } else {
-                            initApps.remove(app.$2);
-                            initApps.remove(app.$1);
-                          }
-                        }),
-                      ),
+                  if (revealBody.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    MengToGlassCard(
+                      highlighted: true,
+                      radius: 12,
+                      padding: const EdgeInsets.all(10),
+                      elevation: MengToElevation.none,
+                      child: Text(revealBody, style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 12.5, height: 1.45)),
+                    ),
                   ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: customCtrl,
-                  style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5),
-                  decoration: const InputDecoration(
-                    labelText: '额外包名/工具（逗号分隔，可选）',
-                    labelStyle: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
+                  if (thinkPrompt.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text('验收问题：$thinkPrompt', style: const TextStyle(color: EditorialTokens.gold, fontSize: 12, fontWeight: FontWeight.w600)),
+                  ],
+                  const SizedBox(height: 12),
+                  const SectionHeaderRule(index: '01', title: '精确调用 App（其余全锁，到点瞬间回砖）'),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final app in _quickApps)
+                        FilterChip(
+                          label: Text(app.$1, style: const TextStyle(fontSize: 11.5)),
+                          selected: initApps.contains(app.$2) || initApps.contains(app.$1),
+                          selectedColor: EditorialTokens.gold.withValues(alpha: 0.25),
+                          onSelected: (v) => setSheet(() {
+                            if (v) {
+                              initApps.add(app.$2);
+                            } else {
+                              initApps.remove(app.$2);
+                              initApps.remove(app.$1);
+                            }
+                          }),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    const Text('精确时限：', style: TextStyle(color: EditorialTokens.inkBody, fontSize: 13)),
-                    for (final m in const [10, 15, 25, 45])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text('${m}m', style: const TextStyle(fontSize: 11.5)),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: customCtrl,
+                    style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5),
+                    decoration: const InputDecoration(
+                      labelText: '额外包名/工具（逗号分隔，可选）',
+                      labelStyle: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const SectionHeaderRule(index: '02', title: '单步租约时限'),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final m in const [10, 15, 25, 45])
+                        ChoiceChip(
+                          label: Text('${m}m', style: EditorialTokens.monoStyle.copyWith(fontSize: 11.5)),
                           selected: mins == m,
                           onSelected: (_) => setSheet(() => mins = m),
                         ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                  child: Text('批准这 ${mins}m 白名单并单轨开工'),
-                ),
-              ],
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: EditorialTokens.gold,
+                      foregroundColor: EditorialTokens.bg,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: Text('批准这 ${mins}m 白名单并单轨开工', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -258,7 +434,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
       await _refresh();
       if (mounted) {
         setState(() => _busy = false);
-        _toast(res?['ok'] == true ? '✓ 已开单轨与 ${mins}m 点对点白名单' : '${res?['error'] ?? '开窗失败'}');
+        _toast(res?['ok'] == true ? '已开单轨与 ${mins}m 点对点白名单' : '${res?['error'] ?? '开窗失败'}');
       }
     }
     customCtrl.dispose();
@@ -279,82 +455,98 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
 
     final passed = await showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: EditorialTokens.surface,
+      backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('冷静反敷衍验收台（90% 预填）', style: TextStyle(color: EditorialTokens.goldBright, fontSize: 18, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Text('${task['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 14.5, fontWeight: FontWeight.w700)),
-                if (thinkPrompt.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text('固定追问：$thinkPrompt', style: const TextStyle(color: EditorialTokens.gold, fontSize: 12.5)),
-                ],
-                const SizedBox(height: 10),
-                const Text('1. 点选本次真实状况（免空白构思）', style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final c in causes)
-                      ChoiceChip(
-                        label: Text(c, style: const TextStyle(fontSize: 11.5)),
-                        selected: selectedCause == c,
-                        onSelected: (_) => setSheet(() => selectedCause = c),
-                      ),
+          padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.viewInsetsOf(ctx).bottom + 14),
+          child: MengToFrostedShell(
+            highlighted: true,
+            accent: EditorialTokens.emerald,
+            radius: 24,
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SheetDragHandle(
+                    eyebrow: 'COLD VERIFIER // 90% PRE-FILLED',
+                    title: '${task['title'] ?? '交货验收'}',
+                  ),
+                  if (thinkPrompt.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text('固定追问：$thinkPrompt', style: const TextStyle(color: EditorialTokens.gold, fontSize: 12.5)),
                   ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: evidenceCtrl,
-                  maxLines: 3,
-                  style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: '2. 客观结论 / 回答要点（拒收“嗯/还行”等敷衍词）*',
-                    labelStyle: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
+                  const SizedBox(height: 12),
+                  const SectionHeaderRule(index: '01', title: '点选本次真实状况'),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final c in causes)
+                        ChoiceChip(
+                          label: Text(c, style: const TextStyle(fontSize: 11.5)),
+                          selected: selectedCause == c,
+                          onSelected: (_) => setSheet(() => selectedCause = c),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: bpCtrl,
-                  style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5),
-                  decoration: const InputDecoration(
-                    labelText: '3. 下次 10 秒物理起步断点（写回轨道永久记忆）',
-                    labelStyle: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
+                  const SizedBox(height: 12),
+                  const SectionHeaderRule(index: '02', title: '客观结论（拒收敷衍词）'),
+                  TextField(
+                    controller: evidenceCtrl,
+                    maxLines: 3,
+                    style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
+                    decoration: const InputDecoration(
+                      hintText: '写 1 句真实事实、数字或卡片要点...',
+                      hintStyle: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 12),
+                    ),
                   ),
-                ),
-                if (errMsg != null) ...[
-                  const SizedBox(height: 8),
-                  Text(errMsg!, style: const TextStyle(color: EditorialTokens.crimson, fontSize: 12)),
+                  const SizedBox(height: 12),
+                  const SectionHeaderRule(index: '03', title: '下次 10 秒物理起步断点'),
+                  TextField(
+                    controller: bpCtrl,
+                    style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5),
+                    decoration: const InputDecoration(
+                      hintText: '写下断点文件、页码或下一个微动作...',
+                      hintStyle: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 12),
+                    ),
+                  ),
+                  if (errMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(errMsg!, style: const TextStyle(color: EditorialTokens.crimson, fontSize: 12)),
+                  ],
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: EditorialTokens.emerald,
+                      foregroundColor: EditorialTokens.bg,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: () async {
+                      final res = await _channel.dagOp({
+                        'action': 'complete_verified',
+                        'taskId': '${task['id']}',
+                        'rootCauseChoice': selectedCause,
+                        'evidenceSummary': evidenceCtrl.text.trim(),
+                        'breakpoint': bpCtrl.text.trim(),
+                      });
+                      if (!ctx.mounted) return;
+                      if (res?['ok'] == true) {
+                        Navigator.of(ctx).pop(true);
+                      } else {
+                        setSheet(() => errMsg = '${res?['error'] ?? '验收未通过，请补充真实结论'}');
+                      }
+                    },
+                    child: Text(
+                      '提交验收 · +${task['rewardMinutes'] ?? 15}m 奖励并点亮下一步',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
                 ],
-                const SizedBox(height: 14),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: EditorialTokens.emerald, foregroundColor: EditorialTokens.bg),
-                  onPressed: () async {
-                    final res = await _channel.dagOp({
-                      'action': 'complete_verified',
-                      'taskId': '${task['id']}',
-                      'rootCauseChoice': selectedCause,
-                      'evidenceSummary': evidenceCtrl.text.trim(),
-                      'breakpoint': bpCtrl.text.trim(),
-                    });
-                    if (!ctx.mounted) return;
-                    if (res?['ok'] == true) {
-                      Navigator.of(ctx).pop(true);
-                    } else {
-                      setSheet(() => errMsg = '${res?['error'] ?? '验收未通过，请补充真实结论'}');
-                    }
-                  },
-                  child: Text('提交验收 · 领 +${task['rewardMinutes'] ?? 15}m 奖励并点亮下一步'),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -364,7 +556,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     bpCtrl.dispose();
     if (passed == true) {
       await _refresh();
-      _toast('✓ 验真过关！已点亮后续轨道并打入奖励余额池');
+      _toast('验真过关！已点亮后续轨道并打入奖励余额池');
     }
   }
 
@@ -373,8 +565,12 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surface,
-        title: const Text('导入 Gemini【大肥鱼分析剧本】', style: TextStyle(color: EditorialTokens.ink, fontSize: 16)),
+        backgroundColor: EditorialTokens.surfaceRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: EditorialTokens.hairlineGold),
+        ),
+        title: const Text('导入 Gemini【大肥鱼分析剧本】', style: TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -407,7 +603,11 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('解析导入轨道')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('解析导入轨道'),
+          ),
         ],
       ),
     );
@@ -417,7 +617,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
       await _refresh();
       if (mounted) {
         setState(() => _busy = false);
-        _toast(res?['ok'] == true ? '✓ 已导入轨道并锁定未解锁步骤' : '${res?['error'] ?? '导入被 CFO WIP 闸门拦截'}');
+        _toast(res?['ok'] == true ? '已导入轨道并锁定未解锁步骤' : '${res?['error'] ?? '导入被 CFO WIP 闸门拦截'}');
       }
     }
     ctrl.dispose();
@@ -432,62 +632,77 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: EditorialTokens.surface,
+      backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('周度经营董事会（董事长裁决）', style: TextStyle(color: EditorialTokens.goldBright, fontSize: 18, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 10),
-              for (final q in questions)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('• $q', style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 13, height: 1.4)),
+        padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.viewInsetsOf(ctx).bottom + 14),
+        child: MengToFrostedShell(
+          highlighted: true,
+          radius: 24,
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SheetDragHandle(
+                  eyebrow: 'WEEKLY BOARDROOM // 董事长裁决',
+                  title: '周度经营董事会',
                 ),
-              const SizedBox(height: 10),
-              for (final c in campaigns)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: EditorialTokens.cardDeco(),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${c['title']} (${c['doneCount']}/${c['totalCount']})', style: const TextStyle(color: EditorialTokens.ink, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          TextButton(
-                            onPressed: () async {
-                              await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'continue'});
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            },
-                            child: const Text('续推'),
-                          ),
-                          TextButton(
-                            onPressed: () async {
-                              await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'circuit_break'});
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            },
-                            child: const Text('熔断止损', style: TextStyle(color: EditorialTokens.crimson)),
-                          ),
-                          TextButton(
-                            onPressed: () async {
-                              await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'archive_stele'});
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            },
-                            child: const Text('结项入万世铭', style: TextStyle(color: EditorialTokens.gold)),
-                          ),
-                        ],
-                      ),
-                    ],
+                const SizedBox(height: 12),
+                for (final q in questions)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text('• $q', style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 13, height: 1.4)),
                   ),
-                ),
-            ],
+                const SizedBox(height: 10),
+                for (final c in campaigns)
+                  MengToGlassCard(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    elevation: MengToElevation.none,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text('${c['title']}', style: const TextStyle(color: EditorialTokens.ink, fontWeight: FontWeight.w700)),
+                            ),
+                            MonoTag(text: '${c['doneCount']}/${c['totalCount']}', color: EditorialTokens.gold),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            TextButton(
+                              onPressed: () async {
+                                await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'continue'});
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                              },
+                              child: const Text('续推'),
+                            ),
+                            TextButton(
+                              onPressed: () async {
+                                await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'circuit_break'});
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                              },
+                              child: const Text('熔断止损', style: TextStyle(color: EditorialTokens.crimson)),
+                            ),
+                            TextButton(
+                              onPressed: () async {
+                                await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'archive_stele'});
+                                if (ctx.mounted) Navigator.of(ctx).pop();
+                              },
+                              child: const Text('结项入万世铭', style: TextStyle(color: EditorialTokens.gold)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -500,8 +715,12 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surface,
-        title: const Text('1 秒杂念中转匣（绝不切出当下）', style: TextStyle(color: EditorialTokens.ink, fontSize: 15)),
+        backgroundColor: EditorialTokens.surfaceRaised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: EditorialTokens.hairline),
+        ),
+        title: const Text('1 秒杂念中转匣（绝不切出当下）', style: TextStyle(color: EditorialTokens.ink, fontSize: 15, fontWeight: FontWeight.w700)),
         content: TextField(
           controller: ctrl,
           autofocus: true,
@@ -510,13 +729,17 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('暂存')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('暂存'),
+          ),
         ],
       ),
     );
     if (ok == true && ctrl.text.trim().isNotEmpty) {
       await _channel.dagOp({'action': 'inspirations_add', 'text': ctrl.text.trim(), 'sourceTaskId': activeTaskId});
-      _toast('✓ 已扔进舒时待部署杂念池，继续当前一棒');
+      _toast('已扔进舒时待部署杂念池，继续当前一棒');
       await _refresh();
     }
     ctrl.dispose();
@@ -567,7 +790,18 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
         appBar: AppBar(
           backgroundColor: EditorialTokens.bg,
           foregroundColor: EditorialTokens.ink,
-          title: const Text('公司调度台 · 依赖轨道', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'DAFEIYU // OS CONTROL',
+                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.gold, fontSize: 9.5, fontWeight: FontWeight.w700),
+              ),
+              const Text('公司调度台', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+            ],
+          ),
           actions: [
             IconButton(
               tooltip: 'SELF OS 个人内阁与拆弹',
@@ -586,176 +820,231 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
             ),
           ],
         ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator(color: EditorialTokens.gold))
-            : Column(
-                children: [
-                  Expanded(
-                    child: RefreshIndicator(
-                      onRefresh: _refresh,
-                      child: ListView(
-                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 90),
-                        children: [
-                          // 顶部 JIT 变砖锁 + 双池余额 + 快捷入口
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: EditorialTokens.cardDeco(highlighted: brickOn),
-                            child: Column(
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      brickOn ? Icons.shield_rounded : Icons.shield_outlined,
-                                      color: brickOn ? EditorialTokens.gold : EditorialTokens.inkMuted,
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        brickOn ? '近变砖底态守护中（仅留 5 生存通道）' : '默认近变砖底态未开启',
-                                        style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5, fontWeight: FontWeight.w700),
-                                      ),
-                                    ),
-                                    Switch.adaptive(
-                                      value: brickOn,
-                                      activeTrackColor: EditorialTokens.gold,
-                                      onChanged: _busy ? null : (v) => unawaited(_toggleBrick(v)),
-                                    ),
-                                  ],
-                                ),
-                                const Divider(color: EditorialTokens.hairline, height: 12),
-                                Row(
-                                  children: [
-                                    Text('奖励池：$balMin m', style: const TextStyle(color: EditorialTokens.goldBright, fontSize: 13, fontWeight: FontWeight.w800)),
-                                    const SizedBox(width: 8),
-                                    OutlinedButton(
-                                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), minimumSize: const Size(0, 28)),
-                                      onPressed: balMin <= 0 || _busy ? null : () => unawaited(_redeemReward()),
-                                      child: const Text('兑换 15m', style: TextStyle(fontSize: 11.5)),
-                                    ),
-                                    const Spacer(),
-                                    SegmentedButton<String>(
-                                      showSelectedIcon: false,
-                                      style: SegmentedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                                        visualDensity: VisualDensity.compact,
-                                        textStyle: const TextStyle(fontSize: 10.5),
-                                      ),
-                                      segments: const [
-                                        ButtonSegment(value: 'rescue3m', label: Text('残血3m')),
-                                        ButtonSegment(value: 'normal', label: Text('常规')),
-                                        ButtonSegment(value: 'full', label: Text('满电')),
-                                      ],
-                                      selected: {_energyGear},
-                                      onSelectionChanged: (s) => unawaited(_setEnergyGear(s.first)),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          if (_enabled('bot_board') && bots.isNotEmpty) ...[
-                            BotBoardStrip(
-                              bots: bots,
-                              onTapBot: (b) {
-                                if ('${b['id']}' == 'life-risk-desk') {
-                                  unawaited(SelfOsCabinetPage.open(context, channel: _channel, initialTab: 1));
-                                } else {
-                                  unawaited(_openBoardroomModal());
-                                }
-                              },
-                            ),
-                            const SizedBox(height: 10),
-                          ],
-                          if (_enabled('cfo_pnl') && pnl7d.isNotEmpty) ...[
-                            CfoTimePnlBar(pnl7d: pnl7d, drift: drift),
-                            const SizedBox(height: 10),
-                          ],
-                          if (campaigns.isNotEmpty) ...[
-                            HillChartCard(campaigns: campaigns),
-                            const SizedBox(height: 10),
-                          ],
-                          if (_enabled('important_days') && importantDays.isNotEmpty) ...[
-                            SizedBox(
-                              height: 32,
-                              child: ListView(
-                                scrollDirection: Axis.horizontal,
+        body: ContainerGuideFrame(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: EditorialTokens.gold))
+              : Column(
+                  children: [
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: _refresh,
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 92),
+                          children: [
+                            // Hero Command Deck: JIT Brick Shield + Balance + 3-Gear Preset
+                            MengToGlassCard(
+                              highlighted: brickOn,
+                              showCorners: true,
+                              elevation: MengToElevation.md,
+                              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                              child: Column(
                                 children: [
-                                  for (final d in importantDays)
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 6),
-                                      child: EditorialTokens.pillBadge('📅 ${d['title']} · ${d['date']}', color: EditorialTokens.sky),
-                                    ),
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        brickOn ? Icons.shield_rounded : Icons.shield_outlined,
+                                        color: brickOn ? EditorialTokens.gold : EditorialTokens.inkMuted,
+                                        size: 18,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'JIT BRICK SHIELD // 底态锁',
+                                              style: EditorialTokens.monoStyle.copyWith(
+                                                color: brickOn ? EditorialTokens.gold : EditorialTokens.inkSubtle,
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 1),
+                                            Text(
+                                              brickOn ? '近变砖底态守护中（仅留 5 生存通道）' : '默认近变砖底态未开启',
+                                              style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5, fontWeight: FontWeight.w700),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Switch.adaptive(
+                                        value: brickOn,
+                                        activeTrackColor: EditorialTokens.gold,
+                                        onChanged: _busy ? null : (v) => unawaited(_toggleBrick(v)),
+                                      ),
+                                    ],
+                                  ),
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 10),
+                                    child: Divider(color: EditorialTokens.hairline, height: 1),
+                                  ),
+                                  Row(
+                                    children: [
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'REWARD POOL',
+                                            style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkSubtle, fontSize: 9.5),
+                                          ),
+                                          Row(
+                                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                                            textBaseline: TextBaseline.alphabetic,
+                                            children: [
+                                              Text(
+                                                '$balMin',
+                                                style: EditorialTokens.monoStyle.copyWith(
+                                                  color: EditorialTokens.goldBright,
+                                                  fontSize: 22,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Text(
+                                                'min',
+                                                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.gold, fontSize: 11),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(width: 10),
+                                      OutlinedButton(
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          minimumSize: const Size(0, 30),
+                                          side: const BorderSide(color: EditorialTokens.hairlineGold),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                                        ),
+                                        onPressed: balMin <= 0 || _busy ? null : () => unawaited(_redeemReward()),
+                                        child: const Text('兑换 15m', style: TextStyle(fontSize: 11.5)),
+                                      ),
+                                      const Spacer(),
+                                      SegmentedButton<String>(
+                                        showSelectedIcon: false,
+                                        style: SegmentedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                                          visualDensity: VisualDensity.compact,
+                                          textStyle: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700),
+                                        ),
+                                        segments: const [
+                                          ButtonSegment(value: 'rescue3m', label: Text('3m 残血')),
+                                          ButtonSegment(value: 'normal', label: Text('常规')),
+                                          ButtonSegment(value: 'full', label: Text('满电')),
+                                        ],
+                                        selected: {_energyGear},
+                                        onSelectionChanged: (s) => unawaited(_setEnergyGear(s.first)),
+                                      ),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),
-                            const SizedBox(height: 10),
-                          ],
-                          // 轨道头部操作与文件夹筛选
-                          Row(
-                            children: [
-                              const Text('NextTodo 地铁依赖轨道', style: TextStyle(color: EditorialTokens.ink, fontSize: 15, fontWeight: FontWeight.w800)),
-                              const Spacer(),
-                              TextButton.icon(
-                                onPressed: () => unawaited(_openImportPlaybookDialog()),
-                                icon: const Icon(Icons.playlist_add, size: 17, color: EditorialTokens.gold),
-                                label: const Text('导入剧本', style: TextStyle(color: EditorialTokens.gold, fontSize: 12)),
+                            const SizedBox(height: 16),
+                            if (_enabled('bot_board') && bots.isNotEmpty) ...[
+                              const SectionHeaderRule(
+                                index: '01',
+                                title: 'Agent 协同看板',
+                                trailing: MonoTag(text: 'PIBOT 4-STATE', color: EditorialTokens.inkMuted),
                               ),
-                              TextButton.icon(
-                                onPressed: () => unawaited(_openBoardroomModal()),
-                                icon: const Icon(Icons.gavel_rounded, size: 16, color: EditorialTokens.inkMuted),
-                                label: const Text('董事会', style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12)),
+                              BotBoardStrip(
+                                bots: bots,
+                                onTapBot: (b) => unawaited(_openBotInspectorSheet(b)),
                               ),
+                              const SizedBox(height: 14),
                             ],
-                          ),
-                          if (folders.isNotEmpty)
-                            SizedBox(
-                              height: 36,
-                              child: ListView(
-                                scrollDirection: Axis.horizontal,
+                            if (_enabled('cfo_pnl') && pnl7d.isNotEmpty) ...[
+                              CfoTimePnlBar(pnl7d: pnl7d, drift: drift),
+                              const SizedBox(height: 12),
+                            ],
+                            if (campaigns.isNotEmpty) ...[
+                              HillChartCard(campaigns: campaigns),
+                              const SizedBox(height: 12),
+                            ],
+                            if (_enabled('important_days') && importantDays.isNotEmpty) ...[
+                              SizedBox(
+                                height: 28,
+                                child: ListView(
+                                  scrollDirection: Axis.horizontal,
+                                  children: [
+                                    for (final d in importantDays)
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 6),
+                                        child: MonoTag(text: 'DDL ${d['date']} · ${d['title']}', color: EditorialTokens.sky),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            SectionHeaderRule(
+                              index: '04',
+                              title: 'NextTodo 依赖轨道',
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: ChoiceChip(
-                                      label: const Text('全部轨道', style: TextStyle(fontSize: 11.5)),
-                                      selected: _selectedFolderId.isEmpty,
-                                      onSelected: (_) => setState(() => _selectedFolderId = ''),
-                                    ),
+                                  _GhostActionPill(
+                                    icon: Icons.playlist_add,
+                                    label: '导入剧本',
+                                    color: EditorialTokens.gold,
+                                    onTap: () => unawaited(_openImportPlaybookDialog()),
                                   ),
-                                  for (final f in folders)
+                                  const SizedBox(width: 6),
+                                  _GhostActionPill(
+                                    icon: Icons.gavel_rounded,
+                                    label: '董事会',
+                                    color: EditorialTokens.inkMuted,
+                                    onTap: () => unawaited(_openBoardroomModal()),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (folders.isNotEmpty)
+                              SizedBox(
+                                height: 36,
+                                child: ListView(
+                                  scrollDirection: Axis.horizontal,
+                                  children: [
                                     Padding(
                                       padding: const EdgeInsets.only(right: 6),
                                       child: ChoiceChip(
-                                        label: Text('${f['name'] ?? ''}', style: const TextStyle(fontSize: 11.5)),
-                                        selected: _selectedFolderId == '${f['id']}',
-                                        onSelected: (_) => setState(() => _selectedFolderId = '${f['id']}'),
+                                        label: const Text('全部轨道', style: TextStyle(fontSize: 11.5)),
+                                        selected: _selectedFolderId.isEmpty,
+                                        onSelected: (_) => setState(() => _selectedFolderId = ''),
                                       ),
                                     ),
-                                ],
+                                    for (final f in folders)
+                                      Padding(
+                                        padding: const EdgeInsets.only(right: 6),
+                                        child: ChoiceChip(
+                                          label: Text('${f['name'] ?? ''}', style: const TextStyle(fontSize: 11.5)),
+                                          selected: _selectedFolderId == '${f['id']}',
+                                          onSelected: (_) => setState(() => _selectedFolderId = '${f['id']}'),
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
+                            const SizedBox(height: 8),
+                            DependencyRailList(
+                              tasks: filteredTasks,
+                              edges: rawEdges,
+                              activeTaskId: activeTaskId,
+                              todayYmd: todayYmd,
+                              onStartTap: (t) => unawaited(_openJitLaunchSheet(t)),
+                              onVerifyTap: (t) => unawaited(_openVerifySheet(t)),
+                              onDropTap: (t) async {
+                                await _channel.dagOp({'action': 'drop_task', 'taskId': '${t['id']}', 'dropped': true});
+                                await _refresh();
+                                _toast('已放弃「${t['title']}」（保留记录且不挡后续）');
+                              },
                             ),
-                          const SizedBox(height: 8),
-                          DependencyRailList(
-                            tasks: filteredTasks,
-                            edges: rawEdges,
-                            activeTaskId: activeTaskId,
-                            todayYmd: todayYmd,
-                            onStartTap: (t) => unawaited(_openJitLaunchSheet(t)),
-                            onVerifyTap: (t) => unawaited(_openVerifySheet(t)),
-                            onDropTap: (t) async {
-                              await _channel.dagOp({'action': 'drop_task', 'taskId': '${t['id']}', 'dropped': true});
-                              await _refresh();
-                              _toast('已放弃「${t['title']}」（保留记录且不挡后续）');
-                            },
-                          ),
-                          const SizedBox(height: 16),
-                          // 兼容原三层长期目标档案入口（折叠保留，零丢失）
-                          InkWell(
-                            onTap: () => setState(() => _showLegacyHorizons = !_showLegacyHorizons),
-                            child: Container(
+                            const SizedBox(height: 16),
+                            MengToGlassCard(
+                              radius: 14,
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                              decoration: EditorialTokens.cardDeco(),
+                              elevation: MengToElevation.none,
+                              onTap: () => setState(() => _showLegacyHorizons = !_showLegacyHorizons),
                               child: Row(
                                 children: [
                                   const Text('传统长期/中期节点档案 (horizons)', style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12.5)),
@@ -764,42 +1053,98 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                                 ],
                               ),
                             ),
-                          ),
-                          if (_showLegacyHorizons) ...[
-                            const SizedBox(height: 8),
-                            for (final h in [
-                              ...EditorialTokens.asListOfMaps(_horizons['long']),
-                              ...EditorialTokens.asListOfMaps(_horizons['medium']),
-                            ])
-                              ListTile(
-                                tileColor: EditorialTokens.surface,
-                                title: Text('${h['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 13)),
-                                subtitle: Text('${h['doneSteps'] ?? 0}/${h['targetSteps'] ?? 5} · ${h['due'] ?? ''}', style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 11.5)),
-                                trailing: const Icon(Icons.chevron_right, color: EditorialTokens.inkMuted),
-                                onTap: () => unawaited(HorizonDossierPage.open(context, horizonId: '${h['id']}', channel: _channel)),
-                              ),
+                            if (_showLegacyHorizons) ...[
+                              const SizedBox(height: 8),
+                              for (final h in [
+                                ...EditorialTokens.asListOfMaps(_horizons['long']),
+                                ...EditorialTokens.asListOfMaps(_horizons['medium']),
+                              ])
+                                MengToGlassCard(
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  radius: 12,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  elevation: MengToElevation.none,
+                                  onTap: () => unawaited(HorizonDossierPage.open(context, horizonId: '${h['id']}', channel: _channel)),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text('${h['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 13, fontWeight: FontWeight.w600)),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '${h['doneSteps'] ?? 0}/${h['targetSteps'] ?? 5} · ${h['due'] ?? ''}',
+                                              style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 11),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(Icons.chevron_right, color: EditorialTokens.inkMuted, size: 18),
+                                    ],
+                                  ),
+                                ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                  ShushiRunDock(
-                    activeTask: activeTask,
-                    runState: runState,
-                    onThrowInspiration: () {
-                      if (activeTask != null) unawaited(_throwInspirationQuick('${activeTask['id']}'));
-                    },
-                    onStopTap: () async {
-                      await _channel.dagOp({'action': 'stop_run'});
-                      await _refresh();
-                      _toast('已暂停单轨并立即收回白名单回砖态');
-                    },
-                    onVerifyTap: () {
-                      if (activeTask != null) unawaited(_openVerifySheet(activeTask));
-                    },
-                  ),
-                ],
-              ),
+                    ShushiRunDock(
+                      activeTask: activeTask,
+                      runState: runState,
+                      onThrowInspiration: () {
+                        if (activeTask != null) unawaited(_throwInspirationQuick('${activeTask['id']}'));
+                      },
+                      onStopTap: () async {
+                        await _channel.dagOp({'action': 'stop_run'});
+                        await _refresh();
+                        _toast('已暂停单轨并立即收回白名单回砖态');
+                      },
+                      onVerifyTap: () {
+                        if (activeTask != null) unawaited(_openVerifySheet(activeTask));
+                      },
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GhostActionPill extends StatelessWidget {
+  const _GhostActionPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: color.withValues(alpha: 0.35), width: 0.9),
+          color: color.withValues(alpha: 0.08),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700)),
+          ],
+        ),
       ),
     );
   }

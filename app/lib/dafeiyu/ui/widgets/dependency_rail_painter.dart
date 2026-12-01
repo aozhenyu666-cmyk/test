@@ -33,7 +33,7 @@ class RailLayoutResult {
   final Map<String, double> taskCenterX;
 }
 
-const double _kRowHeight = 96.0;
+const double _kRowHeight = 98.0;
 const double _kLaneGap = 20.0;
 const double _kBaseX = 16.0;
 const double _kClear = 14.0;
@@ -222,7 +222,6 @@ _PlacedSpec? _placeLanes(
     if (maxUsed > maxLanes) return null;
   }
 
-  // Approximate bend crossings
   var cross = 0;
   for (final e in edges) {
     final l = laneOfKey[lineOf(e)] ?? 0;
@@ -256,17 +255,28 @@ class _RailPainter extends CustomPainter {
     final dimPaint = Paint()
       ..color = EditorialTokens.hairline
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
+      ..strokeWidth = 1.3
+      ..strokeCap = StrokeCap.round;
+
+    final glowPaint = Paint()
+      ..color = EditorialTokens.gold.withValues(alpha: 0.18)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5.0
       ..strokeCap = StrokeCap.round;
 
     final livePaint = Paint()
-      ..color = EditorialTokens.gold.withValues(alpha: 0.85)
+      ..color = EditorialTokens.gold.withValues(alpha: 0.90)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2
+      ..strokeWidth = 2.1
       ..strokeCap = StrokeCap.round;
 
     for (final ep in layout.paths) {
-      canvas.drawPath(ep.path, ep.live ? livePaint : dimPaint);
+      if (ep.live) {
+        canvas.drawPath(ep.path, glowPaint);
+        canvas.drawPath(ep.path, livePaint);
+      } else {
+        canvas.drawPath(ep.path, dimPaint);
+      }
     }
 
     for (var i = 0; i < tasks.length; i++) {
@@ -280,28 +290,28 @@ class _RailPainter extends CustomPainter {
       if (isRunning) {
         canvas.drawCircle(
           Offset(cx, cy),
-          10,
-          Paint()..color = EditorialTokens.gold.withValues(alpha: 0.25),
+          11,
+          Paint()..color = EditorialTokens.gold.withValues(alpha: 0.24),
         );
       }
 
       if (st == 'done') {
-        canvas.drawCircle(Offset(cx, cy), 6.5, Paint()..color = EditorialTokens.emerald);
+        canvas.drawCircle(Offset(cx, cy), 6.2, Paint()..color = EditorialTokens.emerald);
       } else if (st == 'dropped') {
-        canvas.drawCircle(Offset(cx, cy), 5.5, Paint()..color = EditorialTokens.inkSubtle);
+        canvas.drawCircle(Offset(cx, cy), 5.0, Paint()..color = EditorialTokens.inkSubtle);
       } else if (st == 'waiting') {
-        canvas.drawCircle(Offset(cx, cy), 6, Paint()..color = EditorialTokens.bg);
+        canvas.drawCircle(Offset(cx, cy), 5.8, Paint()..color = EditorialTokens.bg);
         canvas.drawCircle(
           Offset(cx, cy),
-          6,
+          5.8,
           Paint()
             ..color = EditorialTokens.inkSubtle
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6,
+            ..strokeWidth = 1.5,
         );
       } else {
-        canvas.drawCircle(Offset(cx, cy), 7, Paint()..color = EditorialTokens.gold);
-        canvas.drawCircle(Offset(cx, cy), 3, Paint()..color = EditorialTokens.bg);
+        canvas.drawCircle(Offset(cx, cy), 7.2, Paint()..color = EditorialTokens.gold);
+        canvas.drawCircle(Offset(cx, cy), 3.0, Paint()..color = EditorialTokens.bg);
       }
     }
   }
@@ -335,12 +345,11 @@ class DependencyRailList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (tasks.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: EditorialTokens.cardDeco(),
-        child: const Text(
-          '当前轨道为空。点击右上「导入 Gemini 剧本」或去「SELF OS 内阁 → 风控拆弹」一键生成母亲社保 / 备考步骤轨道。',
-          style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 13, height: 1.5),
+      return const MengToGlassCard(
+        padding: EdgeInsets.all(18),
+        child: Text(
+          '当前轨道为空。点击「导入剧本」或去「SELF OS 内阁 → 风控拆弹」一键生成母亲社保 / 备考步骤轨道。',
+          style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12.5, height: 1.5),
         ),
       );
     }
@@ -417,16 +426,16 @@ class _DagTaskRowCard extends StatelessWidget {
     final t = DateTime.tryParse(todayYmd);
     if (d == null || t == null) return eff;
     final diff = d.difference(t).inDays;
-    if (diff < 0) return '逾期 ${-diff}天';
-    if (diff == 0) return '今天截止';
-    return '$diff 天后';
+    if (diff < 0) return 'T+${-diff} 逾期';
+    if (diff == 0) return 'TODAY';
+    return 'D-$diff';
   }
 
   @override
   Widget build(BuildContext context) {
     final st = '${task['status'] ?? 'ready'}';
     final title = '${task['title'] ?? ''}';
-    final hill = '${task['hillPhase'] ?? 'uphill'}' == 'downhill' ? '⛷️推进' : '⛰️探路';
+    final isDownhill = '${task['hillPhase'] ?? 'uphill'}' == 'downhill';
     final reward = EditorialTokens.asInt(task['rewardMinutes'], 15);
     final leaseMin = EditorialTokens.asInt(task['leaseMinutes'], 20);
     final unlocks = EditorialTokens.asInt(task['unlocksCount']);
@@ -434,116 +443,130 @@ class _DagTaskRowCard extends StatelessWidget {
     final apps = (task['allowApps'] is List) ? (task['allowApps'] as List).map((e) => '$e').toList() : const <String>[];
     final revealLocked = task['revealLocked'] == true || st == 'waiting';
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
+    final leftAccent = isRunning
+        ? EditorialTokens.gold
+        : (st == 'done' ? EditorialTokens.emerald : null);
+
+    return MengToGlassCard(
+      highlighted: isRunning || st == 'ready',
+      accent: isRunning ? EditorialTokens.gold : EditorialTokens.hairlineGold,
+      leftAccentColor: leftAccent,
+      radius: 14,
+      padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+      fillColor: isRunning
+          ? EditorialTokens.surfaceRaised
+          : (st == 'waiting' ? EditorialTokens.surfaceInset : EditorialTokens.surface),
+      elevation: isRunning ? MengToElevation.md : MengToElevation.sm,
       onTap: st == 'ready' ? (isRunning ? onVerifyTap : onStartTap) : null,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: isRunning
-              ? EditorialTokens.surfaceRaised
-              : (st == 'waiting' ? EditorialTokens.surfaceInset : EditorialTokens.surface),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isRunning
-                ? EditorialTokens.gold
-                : (st == 'ready' ? EditorialTokens.hairlineGold : EditorialTokens.hairline),
-            width: isRunning ? 1.3 : 0.9,
-          ),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: st == 'done' || st == 'dropped' ? EditorialTokens.inkMuted : EditorialTokens.ink,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            decoration: st == 'dropped' ? TextDecoration.lineThrough : null,
-                          ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: st == 'done' || st == 'dropped' ? EditorialTokens.inkMuted : EditorialTokens.ink,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          decoration: st == 'dropped' ? TextDecoration.lineThrough : null,
                         ),
                       ),
-                      if (dueText.isNotEmpty) ...[
-                        const SizedBox(width: 6),
-                        Text(
-                          dueText,
-                          style: TextStyle(
-                            color: dueText.startsWith('逾期') || dueText == '今天截止'
-                                ? EditorialTokens.crimson
-                                : EditorialTokens.inkMuted,
-                            fontSize: 11,
+                    ),
+                    if (dueText.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        dueText,
+                        style: EditorialTokens.monoStyle.copyWith(
+                          color: dueText.contains('逾期') || dueText == 'TODAY'
+                              ? EditorialTokens.crimson
+                              : EditorialTokens.inkMuted,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Row(
+                  children: [
+                    Text(
+                      isDownhill ? 'DOWNHILL' : 'UPHILL',
+                      style: EditorialTokens.monoStyle.copyWith(
+                        color: isDownhill ? EditorialTokens.emerald : EditorialTokens.inkSubtle,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    if (revealLocked) ...[
+                      const Icon(Icons.lock_outline, size: 12, color: EditorialTokens.inkSubtle),
+                      const SizedBox(width: 3),
+                      const Text('前置未过，细节锁定', style: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 11)),
+                    ] else
+                      Flexible(
+                        child: Text(
+                          '${apps.isEmpty ? '待选App' : apps.take(2).join('/')} · ${leaseMin}m -> +${reward}m',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: EditorialTokens.monoStyle.copyWith(
+                            color: EditorialTokens.gold,
+                            fontSize: 10.5,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Row(
-                    children: [
-                      Text(hill, style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 11)),
+                      ),
+                    if (unlocks > 0 && st == 'ready') ...[
                       const SizedBox(width: 6),
-                      if (revealLocked)
-                        const Text('🔒 前置未过，细节锁定', style: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 11))
-                      else
-                        Flexible(
-                          child: Text(
-                            '${apps.isEmpty ? '需先问清App' : apps.take(2).join('/')} · ${leaseMin}m → +${reward}m',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: EditorialTokens.gold, fontSize: 11, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      if (unlocks > 0 && st == 'ready') ...[
-                        const SizedBox(width: 6),
-                        Text('解$unlocks步', style: const TextStyle(color: EditorialTokens.sky, fontSize: 10.5, fontWeight: FontWeight.w700)),
-                      ],
+                      Text(
+                        '+$unlocks',
+                        style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.sky, fontSize: 10, fontWeight: FontWeight.w700),
+                      ),
                     ],
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            if (st == 'ready')
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: isRunning ? EditorialTokens.emerald : EditorialTokens.gold,
-                      foregroundColor: EditorialTokens.bg,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      minimumSize: const Size(56, 28),
-                      textStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                    ),
-                    onPressed: isRunning ? onVerifyTap : onStartTap,
-                    child: Text(isRunning ? '验收' : '开窗'),
+          ),
+          const SizedBox(width: 8),
+          if (st == 'ready')
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isRunning ? EditorialTokens.emerald : EditorialTokens.gold,
+                    foregroundColor: EditorialTokens.bg,
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+                    minimumSize: const Size(56, 28),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                    textStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                   ),
-                  const SizedBox(height: 2),
-                  GestureDetector(
-                    onTap: onDropTap,
-                    child: const Text('放弃不堵', style: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 10)),
-                  ),
-                ],
-              )
-            else if (st == 'done')
-              EditorialTokens.pillBadge('已验真', color: EditorialTokens.emerald)
-            else if (st == 'dropped')
-              EditorialTokens.pillBadge('已弃', color: EditorialTokens.inkSubtle)
-            else
-              EditorialTokens.pillBadge('锁定', color: EditorialTokens.inkSubtle),
-          ],
-        ),
+                  onPressed: isRunning ? onVerifyTap : onStartTap,
+                  child: Text(isRunning ? '验收' : '开窗'),
+                ),
+                const SizedBox(height: 3),
+                GestureDetector(
+                  onTap: onDropTap,
+                  child: const Text('放弃不堵', style: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 10)),
+                ),
+              ],
+            )
+          else if (st == 'done')
+            const MonoTag(text: 'VERIFIED', color: EditorialTokens.emerald)
+          else if (st == 'dropped')
+            const MonoTag(text: 'DROPPED', color: EditorialTokens.inkSubtle)
+          else
+            const MonoTag(text: 'LOCKED', color: EditorialTokens.inkSubtle),
+        ],
       ),
     );
   }
