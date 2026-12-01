@@ -213,27 +213,31 @@ void main() {
     final tabFinder = find.text('PiBot 技能');
     await tester.ensureVisible(tabFinder);
     await tester.tap(tabFinder);
-    await settlePhone(tester);
+    await tester.pumpAndSettle();
 
     expect(find.text('安全包络线 & 72h 审计'), findsOneWidget);
     expect(find.text('冷静反事实盘问官'), findsOneWidget);
     expect(find.text('v2'), findsOneWidget);
 
-    await tester.tap(find.text('修订').first);
-    await settlePhone(tester);
+    final reviseBtn = find.text('修订').first;
+    await tester.ensureVisible(reviseBtn);
+    await tester.tap(reviseBtn);
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '补充：必须核实具体时间与金额');
     await tester.tap(find.text('生成新版本'));
-    await settlePhone(tester);
+    await tester.pumpAndSettle();
     expect(
       ch.companyCalls.any((c) => c['action'] == 'skills_manage' && c['skillAction'] == 'revise'),
       isTrue,
     );
 
-    await tester.tap(find.text('版本/回滚').first);
-    await settlePhone(tester);
+    final historyBtn = find.text('版本/回滚').first;
+    await tester.ensureVisible(historyBtn);
+    await tester.tap(historyBtn);
+    await tester.pumpAndSettle();
     expect(find.text('PIBOT SKILL // REVISIONS'), findsOneWidget);
     await tester.tap(find.text('回滚至此版').first);
-    await settlePhone(tester);
+    await tester.pumpAndSettle();
     expect(
       ch.companyCalls.any(
         (c) => c['action'] == 'skills_manage' && c['skillAction'] == 'rollback' && c['targetRev'] == 1,

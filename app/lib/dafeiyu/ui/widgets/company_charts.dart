@@ -144,7 +144,7 @@ class CfoTimePnlBar extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           SizedBox(
-            height: 58,
+            height: 68,
             child: Column(
               children: [
                 Expanded(
@@ -234,7 +234,7 @@ class _DayBarColumn extends StatelessWidget {
     final s = EditorialTokens.asInt(row['secondaryBdMin']);
     final l = EditorialTokens.asInt(row['leakageMin']);
     final dayLabel = '${row['day'] ?? ''}'.length >= 10 ? '${row['day']}'.substring(8, 10) : '';
-    const maxH = 38.0;
+    const maxH = 36.0;
     double hOf(int v) => v <= 0 ? 0 : math.max(2.5, (v / maxTotal) * maxH);
 
     return Column(

@@ -878,64 +878,75 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                                     padding: EdgeInsets.symmetric(vertical: 10),
                                     child: Divider(color: EditorialTokens.hairline, height: 1),
                                   ),
-                                  Row(
-                                    children: [
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'REWARD POOL',
-                                            style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkSubtle, fontSize: 9.5),
-                                          ),
-                                          Row(
-                                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                                            textBaseline: TextBaseline.alphabetic,
-                                            children: [
-                                              Text(
-                                                '$balMin',
-                                                style: EditorialTokens.monoStyle.copyWith(
-                                                  color: EditorialTokens.goldBright,
-                                                  fontSize: 22,
-                                                  fontWeight: FontWeight.w800,
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: Wrap(
+                                      alignment: WrapAlignment.spaceBetween,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      spacing: 10,
+                                      runSpacing: 10,
+                                      children: [
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  'REWARD POOL',
+                                                  style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkSubtle, fontSize: 9.5),
                                                 ),
+                                                Row(
+                                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                                  textBaseline: TextBaseline.alphabetic,
+                                                  children: [
+                                                    Text(
+                                                      '$balMin',
+                                                      style: EditorialTokens.monoStyle.copyWith(
+                                                        color: EditorialTokens.goldBright,
+                                                        fontSize: 22,
+                                                        fontWeight: FontWeight.w800,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 3),
+                                                    Text(
+                                                      'min',
+                                                      style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.gold, fontSize: 11),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(width: 10),
+                                            OutlinedButton(
+                                              style: OutlinedButton.styleFrom(
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                                minimumSize: const Size(0, 30),
+                                                side: const BorderSide(color: EditorialTokens.hairlineGold),
+                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                                               ),
-                                              const SizedBox(width: 3),
-                                              Text(
-                                                'min',
-                                                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.gold, fontSize: 11),
-                                              ),
-                                            ],
+                                              onPressed: balMin <= 0 || _busy ? null : () => unawaited(_redeemReward()),
+                                              child: const Text('兑换 15m', style: TextStyle(fontSize: 11.5)),
+                                            ),
+                                          ],
+                                        ),
+                                        SegmentedButton<String>(
+                                          showSelectedIcon: false,
+                                          style: SegmentedButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                                            visualDensity: VisualDensity.compact,
+                                            textStyle: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700),
                                           ),
-                                        ],
-                                      ),
-                                      const SizedBox(width: 10),
-                                      OutlinedButton(
-                                        style: OutlinedButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                          minimumSize: const Size(0, 30),
-                                          side: const BorderSide(color: EditorialTokens.hairlineGold),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                                          segments: const [
+                                            ButtonSegment(value: 'rescue3m', label: Text('3m 残血')),
+                                            ButtonSegment(value: 'normal', label: Text('常规')),
+                                            ButtonSegment(value: 'full', label: Text('满电')),
+                                          ],
+                                          selected: {_energyGear},
+                                          onSelectionChanged: (s) => unawaited(_setEnergyGear(s.first)),
                                         ),
-                                        onPressed: balMin <= 0 || _busy ? null : () => unawaited(_redeemReward()),
-                                        child: const Text('兑换 15m', style: TextStyle(fontSize: 11.5)),
-                                      ),
-                                      const Spacer(),
-                                      SegmentedButton<String>(
-                                        showSelectedIcon: false,
-                                        style: SegmentedButton.styleFrom(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                                          visualDensity: VisualDensity.compact,
-                                          textStyle: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700),
-                                        ),
-                                        segments: const [
-                                          ButtonSegment(value: 'rescue3m', label: Text('3m 残血')),
-                                          ButtonSegment(value: 'normal', label: Text('常规')),
-                                          ButtonSegment(value: 'full', label: Text('满电')),
-                                        ],
-                                        selected: {_energyGear},
-                                        onSelectionChanged: (s) => unawaited(_setEnergyGear(s.first)),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),
