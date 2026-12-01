@@ -1,13 +1,16 @@
 package io.github.ccch1mneyyy.dsh_app.fish.live.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.live.a11y.GeminiLauncher
+import io.github.ccch1mneyyy.dsh_app.fish.live.bridge.DafeiyuEngineHealer
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.EmergencyPassOutcome
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.KeeperState
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.ScheduleAndGatePolicy
@@ -15,13 +18,17 @@ import io.github.ccch1mneyyy.dsh_app.fish.live.core.SessionLedger
 import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 
 /**
- * 仅在严控时段真实掉线且不在连接保护窗时出现：提供 1 键直回 Live、消耗 3:1 文字余额、或每日 2 次 10 分钟休战放行。
+ * 仅在严控时段真实掉线且不在连接保护窗时出现：提供 1 键直回 Live、消耗 3:1 文字余额、每日 2 次 10 分钟休战放行，以及随时打开语锚Live/大肥鱼设置。
  */
 class DropLockActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
         FishLiveStore.init(this)
-        if (FishLiveStore.isInConnectingWindow() || FishLiveStore.currentState == KeeperState.LIVE_ONLINE) {
+        if (FishLiveStore.isInConnectingWindow() || FishLiveStore.currentState == KeeperState.LIVE_ONLINE || FishLiveStore.ownUiResumed) {
             finish()
             return
         }
@@ -107,8 +114,41 @@ class DropLockActivity : Activity() {
                     }
                 }
             },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
         )
+
+        val safeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        safeRow.addView(
+            LiveTheme.makeSecondaryButton(this, dark, "⚙ 语锚设置").apply {
+                setOnClickListener {
+                    startActivity(
+                        Intent(this@DropLockActivity, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            putExtra("openTab", 3)
+                        },
+                    )
+                    finish()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+        )
+        safeRow.addView(
+            LiveTheme.makeSecondaryButton(this, dark, "🐟 打开大肥鱼").apply {
+                setOnClickListener {
+                    val pkg = DafeiyuEngineHealer.findInstalledTargetPkg(this@DropLockActivity)
+                    val launch = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { startActivity(launch) }
+                        finish()
+                    } else {
+                        Toast.makeText(this@DropLockActivity, "未检测到已安装大肥鱼", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        card.addView(safeRow)
 
         root.addView(card)
         setContentView(root)

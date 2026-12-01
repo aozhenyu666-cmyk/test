@@ -37,11 +37,14 @@ object FishLiveStore {
     // Transient runtime states (single-process in-memory, fast & race-free)
     @Volatile var currentState: KeeperState = KeeperState.STANDBY
     @Volatile var currentReason: String = "init"
+    @Volatile var ownUiResumed: Boolean = false
     @Volatile var latestSignals: LiveSignalsSnapshot = LiveSignalsSnapshot()
     @Volatile var connectingUntilElapsedMs: Long = 0L
     @Volatile var connectingUntilWallMs: Long = 0L
     @Volatile var textWindowUntilWallMs: Long = 0L
     @Volatile var lastLiveOnlineWallMs: Long = 0L
+    @Volatile var lastVoiceActivityWallMs: Long = 0L
+    @Volatile var lastSilenceHeartbeatWallMs: Long = 0L
     @Volatile var lastAutoPullWallMs: Long = 0L
     @Volatile var lastHeadsetRecallWallMs: Long = 0L
     @Volatile var lastSniffedClipboard: String = ""

@@ -51,8 +51,12 @@ class LiveNotifListenerService : NotificationListenerService() {
             val combined = "$title $text $actions".lowercase()
 
             if (pkg in GeminiNodeMatcher.GEMINI_PACKAGES && LIVE_MARKERS.any { combined.contains(it) }) {
-                geminiCall = true
-                if (CAMERA_MARKERS.any { combined.contains(it) }) camera = true
+                val isEndedSummary = ENDED_NOTIF_MARKERS.any { combined.contains(it) } &&
+                    !listOf("正在聆听", "hang up", "挂断", "end live", "结束 live", "结束live", "轻触可打断").any { combined.contains(it) }
+                if (!isEndedSummary) {
+                    geminiCall = true
+                    if (CAMERA_MARKERS.any { combined.contains(it) }) camera = true
+                }
             }
             if (pkg in CAST_PACKAGES && CAST_MARKERS.any { combined.contains(it) }) {
                 screenCast = true
@@ -88,6 +92,7 @@ class LiveNotifListenerService : NotificationListenerService() {
             "live", "正在聆听", "实时", "挂断", "结束语音", "结束 live", "结束live",
             "静音", "取消静音", "mute", "unmute", "hang up", "end live", "共享屏幕", "摄像头", "视频",
         )
+        private val ENDED_NOTIF_MARKERS = listOf("已结束", "通话结束", "session ended", "live ended", "ended", "missed")
         private val CAST_MARKERS = listOf(
             "共享屏幕", "正在共享", "屏幕共享", "正在投屏", "投屏中", "正在录制屏幕", "录屏中",
             "casting", "screen sharing", "sharing your screen", "recording screen", "stop sharing", "停止共享", "停止投屏",

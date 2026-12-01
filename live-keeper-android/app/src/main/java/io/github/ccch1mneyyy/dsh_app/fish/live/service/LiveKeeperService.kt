@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.fish.live.service
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,10 +16,15 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import io.github.ccch1mneyyy.dsh_app.fish.live.R
@@ -34,9 +40,13 @@ import io.github.ccch1mneyyy.dsh_app.fish.live.core.KeeperAction
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.KeeperState
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveTickInput
+import io.github.ccch1mneyyy.dsh_app.fish.live.core.SafeForegroundPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.ScheduleAndGatePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.SessionLedger
+import io.github.ccch1mneyyy.dsh_app.fish.live.core.SilenceHeartbeatAction
+import io.github.ccch1mneyyy.dsh_app.fish.live.core.SilenceKeepalivePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
+import io.github.ccch1mneyyy.dsh_app.fish.live.overlay.CoordinateCalibratorOverlay
 import io.github.ccch1mneyyy.dsh_app.fish.live.overlay.CueCapsuleOverlay
 import io.github.ccch1mneyyy.dsh_app.fish.live.overlay.PostLiveHarvestOverlay
 import io.github.ccch1mneyyy.dsh_app.fish.live.ui.DropLockActivity
@@ -53,6 +63,7 @@ class LiveKeeperService : Service() {
     private var lastDropLockShownWallMs = 0L
     private var lastFishProbeElapsedMs = 0L
     private var screenReceiver: BroadcastReceiver? = null
+    private var cpuWakeLock: PowerManager.WakeLock? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -93,6 +104,7 @@ class LiveKeeperService : Service() {
         LiveSignalEngine.setOnSignalChanged(null)
         CueCapsuleOverlay.dismiss()
         PostLiveHarvestOverlay.dismiss()
+        releaseCpuWakeLock()
         FishLiveStore.persistLedgerNow(this)
         runCatching { screenReceiver?.let(::unregisterReceiver) }
         screenReceiver = null
@@ -133,9 +145,13 @@ class LiveKeeperService : Service() {
         val day = FishLiveStore.todayKey(nowWall)
         val ledgerBefore = FishLiveStore.ledger(this)
         val remainingText = ledgerBefore.summaryFor(day).remainingTextSec
-        val safeFront = signals.frontPackage == packageName ||
-            signals.frontPackage in ProxyGate.PROXY_PACKAGES ||
-            signals.frontPackage in SAFE_SYSTEM_PKGS
+        val safeFront = SafeForegroundPolicy.isSafeForeground(
+            frontPackage = signals.frontPackage,
+            ownPackage = packageName,
+            ownUiResumed = FishLiveStore.ownUiResumed,
+            calibratorShowing = CoordinateCalibratorOverlay.isShowing(),
+            extraWhitelist = cfg.safeWhitelistPackages,
+        )
 
         val out = LiveStateMachine.evaluate(
             LiveTickInput(
@@ -163,7 +179,11 @@ class LiveKeeperService : Service() {
         FishLiveStore.currentReason = out.reason
 
         if (out.state == KeeperState.LIVE_ONLINE) {
+            if (prevState != KeeperState.LIVE_ONLINE || signals.voicePlayback) {
+                FishLiveStore.lastVoiceActivityWallMs = nowWall
+            }
             FishLiveStore.lastLiveOnlineWallMs = nowWall
+            if (cfg.keepScreenAwakeInLive) ensureCpuWakeLock() else releaseCpuWakeLock()
             if (out.accrueEffectiveSec > 0 || out.accrueMutedPausedSec > 0) {
                 FishLiveStore.updateLedger(this, persist = false) {
                     it.onTickOnline(
@@ -176,12 +196,35 @@ class LiveKeeperService : Service() {
                     )
                 }
             }
+            when (
+                val hb = SilenceKeepalivePolicy.decideHeartbeat(
+                    nowMs = nowWall,
+                    cfg = cfg,
+                    state = out.state,
+                    signals = signals,
+                    lastVoiceActivityMs = FishLiveStore.lastVoiceActivityWallMs,
+                    lastHeartbeatMs = FishLiveStore.lastSilenceHeartbeatWallMs,
+                )
+            ) {
+                is SilenceHeartbeatAction.SPEAK_KEEPALIVE_TO_MIC -> {
+                    FishLiveStore.lastSilenceHeartbeatWallMs = nowWall
+                    FishLiveStore.lastVoiceActivityWallMs = nowWall
+                    playKeepaliveNoFocus(this, hb.phrase)
+                }
+                is SilenceHeartbeatAction.HEADSET_NUDGE -> {
+                    FishLiveStore.lastSilenceHeartbeatWallMs = nowWall
+                    FishLiveStore.lastVoiceActivityWallMs = nowWall
+                    playKeepaliveNoFocus(this, hb.phrase)
+                }
+                SilenceHeartbeatAction.NONE -> Unit
+            }
             if (cfg.cueCapsuleEnabled && signals.screenOn) {
-                CueCapsuleOverlay.showOrUpdate(this)
+                CueCapsuleOverlay.showOrUpdate(this, keepScreenOn = cfg.keepScreenAwakeInLive)
             } else {
                 CueCapsuleOverlay.dismiss()
             }
         } else {
+            releaseCpuWakeLock()
             CueCapsuleOverlay.dismiss()
             if (out.spendTextQuotaSec > 0) {
                 FishLiveStore.updateLedger(this, persist = false) {
@@ -210,9 +253,16 @@ class LiveKeeperService : Service() {
             KeeperAction.PULL_LIVE -> {
                 GeminiLauncher.launch(this)
             }
+            KeeperAction.RECONNECT_LIVE_DIRECT -> {
+                GeminiLauncher.launch(this, directLive = true, skipClipboardAndBrief = true)
+            }
             KeeperAction.HEADSET_ACOUSTIC_RECALL -> {
                 FishLiveStore.lastHeadsetRecallWallMs = nowWall
                 playHeadsetRecallChimeAndSpeak(this, "Gemini Live 已断麦，请亮屏切回语音")
+            }
+            KeeperAction.WAKE_AND_RECONNECT_OR_ALERT -> {
+                FishLiveStore.lastHeadsetRecallWallMs = nowWall
+                handleScreenOffSilenceDrop(out.reason)
             }
             KeeperAction.SHOW_DROP_LOCK -> {
                 if (nowWall - lastDropLockShownWallMs >= 8_000L && !FishLiveStore.isInConnectingWindow()) {
@@ -260,6 +310,63 @@ class LiveKeeperService : Service() {
             nm?.notify(NOTIF_ID, buildNotification())
         }
         FishLiveStore.notifyChanged()
+    }
+
+    private fun ensureCpuWakeLock() {
+        val wl = cpuWakeLock
+        if (wl != null && wl.isHeld) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        runCatching {
+            val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fishlive:keepalive").apply {
+                setReferenceCounted(false)
+            }
+            lock.acquire(30 * 60_000L)
+            cpuWakeLock = lock
+        }
+    }
+
+    private fun releaseCpuWakeLock() {
+        val wl = cpuWakeLock ?: return
+        cpuWakeLock = null
+        runCatching {
+            if (wl.isHeld) wl.release()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleScreenOffSilenceDrop(reason: String) {
+        runCatching {
+            val vib = if (Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vib != null && vib.hasVibrator()) {
+                vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0L, 160L, 120L, 200L), -1))
+            }
+        }
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        runCatching {
+            pm?.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "fishlive:drop_wake",
+            )?.acquire(8_000L)
+        }
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val locked = km?.isKeyguardLocked == true
+        if (!locked) {
+            playKeepaliveNoFocus(this, "Live 静默断开了，正在自动续连")
+            GeminiLauncher.launch(this, directLive = true, skipClipboardAndBrief = true)
+        } else {
+            playHeadsetRecallChimeAndSpeak(this, "Gemini Live 因静默自动断开了，请点亮屏幕恢复")
+            val i = Intent(this, DropLockActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("reason", reason)
+            }
+            if (LiveA11yService.instance?.launchIntent(i) != true) {
+                runCatching { startActivity(i) }
+            }
+        }
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -356,6 +463,32 @@ class LiveKeeperService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 audioFocusReq?.let { runCatching { am.abandonAudioFocusRequest(it) } }
                 audioFocusReq = null
+            }
+        }
+
+        fun playKeepaliveNoFocus(context: Context, line: String) {
+            val app = context.applicationContext ?: context
+            if (line.isBlank()) return
+            val speakBody = {
+                val engine = tts
+                if (engine != null) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    engine.setAudioAttributes(attrs)
+                    engine.speak(line, TextToSpeech.QUEUE_FLUSH, null, "keepalive_${System.currentTimeMillis()}")
+                }
+            }
+            if (tts == null) {
+                tts = TextToSpeech(app) { status ->
+                    if (status == TextToSpeech.SUCCESS) {
+                        tts?.language = Locale.CHINESE
+                        speakBody()
+                    }
+                }
+            } else {
+                speakBody()
             }
         }
 

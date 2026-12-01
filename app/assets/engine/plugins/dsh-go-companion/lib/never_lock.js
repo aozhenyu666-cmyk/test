@@ -47,6 +47,7 @@ export const RESIDENT_PACKAGES = Object.freeze([
   'com.google.android.apps.bard',
   'com.google.android.googlequicksearchbox',
   'moe.shizuku.privileged.api',
+  'io.github.ccch1mneyyy.dsh_app.fish.live',
 ])
 
 const ALL = new Set([...SELF_PACKAGES, ...EMERGENCY_PACKAGES, ...SYSTEM_PACKAGES, ...PROXY_PACKAGES, ...RESIDENT_PACKAGES])

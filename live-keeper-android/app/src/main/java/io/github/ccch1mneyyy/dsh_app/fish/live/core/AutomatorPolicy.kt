@@ -94,6 +94,7 @@ object GeminiNodeMatcher {
     private val LIVE_EXACT = setOf("live", "go live", "gemini live", "开启 live", "开启live", "进入 live", "进入live", "打开 live", "打开live", "start live", "talk live", "实时语音", "live 语音", "live语音")
     private val LIVE_PHRASES = listOf("gemini live", "go live", "开启 live", "开启live", "进入 live", "进入live", "start live", "talk live", "live mode", "live 模式")
     private val ACTIVE_LIVE_DIRECT = listOf("正在聆听", "end live", "结束 live", "结束live", "结束语音", "tap to interrupt", "轻触可打断", "正在连接")
+    private val ENDED_LIVE_MARKERS = listOf("实时会话已结束", "live 会话已结束", "会话已结束", "live session ended", "session ended", "ask gemini", "向 gemini 提问", "输入提示")
     private val LIVE_CONTROL_MARKERS = listOf("静音", "取消静音", "挂断", "共享屏幕", "停止共享", "mute", "unmute", "hang up", "video", "摄像头")
     private val EXCLUDED_SHARE = listOf("stop sharing", "stop screen", "end sharing", "停止共享", "关闭共享", "结束共享", "停止投屏", "结束投屏", "cancel", "取消")
     private val SHARE_EXACT = setOf("share screen", "screen share", "share your screen", "共享屏幕", "屏幕共享", "分享屏幕", "投屏")
@@ -208,6 +209,7 @@ object GeminiNodeMatcher {
         val low = screenText?.trim()?.lowercase().orEmpty()
         if (low.isEmpty()) return false
         if (ACTIVE_LIVE_DIRECT.any { low.contains(it) }) return true
+        if (ENDED_LIVE_MARKERS.any { low.contains(it) }) return false
         return low.contains("live") && LIVE_CONTROL_MARKERS.any { low.contains(it) }
     }
 

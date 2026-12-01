@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 
 import { WORK_DEFAULT, TASK_APP_SCOPES, tierOf } from '../lib/app_tiers.js'
+import { isNeverLockPkg } from '../lib/never_lock.js'
 import { buildLockDecision, decideApp } from '../lib/lock_decision.js'
 import { computeUnifiedLockArbiter } from '../lib/unified_arbiter.js'
 import {
@@ -123,7 +124,9 @@ test('每日固定 1 小时考试静默模态：默认 12:00-13:00，严禁设�
   assert.deepEqual(dec.allow, [])
 })
 
-test('自由态娱乐需报备用途（玩什么）且粉笔等刷题 App 默认放行', () => {
+test('自由态娱乐需报备用途（玩什么）且粉笔等刷题 App 与语锚Live默认放行', () => {
+  assert.equal(isNeverLockPkg('io.github.ccch1mneyyy.dsh_app.fish.live'), true)
+  assert.equal(isNeverLockPkg('io.github.ccch1mneyyy.dsh_app.fish'), true)
   assert.ok(WORK_DEFAULT.includes('com.fenbi.android.servant'))
   assert.ok(WORK_DEFAULT.includes('com.fenbi.android.solar'))
   assert.ok(WORK_DEFAULT.includes('com.fenbi.android.leo'))

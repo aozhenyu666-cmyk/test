@@ -31,6 +31,8 @@ object CoordinateCalibratorOverlay {
     private var wm: WindowManager? = null
     private var rootView: View? = null
 
+    fun isShowing(): Boolean = rootView != null
+
     fun show(context: Context, target: CalibrationTarget, onSaved: (() -> Unit)? = null) {
         val app = context.applicationContext ?: context
         dismiss()

@@ -11,7 +11,9 @@ enum class KeeperState(val label: String) {
 enum class KeeperAction {
     NONE,
     PULL_LIVE,
+    RECONNECT_LIVE_DIRECT,
     HEADSET_ACOUSTIC_RECALL,
+    WAKE_AND_RECONNECT_OR_ALERT,
     SHOW_DROP_LOCK,
 }
 
@@ -171,25 +173,43 @@ object LiveStateMachine {
             )
         }
 
-        // 5. 息屏场景：仅当戴耳机意外掉麦时做轻声学召回，避免息屏乱亮屏
+        // 5. 息屏场景：耳机掉麦做轻声学召回；未戴耳机放桌面却从 Live 意外断线时，亮屏/播报提醒或自动续连
         if (!input.signals.screenOn) {
-            val recentOnline = input.lastLiveOnlineMs > 0L && (input.nowMs - input.lastLiveOnlineMs) in 15_000L..1_800_000L
+            val dropMs = if (input.lastLiveOnlineMs > 0L) (input.nowMs - input.lastLiveOnlineMs) else Long.MAX_VALUE
+            val recentOnlineHeadset = input.lastLiveOnlineMs > 0L && dropMs in 15_000L..1_800_000L
+            val recallCooldownOk = (input.nowMs - input.lastHeadsetRecallMs) >= 45_000L
             val recallReady = cfg.headsetAcousticRecall &&
                 input.signals.headsetConnected &&
-                recentOnline &&
-                (input.nowMs - input.lastHeadsetRecallMs) >= 45_000L
+                recentOnlineHeadset &&
+                recallCooldownOk
+            if (recallReady) {
+                return LiveTickOutput(
+                    state = KeeperState.DROPPED,
+                    action = KeeperAction.HEADSET_ACOUSTIC_RECALL,
+                    allowDropLock = false,
+                    accrueEffectiveSec = 0,
+                    accrueMutedPausedSec = 0,
+                    spendTextQuotaSec = 0,
+                    reason = "headset_dropped_recall",
+                )
+            }
+            val deskDropWakeReady = cfg.autoReconnectOnSilenceDrop &&
+                !input.signals.headsetConnected &&
+                input.lastLiveOnlineMs > 0L &&
+                dropMs in 8_000L..300_000L &&
+                recallCooldownOk
             return LiveTickOutput(
                 state = KeeperState.DROPPED,
-                action = if (recallReady) KeeperAction.HEADSET_ACOUSTIC_RECALL else KeeperAction.NONE,
+                action = if (deskDropWakeReady) KeeperAction.WAKE_AND_RECONNECT_OR_ALERT else KeeperAction.NONE,
                 allowDropLock = false,
                 accrueEffectiveSec = 0,
                 accrueMutedPausedSec = 0,
                 spendTextQuotaSec = 0,
-                reason = if (recallReady) "headset_dropped_recall" else "screen_off_standby",
+                reason = if (deskDropWakeReady) "silence_drop_screen_off_wake" else "screen_off_standby",
             )
         }
 
-        // 6. 前台处于自身 App / 代理 App / 系统电话等安全包：只展示状态，不弹出锁页阻断用户操作
+        // 6. 前台处于自身 App / 大肥鱼 / 代理 App / 系统设置 / 输入法等安全包：只展示状态，绝不弹出锁页或强行拉走
         if (input.isSafeForeground) {
             return LiveTickOutput(
                 state = KeeperState.DROPPED,
@@ -202,9 +222,13 @@ object LiveStateMachine {
             )
         }
 
-        // 7. 宽限期判断：刚挂断/切换给几秒钟缓冲
+        // 7. 宽限期判断：Gemini 界面停留在文字页说明被静默/超时踢出，8 秒即可尝试无痛直连回 Live
         val dropElapsedMs = if (input.lastLiveOnlineMs > 0L) (input.nowMs - input.lastLiveOnlineMs).coerceAtLeast(0L) else Long.MAX_VALUE
-        if (dropElapsedMs < cfg.dropGraceSec * 1000L) {
+        val inGeminiTextAutoDrop = cfg.autoReconnectOnSilenceDrop &&
+            input.signals.inGeminiPkg &&
+            dropElapsedMs in 8_000L..300_000L
+        val effectiveGraceMs = if (inGeminiTextAutoDrop) minOf(8_000L, cfg.dropGraceSec * 1000L) else cfg.dropGraceSec * 1000L
+        if (dropElapsedMs < effectiveGraceMs) {
             return LiveTickOutput(
                 state = KeeperState.DROPPED,
                 action = KeeperAction.NONE,
@@ -216,9 +240,12 @@ object LiveStateMachine {
             )
         }
 
-        // 8. 严控期真实掉线且不在冷却期 -> 触发自动拉回；否则在允许锁页时显示柔和全屏返回页
+        // 8. 严控期真实掉线且不在冷却期 -> 静默退回 Gemini 文字页优先直冲 Live（不改剪贴板/不重贴大段文字）；否则走标准拉回或柔和锁屏
+        val directReconnectReady = inGeminiTextAutoDrop &&
+            (input.lastAutoPullMs <= 0L || (input.nowMs - input.lastAutoPullMs) >= 20_000L)
         val cooldownReady = input.lastAutoPullMs <= 0L || (input.nowMs - input.lastAutoPullMs) >= cfg.autoPullCooldownSec * 1000L
         val action = when {
+            directReconnectReady -> KeeperAction.RECONNECT_LIVE_DIRECT
             cooldownReady -> KeeperAction.PULL_LIVE
             cfg.autoDropLockEnabled -> KeeperAction.SHOW_DROP_LOCK
             else -> KeeperAction.NONE

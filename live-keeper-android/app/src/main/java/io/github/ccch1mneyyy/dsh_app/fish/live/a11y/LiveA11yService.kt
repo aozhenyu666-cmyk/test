@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.GeminiNodeMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.HarvestedBlock
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.ReplyHarvester
+import io.github.ccch1mneyyy.dsh_app.fish.live.core.SafeForegroundPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveSignalEngine
 
 class LiveA11yService : AccessibilityService() {
@@ -23,11 +24,18 @@ class LiveA11yService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString()?.trim()
-        if (!pkg.isNullOrEmpty()) {
-            val prev = latestFrontPackage
-            latestFrontPackage = pkg
-            if (prev != pkg) {
-                LiveSignalEngine.notifySignalChanged(applicationContext)
+        if (!pkg.isNullOrEmpty() && !SafeForegroundPolicy.isInputMethodPackage(pkg)) {
+            val isWindowSwitch = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            val isTransientSys = pkg == "com.android.systemui" && !isWindowSwitch
+            if (!isTransientSys && (isWindowSwitch || latestFrontPackage.isNullOrBlank())) {
+                val prev = latestFrontPackage
+                latestFrontPackage = pkg
+                if (prev != pkg) {
+                    if (!GeminiNodeMatcher.isGeminiPackage(pkg)) {
+                        latestGeminiScreenText = null
+                    }
+                    LiveSignalEngine.notifySignalChanged(applicationContext)
+                }
             }
         }
         if (GeminiNodeMatcher.isGeminiPackage(latestFrontPackage)) {
@@ -40,12 +48,16 @@ class LiveA11yService : AccessibilityService() {
                     if (txt.isNotEmpty()) {
                         latestGeminiScreenText = txt
                         ReplyHarvester.extract(txt)?.let { latestHarvestedBlock = it }
+                    } else {
+                        latestGeminiScreenText = null
                     }
                 } finally {
                     @Suppress("DEPRECATION")
                     if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
                 }
             }
+        } else {
+            latestGeminiScreenText = null
         }
     }
 

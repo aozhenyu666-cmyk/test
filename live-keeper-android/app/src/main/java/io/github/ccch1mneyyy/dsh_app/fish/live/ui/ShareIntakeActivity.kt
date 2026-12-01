@@ -81,6 +81,16 @@ class ShareIntakeActivity : Activity() {
         setContentView(root)
     }
 
+    override fun onResume() {
+        super.onResume()
+        FishLiveStore.ownUiResumed = true
+    }
+
+    override fun onPause() {
+        FishLiveStore.ownUiResumed = false
+        super.onPause()
+    }
+
     private fun extractSharedText(intent: Intent?): String {
         if (intent == null) return ""
         val parts = ArrayList<String>()

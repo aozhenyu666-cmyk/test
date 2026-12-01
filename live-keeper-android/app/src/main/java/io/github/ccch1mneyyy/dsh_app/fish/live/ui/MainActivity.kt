@@ -80,16 +80,36 @@ class MainActivity : Activity() {
         }
         dark = LiveTheme.isDark(this)
         LiveTheme.applyEdgeBars(window, dark)
+        val reqTab = intent?.getIntExtra("openTab", -1) ?: -1
+        if (reqTab in 0..3) activeTab = reqTab
         buildShell()
         renderTabContent()
         FishLiveStore.addListener(storeListener)
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        val reqTab = intent?.getIntExtra("openTab", -1) ?: -1
+        if (reqTab in 0..3) {
+            activeTab = reqTab
+            renderTabContent()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        FishLiveStore.ownUiResumed = true
+        if (io.github.ccch1mneyyy.dsh_app.fish.live.a11y.GeminiLiveAutomator.isRunning()) {
+            io.github.ccch1mneyyy.dsh_app.fish.live.a11y.GeminiLiveAutomator.cancel()
+        }
         LiveKeeperService.ensureRunning(this)
         sniffClipboardOnResume()
         renderTabContent()
+    }
+
+    override fun onPause() {
+        FishLiveStore.ownUiResumed = false
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -245,6 +265,17 @@ class MainActivity : Activity() {
             if (signals.mutedIdleSuspect) append("  ⚠疑似静音挂机(已暂停计时)")
         }
         statusCard.addView(LiveTheme.makeBodyText(this, dark, sigText).apply { setPadding(0, dp(8), 0, 0) })
+        val hbText = "静默防断保活：${if (cfg.silenceKeepaliveEnabled) "开 (每 ${cfg.silenceKeepaliveIntervalSec}s)" else "关"} ｜ 通话防息屏：${if (cfg.keepScreenAwakeInLive) "开" else "关"} ｜ 互保白名单：语锚+大肥鱼"
+        statusCard.addView(LiveTheme.makeBodyText(this, dark, hbText).apply { setPadding(0, dp(4), 0, 0) })
+        statusCard.addView(
+            LiveTheme.makeSecondaryButton(this, dark, "🔊 试播一次静默防断语音").apply {
+                setOnClickListener {
+                    LiveKeeperService.playKeepaliveNoFocus(this@MainActivity, cfg.silenceKeepalivePhrase)
+                    Toast.makeText(this@MainActivity, "已试播防断心跳语（不抢 Gemini 音频焦点）", Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) },
+        )
         contentContainer.addView(statusCard)
 
         // 2. 大数字计时仪表盘
@@ -822,8 +853,23 @@ class MainActivity : Activity() {
         val connWinEd = numRow(cfgCard, "连接保护秒数 (10–45)", cfg.connectingWindowSec.toString())
         val ratioEd = numRow(cfgCard, "3:1 兑换比例 (1–10)", cfg.textQuotaRatio.toString())
         val mutedEd = numRow(cfgCard, "静音假在线暂停阈值秒 (15–300)", cfg.mutedPauseSec.toString())
+        val keepAliveSecEd = numRow(cfgCard, "静默防断心跳间隔秒 (45–240)", cfg.silenceKeepaliveIntervalSec.toString())
         val holdSecEd = numRow(cfgCard, "大肥鱼拉起稳住秒数 (5–20)", cfg.fishEngineHoldSec.toString())
         val healCoolEd = numRow(cfgCard, "大肥鱼自愈冷却分钟 (2–60)", cfg.fishEngineHealCooldownMin.toString())
+
+        cfgCard.addView(LiveTheme.makeBodyText(this, dark, "静默防断语音短语（不说话超时自动轻读续命）：").apply { setPadding(0, dp(6), 0, dp(4)) })
+        val phraseEd = LiveTheme.makeEditText(this, dark, LiveConfig.DEFAULT_SILENCE_KEEPALIVE_PHRASE).apply {
+            setText(cfg.silenceKeepalivePhrase)
+            maxLines = 2
+        }
+        cfgCard.addView(phraseEd)
+
+        cfgCard.addView(LiveTheme.makeBodyText(this, dark, "附加安全白名单包名（逗号分隔，已内置语锚+大肥鱼+代理）：").apply { setPadding(0, dp(6), 0, dp(4)) })
+        val extraWlEd = LiveTheme.makeEditText(this, dark, "例如 md.obsidian, com.tencent.mm").apply {
+            setText(cfg.safeWhitelistPackages.joinToString(", "))
+            maxLines = 2
+        }
+        cfgCard.addView(extraWlEd)
 
         val swRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -845,7 +891,7 @@ class MainActivity : Activity() {
 
         val swRow2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(6))
         }
         swRow2.addView(
             toggleChip("剪贴板嗅探", cfg.clipboardSniffEnabled) { FishLiveStore.updateConfig(this) { it.copy(clipboardSniffEnabled = !it.clipboardSniffEnabled) } },
@@ -861,9 +907,31 @@ class MainActivity : Activity() {
         )
         cfgCard.addView(swRow2)
 
+        val swRow3 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        swRow3.addView(
+            toggleChip("静默防断心跳", cfg.silenceKeepaliveEnabled) { FishLiveStore.updateConfig(this) { it.copy(silenceKeepaliveEnabled = !it.silenceKeepaliveEnabled) } },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        swRow3.addView(
+            toggleChip("通话中防息屏", cfg.keepScreenAwakeInLive) { FishLiveStore.updateConfig(this) { it.copy(keepScreenAwakeInLive = !it.keepScreenAwakeInLive) } },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        swRow3.addView(
+            toggleChip("静默断线秒续", cfg.autoReconnectOnSilenceDrop) { FishLiveStore.updateConfig(this) { it.copy(autoReconnectOnSilenceDrop = !it.autoReconnectOnSilenceDrop) } },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        cfgCard.addView(swRow3)
+
         cfgCard.addView(LiveTheme.makePrimaryButton(this, "保存作息与参数").apply {
             setOnClickListener {
                 FishLiveStore.updateConfig(this@MainActivity) { prev ->
+                    val wl = extraWlEd.text.toString()
+                        .split(Regex("[,，\\s\\n;]+"))
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
                     prev.copy(
                         activeStartMin = parseHhmm(startMinEd.text.toString(), prev.activeStartMin),
                         activeEndMin = parseHhmm(endMinEd.text.toString(), prev.activeEndMin),
@@ -873,6 +941,9 @@ class MainActivity : Activity() {
                         connectingWindowSec = connWinEd.text.toString().toIntOrNull() ?: prev.connectingWindowSec,
                         textQuotaRatio = ratioEd.text.toString().toIntOrNull() ?: prev.textQuotaRatio,
                         mutedPauseSec = mutedEd.text.toString().toIntOrNull() ?: prev.mutedPauseSec,
+                        silenceKeepaliveIntervalSec = keepAliveSecEd.text.toString().toIntOrNull() ?: prev.silenceKeepaliveIntervalSec,
+                        silenceKeepalivePhrase = phraseEd.text.toString().trim().ifBlank { prev.silenceKeepalivePhrase },
+                        safeWhitelistPackages = wl,
                         fishEngineHoldSec = holdSecEd.text.toString().toIntOrNull() ?: prev.fishEngineHoldSec,
                         fishEngineHealCooldownMin = healCoolEd.text.toString().toIntOrNull() ?: prev.fishEngineHealCooldownMin,
                     )

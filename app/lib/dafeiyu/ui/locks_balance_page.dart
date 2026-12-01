@@ -48,6 +48,7 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
     LoopApp('md.obsidian', 'Obsidian'),
     LoopApp('com.tencent.mm', '微信'),
     LoopApp('com.google.android.apps.bard', 'Gemini'),
+    LoopApp('io.github.ccch1mneyyy.dsh_app.fish.live', '语锚Live'),
     LoopApp('com.tencent.mobileqq', 'QQ'),
   ];
 
@@ -76,6 +77,7 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
     'md.obsidian': 'Obsidian',
     'com.tencent.mm': '微信',
     'com.google.android.apps.bard': 'Gemini',
+    'io.github.ccch1mneyyy.dsh_app.fish.live': '语锚Live',
     'com.tencent.mobileqq': 'QQ',
   };
 

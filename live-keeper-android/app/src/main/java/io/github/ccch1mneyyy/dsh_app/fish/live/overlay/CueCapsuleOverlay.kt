@@ -28,23 +28,38 @@ import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 object CueCapsuleOverlay {
     private var wm: WindowManager? = null
     private var rootView: View? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
     private var expanded = false
     private var pillY = 260
 
     fun isShowing(): Boolean = rootView != null
 
-    fun showOrUpdate(context: Context) {
+    fun showOrUpdate(context: Context, keepScreenOn: Boolean = false) {
         val host = resolveHost(context) ?: return
-        if (rootView != null) {
+        val existing = rootView
+        val lp = layoutParams
+        if (existing != null) {
+            if (lp != null) {
+                val wantFlags = if (keepScreenOn) {
+                    lp.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                } else {
+                    lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+                }
+                if (wantFlags != lp.flags) {
+                    lp.flags = wantFlags
+                    runCatching { wm?.updateViewLayout(existing, lp) }
+                }
+            }
             if (expanded) refreshExpandedContent(context)
             return
         }
-        buildAndAttach(host.first, host.second, context.applicationContext)
+        buildAndAttach(host.first, host.second, context.applicationContext, keepScreenOn)
     }
 
     fun dismiss() {
         val v = rootView ?: return
         rootView = null
+        layoutParams = null
         expanded = false
         runCatching { wm?.removeViewImmediate(v) }
         wm = null
@@ -68,20 +83,22 @@ object CueCapsuleOverlay {
     private var scalpelTextView: TextView? = null
     private var quotaBtnView: TextView? = null
 
-    private fun buildAndAttach(ctx: Context, windowType: Int, app: Context) {
+    private fun buildAndAttach(ctx: Context, windowType: Int, app: Context, keepScreenOn: Boolean) {
         val manager = ctx.getSystemService(WindowManager::class.java) ?: return
         wm = manager
+        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            if (keepScreenOn) baseFlags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else baseFlags,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.END
             x = dp(ctx, 8)
             y = pillY
         }
+        layoutParams = lp
 
         val container = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val pill = TextView(ctx).apply {

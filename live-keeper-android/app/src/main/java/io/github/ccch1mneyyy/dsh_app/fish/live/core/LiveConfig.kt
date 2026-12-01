@@ -68,6 +68,12 @@ data class LiveConfig(
     val fishEngineHoldSec: Int = 10,
     val fishEngineHealCooldownMin: Int = 10,
     val fishEngineHealMaxPerHour: Int = 3,
+    val silenceKeepaliveEnabled: Boolean = true,
+    val silenceKeepaliveIntervalSec: Int = 95,
+    val silenceKeepalivePhrase: String = DEFAULT_SILENCE_KEEPALIVE_PHRASE,
+    val keepScreenAwakeInLive: Boolean = true,
+    val autoReconnectOnSilenceDrop: Boolean = true,
+    val safeWhitelistPackages: List<String> = emptyList(),
 ) {
     fun normalized(): LiveConfig = copy(
         checkMode = LiveCheckMode.normalize(checkMode),
@@ -87,6 +93,9 @@ data class LiveConfig(
         fishEngineHoldSec = fishEngineHoldSec.coerceIn(5, 20),
         fishEngineHealCooldownMin = fishEngineHealCooldownMin.coerceIn(2, 60),
         fishEngineHealMaxPerHour = fishEngineHealMaxPerHour.coerceIn(1, 6),
+        silenceKeepaliveIntervalSec = silenceKeepaliveIntervalSec.coerceIn(45, 240),
+        silenceKeepalivePhrase = silenceKeepalivePhrase.trim().take(120).ifBlank { DEFAULT_SILENCE_KEEPALIVE_PHRASE },
+        safeWhitelistPackages = safeWhitelistPackages.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(24),
     )
 
     fun hasCalibratedLive(): Boolean = liveBtnX in 0.02f..0.98f && liveBtnY in 0.02f..0.98f
@@ -129,11 +138,19 @@ data class LiveConfig(
         "fishEngineHoldSec" to fishEngineHoldSec,
         "fishEngineHealCooldownMin" to fishEngineHealCooldownMin,
         "fishEngineHealMaxPerHour" to fishEngineHealMaxPerHour,
+        "silenceKeepaliveEnabled" to silenceKeepaliveEnabled,
+        "silenceKeepaliveIntervalSec" to silenceKeepaliveIntervalSec,
+        "silenceKeepalivePhrase" to silenceKeepalivePhrase,
+        "keepScreenAwakeInLive" to keepScreenAwakeInLive,
+        "autoReconnectOnSilenceDrop" to autoReconnectOnSilenceDrop,
+        "safeWhitelistPackages" to safeWhitelistPackages,
     )
 
     fun toJson(): String = LiveJson.encode(toMap())
 
     companion object {
+        const val DEFAULT_SILENCE_KEEPALIVE_PHRASE = "继续静默监考，我在专注做题，保持在线回个在就行"
+
         fun fromJson(json: String): LiveConfig {
             if (json.isBlank()) return LiveConfig()
             val m = runCatching { LiveJson.parse(json) as? Map<*, *> }.getOrNull() ?: return LiveConfig()
@@ -176,6 +193,14 @@ data class LiveConfig(
             fishEngineHoldSec = (m["fishEngineHoldSec"] as? Number)?.toInt() ?: 10,
             fishEngineHealCooldownMin = (m["fishEngineHealCooldownMin"] as? Number)?.toInt() ?: 10,
             fishEngineHealMaxPerHour = (m["fishEngineHealMaxPerHour"] as? Number)?.toInt() ?: 3,
+            silenceKeepaliveEnabled = m["silenceKeepaliveEnabled"] != false,
+            silenceKeepaliveIntervalSec = (m["silenceKeepaliveIntervalSec"] as? Number)?.toInt() ?: 95,
+            silenceKeepalivePhrase = (m["silenceKeepalivePhrase"] as? String) ?: DEFAULT_SILENCE_KEEPALIVE_PHRASE,
+            keepScreenAwakeInLive = m["keepScreenAwakeInLive"] != false,
+            autoReconnectOnSilenceDrop = m["autoReconnectOnSilenceDrop"] != false,
+            safeWhitelistPackages = (m["safeWhitelistPackages"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: emptyList(),
         ).normalized()
     }
 }

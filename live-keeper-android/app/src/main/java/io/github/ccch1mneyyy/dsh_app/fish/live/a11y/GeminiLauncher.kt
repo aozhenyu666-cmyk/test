@@ -28,10 +28,11 @@ object GeminiLauncher {
         context: Context,
         directLive: Boolean? = null,
         explicitBrief: String? = null,
+        skipClipboardAndBrief: Boolean = false,
         onDone: ((ok: Boolean, reason: String) -> Unit)? = null,
     ) {
         val app = context.applicationContext ?: context
-        val runnable = Runnable { launchOnMain(app, directLive, explicitBrief, onDone) }
+        val runnable = Runnable { launchOnMain(app, directLive, explicitBrief, skipClipboardAndBrief, onDone) }
         if (Looper.myLooper() == Looper.getMainLooper()) runnable.run() else main.post(runnable)
     }
 
@@ -39,15 +40,18 @@ object GeminiLauncher {
         app: Context,
         directLiveArg: Boolean?,
         explicitBrief: String?,
+        skipClipboardAndBrief: Boolean,
         onDone: ((Boolean, String) -> Unit)?,
     ) {
         FishLiveStore.init(app)
         val cfg = FishLiveStore.config(app)
-        val useDirect = directLiveArg ?: (cfg.defaultLaunchMode == "direct_live")
-        val brief = explicitBrief?.takeIf { it.isNotBlank() } ?: FishLiveStore.buildCurrentBrief(app).first
+        val useDirect = if (skipClipboardAndBrief) true else (directLiveArg ?: (cfg.defaultLaunchMode == "direct_live"))
+        val brief = if (skipClipboardAndBrief) "" else (explicitBrief?.takeIf { it.isNotBlank() } ?: FishLiveStore.buildCurrentBrief(app).first)
 
-        // 1. 提前写剪贴板（哪怕无障碍失效也能直接粘贴）
-        copyToClipboard(app, brief)
+        // 1. 提前写剪贴板（静默秒续时不覆盖用户剪贴板）
+        if (!skipClipboardAndBrief) {
+            copyToClipboard(app, brief)
+        }
 
         // 2. 静默释放自身语音焦点，避免和 Gemini Live 抢麦
         LiveKeeperService.silenceTtsAndReleaseFocus(app)
