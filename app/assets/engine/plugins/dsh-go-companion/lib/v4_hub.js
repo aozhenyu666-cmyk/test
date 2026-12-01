@@ -158,6 +158,8 @@ export function createV4Hub(deps) {
     markWorkStatusNow = null,
     getArbiterEnforce = () => true,
     getGeminiAccounting = null,
+    getJitLease = null,
+    getBrickState = null,
     getLockRequests = () => [],
     getTodayBrainStats = null,
     onContractClear = null,
@@ -2104,11 +2106,14 @@ export function createV4Hub(deps) {
     const autonomy = overrides.autonomy || computeAutonomy(now)
     const lockRequests = overrides.lockRequests !== undefined ? overrides.lockRequests : (getLockRequests?.(now) || [])
     const breakPass = overrides.breakPass !== undefined ? overrides.breakPass : getBreakPass?.(now)
+    const jitLease = overrides.jitLease !== undefined ? overrides.jitLease : getJitLease?.(now)
+    const brickState = getBrickState?.(now) || {}
     return computeUnifiedLockArbiter({
       emergencyPass,
       hardBlackout: overrides.hardBlackout || null,
       breakPass,
       geminiSession,
+      jitLease,
       aiWorkSession,
       takeoverSession: overrides.takeoverSession,
       contractSession,
@@ -2117,6 +2122,8 @@ export function createV4Hub(deps) {
       wall,
       autonomy,
       lockRequests,
+      invincibleBrick: overrides.invincibleBrick !== undefined ? overrides.invincibleBrick : Boolean(brickState.invincibleBrick),
+      earnedRewardUntil: overrides.earnedRewardUntil !== undefined ? overrides.earnedRewardUntil : Number(brickState.earnedRewardUntil || 0),
       now,
     })
   }

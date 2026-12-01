@@ -212,6 +212,7 @@ import {
   parsePortableArchiveInput,
 } from './diagnostic_export.js'
 import { countPerfunctoryStreak, distillPartnerMemory, pickDualTrackNextStep } from './partner_brain.js'
+import { createCompanyRoutes } from './company_routes.js'
 
 /**
  * R7 P0-3：主状态是按钟点算的（深夜锁 00:30–07:00、吃饭时段都是钟点条件），而工具子集又跟着
@@ -2515,6 +2516,7 @@ export function apply(ctx) {
     }
   }
   let v4Hub = null
+  let companyRoutes = null
   /** 手机的 session 槽：连麦舱 / AI 专时锁 / 逾期严锁计划契约 / 鲸澜租约 / 外部 Agent 租约 / 预案严格模式 / 护航期契约。 */
   /**
    * 2026-11-23 手机上有两条执行路：按裁决器的锁结论拦（InterceptRuntime），和按 session 名单拦（ProactiveRuntime）。
@@ -3267,6 +3269,8 @@ export function apply(ctx) {
       return res
     },
     getArbiterEnforce: () => config.arbiterEnforce !== false,
+    getJitLease: (now) => companyRoutes?.activeJitLeaseView(now) || null,
+    getBrickState: (now) => companyRoutes?.activeBrickView(now) || null,
     getGeminiAccounting: (now = Date.now(), tz = zoneOr(config.timeZone)) => geminiAccountingNow(now, tz),
     getLockRequests: (now = Date.now()) => lockBus.list(now),
     getTodayBrainStats: (now = Date.now()) => brainRt.view(now),
@@ -3331,6 +3335,48 @@ export function apply(ctx) {
       return next
     },
   })
+  companyRoutes = createCompanyRoutes({
+    readState,
+    writeJson,
+    stateFile,
+    record,
+    home,
+    zoneOr,
+    config,
+    loadHorizons: () => readState(stateFile('horizons.json'), null),
+    loadBankQuestions: () => {
+      const raw = readState(stateFile('bank.json'), null)
+      return Array.isArray(raw?.题目) ? raw.题目.map((q) => ({ front: q?.题干 || q?.front || '', back: q?.答案 || q?.back || '' })) : []
+    },
+    onSyncStele: (stelePayload) => {
+      try {
+        const now = Date.now()
+        const st = loadV6(now)
+        const res = v6UpsertStele(st.steles, { ...stelePayload, date: dayString(now, zoneOr(config.timeZone)) }, now)
+        if (res.ok) {
+          st.steles = res.steles
+          saveV6(st)
+        }
+      } catch {}
+    },
+    onSyncCards: (cards) => {
+      try {
+        const now = Date.now()
+        const st = loadV6(now)
+        const existingPool = Array.isArray(st.pool) ? st.pool : []
+        const newItems = cards.map((c, idx) => ({
+          id: `dt-card-${now.toString(36)}-${idx}`,
+          term: String(c.front || c.stem || '').slice(0, 140),
+          answer: String(c.back || c.answer || '').slice(0, 120),
+          source: 'deeptutor',
+          importance: 0.9,
+          createdAt: now,
+        }))
+        st.pool = [...newItems, ...existingPool].slice(0, 400)
+        saveV6(st)
+      } catch {}
+    },
+  })
   function intensityTightenTool() {
     return {
       name: 'intensity_tighten',
@@ -3378,6 +3424,7 @@ export function apply(ctx) {
       exportCognitiveHandoffTool('global'),
       addTodayTaskTool('global'),
       ...v4Hub.globalTools,
+      ...(companyRoutes ? companyRoutes.globalTools(toolOutput) : []),
     ]) {
       try {
         const offExtra = tools.register(def)
@@ -8693,7 +8740,7 @@ export function apply(ctx) {
     const url = new URL(req.url, 'http://local')
     const path = url.pathname.slice(PREFIX.length)
     try {
-      if (req.method === 'POST' && (path === '/request' || path === '/cancel' || path === '/config' || path === '/intensity' || path === '/plan' || path === '/outcome' || path === '/say' || path === '/event' || path === '/session' || path === '/wall' || path === '/wall/appeal' || path === '/wall/boss-brief' || path === '/wall/boss-chat' || path === '/sisters' || path === '/deposit' || path === '/mount' || path === '/drill-op' || path === '/workflows' || path === '/gemini/due' || path === '/bouts' || path === '/presets' || path === '/plan/day' || path === '/brain' || path === '/emergency-pass' || path === '/lease' || path === '/elastic-check' || path === '/protocols/compose' || path === '/departments' || path === '/clock' || path === '/dice/roll' || path === '/dice/thought' || path === '/memory/import' || path === '/handoff' || path === '/today/start' || path === '/today/task' || path === '/horizons' || path === '/bank' || path === '/plan-contract' || path === '/plan-modality' || path === '/super-spark' || path === '/live-core' || path === '/v6' || path === '/skills/audit' || path === '/analytics' || path === '/storyline' || path === '/rotate' || path === '/card' || path === '/tiers' || path === '/seals' || path === '/covenant' || path === '/gemini-bridge' || path === '/health' || path === '/review')) {
+      if (req.method === 'POST' && (path === '/request' || path === '/cancel' || path === '/config' || path === '/intensity' || path === '/plan' || path === '/outcome' || path === '/say' || path === '/event' || path === '/session' || path === '/wall' || path === '/wall/appeal' || path === '/wall/boss-brief' || path === '/wall/boss-chat' || path === '/sisters' || path === '/deposit' || path === '/mount' || path === '/drill-op' || path === '/workflows' || path === '/gemini/due' || path === '/bouts' || path === '/presets' || path === '/plan/day' || path === '/brain' || path === '/emergency-pass' || path === '/lease' || path === '/elastic-check' || path === '/protocols/compose' || path === '/departments' || path === '/clock' || path === '/dice/roll' || path === '/dice/thought' || path === '/memory/import' || path === '/handoff' || path === '/today/start' || path === '/today/task' || path === '/horizons' || path === '/bank' || path === '/plan-contract' || path === '/plan-modality' || path === '/super-spark' || path === '/live-core' || path === '/v6' || path === '/dag' || path === '/self-os' || path === '/company' || path === '/jit-lease' || path === '/deeptutor-receipt' || path === '/pc-patina' || path === '/skills/audit' || path === '/analytics' || path === '/storyline' || path === '/rotate' || path === '/card' || path === '/tiers' || path === '/seals' || path === '/covenant' || path === '/gemini-bridge' || path === '/health' || path === '/review')) {
         const body = await readJson(req)
         if (body.error) {
           return send(res, body.error, {
@@ -8789,6 +8836,12 @@ export function apply(ctx) {
         if (path === '/super-spark') return send(res, 200, superSparkRoute(body.value || {}, 'POST'))
         if (path === '/live-core') return send(res, 200, await liveCoreRoute(body.value || {}, 'POST'))
         if (path === '/v6') return send(res, 200, v6Route(body.value || {}, 'POST'))
+        if (path === '/dag') return send(res, 200, companyRoutes.dagRoute(body.value || {}))
+        if (path === '/self-os') return send(res, 200, companyRoutes.selfOsRoute(body.value || {}))
+        if (path === '/company') return send(res, 200, companyRoutes.companyRoute(body.value || {}))
+        if (path === '/jit-lease') return send(res, 200, companyRoutes.jitLeaseRoute(body.value || {}))
+        if (path === '/deeptutor-receipt') return send(res, 200, companyRoutes.deepTutorReceiptRoute(body.value || {}))
+        if (path === '/pc-patina') return send(res, 200, companyRoutes.pcPatinaRoute(body.value || {}))
         if (path === '/skills/audit') return send(res, 200, v4Hub.skillsAuditRoute(body.value || {}))
         if (path === '/analytics') return send(res, 200, v4Hub.analyticsRoute(body.value || {}))
         if (path === '/storyline') return send(res, 200, v4Hub.storylineRoute(body.value || {}))
@@ -9192,6 +9245,10 @@ export function apply(ctx) {
       if (req.method === 'GET' && path === '/super-spark') return send(res, 200, superSparkRoute(Object.fromEntries(url.searchParams.entries()), 'GET'))
       if (req.method === 'GET' && path === '/live-core') return send(res, 200, await liveCoreRoute(Object.fromEntries(url.searchParams.entries()), 'GET'))
       if (req.method === 'GET' && path === '/v6') return send(res, 200, v6Route(Object.fromEntries(url.searchParams.entries()), 'GET'))
+      if (req.method === 'GET' && path === '/dag') return send(res, 200, companyRoutes.dagRoute(Object.fromEntries(url.searchParams.entries())))
+      if (req.method === 'GET' && path === '/self-os') return send(res, 200, companyRoutes.selfOsRoute(Object.fromEntries(url.searchParams.entries())))
+      if (req.method === 'GET' && path === '/company') return send(res, 200, companyRoutes.companyRoute(Object.fromEntries(url.searchParams.entries())))
+      if (req.method === 'GET' && path === '/jit-lease') return send(res, 200, companyRoutes.jitLeaseRoute(Object.fromEntries(url.searchParams.entries())))
       if (req.method === 'GET' && path === '/autonomy') return send(res, 200, { v: 1, ok: true, autonomy: v4Hub.computeAutonomy() })
       if (req.method === 'GET' && path === '/analytics') {
         return send(res, 200, v4Hub.analyticsRoute({

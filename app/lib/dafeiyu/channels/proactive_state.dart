@@ -1256,6 +1256,62 @@ class ProactiveChannel {
     }
   }
 
+  /// NextTodo 风格 DAG 依赖轨道 / 舒时运行条 / 杂念池（`GET / POST /dag`）。
+  Future<Map<String, dynamic>?> dagOp([Map<String, Object?>? body]) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('dagOp', body);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// SELF OS 个人内阁与第 9 部门现实风控（`GET / POST /self-os`）。
+  Future<Map<String, dynamic>?> selfOsOp([Map<String, Object?>? body]) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('selfOsOp', body);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 完整公司制控制面（CFO / 7天P&L / Bot看板 / 周董事会 / Skill生命周期 / CardLint）。
+  Future<Map<String, dynamic>?> companyOp([Map<String, Object?>? body]) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('companyOp', body);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 点对点 JIT 变砖底态开关与双池奖励兑换（`GET / POST /jit-lease`）。
+  Future<Map<String, dynamic>?> jitLeaseOp([Map<String, Object?>? body]) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('jitLeaseOp', body);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
   /// 查询本地硬件 Live 三合一监测灯状态（音频通话态 / 麦克风采集 / 虚拟共享副屏）。
   Future<Map<String, dynamic>?> v6LiveSignals() async {
     try {

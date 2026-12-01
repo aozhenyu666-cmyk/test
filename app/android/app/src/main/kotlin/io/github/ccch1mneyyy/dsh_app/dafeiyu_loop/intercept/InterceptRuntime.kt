@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.LoopRuntime
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.ArbiterDecision
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.AtomicJsonFile
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.BeijingClock
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.InterceptConfig
@@ -18,6 +19,7 @@ import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.InterceptLedger
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.InterceptLedgerBook
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.InterceptReceipt
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.InterceptRules
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.JitLeaseEnforcer
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.Switches
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.VisibleSurface
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.focus.FocusRuntime
@@ -169,6 +171,53 @@ object InterceptRuntime {
     private var guard: InterceptGuard? = null
     private var ledger: InterceptLedgerBook? = null
     private val boutBuffer = BoutSwitchBuffer()
+    private val jitEnforcer = JitLeaseEnforcer()
+    private const val JIT_TICK_MS = 1_000L
+    private val jitWatchdog = Runnable { runJitWatchdogTick() }
+
+    /** Thread-safe callback when /plan updates arbiter decision (JIT Lease / Reward Pass / Brick mode). */
+    fun onArbiterUpdated(decision: ArbiterDecision?) {
+        main.post {
+            val now = System.currentTimeMillis()
+            jitEnforcer.onDecisionUpdated(decision, now)
+            main.removeCallbacks(jitWatchdog)
+            if (::app.isInitialized && guard != null) {
+                runJitWatchdogTick()
+            }
+        }
+    }
+
+    private fun runJitWatchdogTick() {
+        main.removeCallbacks(jitWatchdog)
+        if (!::app.isInitialized || guard == null) return
+        val now = System.currentTimeMillis()
+        val fg = LoopRuntime.lastForeground
+        val neverLock = !fg.isNullOrBlank() && LockSafety.neverLock(app, fg)
+        val unifiedRelease = runCatching { ProactiveRuntime.hasUnifiedRelease(now) }.getOrDefault(false) ||
+            isBoutBufferActive()
+        val res = jitEnforcer.evaluateTick(
+            currentPkg = fg,
+            now = now,
+            neverLock = neverLock,
+            unifiedRelease = unifiedRelease,
+            decision = ArbiterShadow.currentFresh(now),
+            isBase = { p -> LockSafety.neverLock(app, p) },
+        )
+        if (res.action == JitLeaseEnforcer.TickAction.PULL_BACK_NOW ||
+            res.action == JitLeaseEnforcer.TickAction.EXPIRED_PULL_BACK
+        ) {
+            Log.i(TAG, "JIT watchdog pulling back static foreground=$fg reason=${res.reason}")
+            onForeground(fg)
+            val openId = guard?.openEventId()
+            val pageOnScreen = !openId.isNullOrEmpty() && InterceptPageActivity.isOnScreen(openId)
+            if (!pageOnScreen && res.action == JitLeaseEnforcer.TickAction.EXPIRED_PULL_BACK) {
+                LoopRuntime.performHomeFallback()
+            }
+        }
+        if (res.keepWatching) {
+            main.postDelayed(jitWatchdog, JIT_TICK_MS)
+        }
+    }
 
     /** The page must not stay up forever; the kernel keeps the receipt either way. */
     private const val PAGE_TTL_MS = 10 * 60_000L

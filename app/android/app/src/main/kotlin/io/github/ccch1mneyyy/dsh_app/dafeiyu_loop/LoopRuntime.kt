@@ -359,6 +359,11 @@ object LoopRuntime {
         if (Build.VERSION.SDK_INT < 33) runCatching { node.recycle() }
     }
 
+    /** Puts the accessibility home action as a last-resort pull-back if foreground launch is throttled. */
+    fun performHomeFallback(): Boolean =
+        runCatching { service?.get()?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) == true }
+            .getOrDefault(false)
+
     /** The label the person sees for a package; used by the page and the notification. */
     fun appLabel(context: Context, pkg: String?): String =
         pkg?.let { p -> runCatching { context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(p, 0)).toString() }.getOrNull() } ?: pkg.orEmpty()

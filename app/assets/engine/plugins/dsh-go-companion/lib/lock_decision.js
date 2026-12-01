@@ -75,6 +75,8 @@ export function buildLockDecision({ arbiter = null, work = null, installed = [],
     priority: a.priority,
     source: a.source,
     label: a.label,
+    until: Number(a.until) || 0,
+    forcePullBack: Boolean(a.forcePullBack),
     quota: quota ? { funLeft: quota.funLeft, gameLeft: quota.gameLeft, funOut: quota.funOut, gameOut: quota.gameOut, line: quota.line } : null,
     lease: leaseApp ? { app: leaseApp, until: Number(lease.until), goal: String(lease.goal || '') } : null,
     commQuota,
@@ -117,6 +119,37 @@ export function buildLockDecision({ arbiter = null, work = null, installed = [],
       needPass: [],
       why: nonEmpty(a.why, '当前处于强制禁机时段：放下手机专注现实'),
       unlockHow: nonEmpty(a.unlockHow, '到达结束时刻自动解除（期间不可刷题/花余额/放风绕过）'),
+    }
+  }
+
+  // P2.5 点对点 JIT 精确白名单 / P4.5 默认近变砖底态：严守精确声明 allow，不擅自扩张 WORK_DEFAULT / 通讯应用
+  if (a.priority === 'P2.5' || a.source === 'JIT_POINT_TO_POINT_LEASE' || a.priority === 'P4.5' || a.source === 'INVINCIBLE_BRICK_BASELINE') {
+    const rawAllow = Array.isArray(a.allow) && !a.allow.includes('*') ? a.allow : []
+    const finalAllow = uniq([
+      ...rawAllow,
+      ...(rawAllow.some((p) => GEMINI_PACKAGES.includes(p)) ? PROXY_PACKAGES : []),
+    ])
+    return {
+      ...base,
+      mode: 'allowlist',
+      allow: finalAllow,
+      deny: [],
+      needPass: [],
+      why: nonEmpty(a.why, a.label),
+      unlockHow: nonEmpty(a.unlockHow, '完成步骤验收或租约到期瞬间强拉回砖'),
+    }
+  }
+
+  // P4.4 已兑换奖励余额放风：限时开放，到点毫秒级强拉回砖
+  if (a.priority === 'P4.4' || a.source === 'EARNED_REWARD_PASS') {
+    return {
+      ...base,
+      mode: 'open',
+      allow: [],
+      deny: [],
+      needPass: [],
+      why: nonEmpty(a.why, '正在消耗已赚取的娱乐余额'),
+      unlockHow: nonEmpty(a.unlockHow, '余额归零自动回砖'),
     }
   }
 

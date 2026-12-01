@@ -15,6 +15,8 @@ data class ArbiterDecision(
     val unlockHow: String = "",
     val priority: String = "",
     val source: String = "",
+    val until: Long = 0L,
+    val forcePullBack: Boolean = false,
 ) {
     data class Verdict(val lock: Boolean, val why: String, val needPass: Boolean = false)
 
@@ -64,6 +66,8 @@ data class ArbiterDecision(
                 unlockHow = (m["unlockHow"] as? String).orEmpty(),
                 priority = (m["priority"] as? String).orEmpty(),
                 source = (m["source"] as? String).orEmpty(),
+                until = (m["until"] as? Number)?.toLong() ?: 0L,
+                forcePullBack = m["forcePullBack"] == true,
             )
         }
     }

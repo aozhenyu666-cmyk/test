@@ -2499,7 +2499,10 @@ object ProactiveRuntime {
         if (planCap != null && planCap > 0) LockSafety.setDailyCap(app, planCap)
         // H5：同步裁决器执法开关（默认开）并更新裁决器输出。
         (map["arbiterEnforce"] as? Boolean)?.let { ArbiterShadow.setEnforceEnabled(app, it) }
-        runCatching { ArbiterShadow.update(map["lock"]) }
+        runCatching {
+            ArbiterShadow.update(map["lock"])
+            InterceptRuntime.onArbiterUpdated(ArbiterShadow.current())
+        }
         val nowNotif = System.currentTimeMillis()
         if (nowNotif - lastSafetyNotifAt > 5 * 60_000L) {
             lastSafetyNotifAt = nowNotif

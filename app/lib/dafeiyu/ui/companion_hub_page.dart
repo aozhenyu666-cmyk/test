@@ -22,6 +22,7 @@ import 'gemini_bridge_page.dart';
 import 'health_page.dart';
 import 'locks_balance_page.dart';
 import 'records_page.dart';
+import 'self_os_cabinet_page.dart';
 import 'today_cards.dart';
 import 'proactive_page.dart';
 import 'sisters_page.dart';
@@ -1001,11 +1002,21 @@ class _CompanionHubPageState extends ConsumerState<CompanionHubPage> {
                 key: const ValueKey('hub-entry-strategy'),
                 icon: AppIcons.planMode,
                 iconColor: Theme.of(context).colorScheme.primary,
-                title: '三层战略作战室（长期/中期/今日验收锁）',
-                subtitle: '长期北极星 · 中期战役 · 今日时间轴与验收锁 · Gemini 联调',
+                title: '公司调度与 NextTodo 地铁轨道大盘',
+                subtitle: 'JIT 点对点变砖锁 · CFO 7天时间损益 · 山丘图 · Gemini 剧本黑箱步进',
                 subtitleMaxLines: 2,
                 chevron: true,
                 onTap: () => _openPage(StrategyHorizonsPage(channel: _channel)),
+              ),
+              ListPageRow(
+                key: const ValueKey('hub-entry-self-os'),
+                icon: AppIcons.allFeatures,
+                iconColor: colors.warning,
+                title: 'SELF OS 个人内阁与第 9 部风控拆弹台',
+                subtitle: '一键极简/完整做减法 · 推进台 · 母亲社保 3 步脱敏拆弹 · Skill 生命周期',
+                subtitleMaxLines: 2,
+                chevron: true,
+                onTap: () => _openPage(SelfOsCabinetPage(channel: _channel)),
               ),
               ListPageRow(
                 key: const ValueKey('hub-entry-bank'),

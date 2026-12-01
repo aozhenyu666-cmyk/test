@@ -434,6 +434,58 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                     ProactiveRuntime.fetchPluginRoute(result, "POST", "/v6", body)
                 }
             }
+            "dagOp" -> {
+                val args = (call.arguments as? Map<*, *>)?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
+                    ?.toMap()
+                if (args.isNullOrEmpty()) {
+                    ProactiveRuntime.fetchPluginRoute(result, "GET", "/dag?timeZone=${BeijingClock.ZONE.id}", null)
+                } else {
+                    val body = LinkedHashMap<String, Any?>()
+                    body["timeZone"] = BeijingClock.ZONE.id
+                    args.forEach { (k, v) -> if (k != "timeZone") body[k] = v }
+                    ProactiveRuntime.fetchPluginRoute(result, "POST", "/dag", body)
+                }
+            }
+            "selfOsOp" -> {
+                val args = (call.arguments as? Map<*, *>)?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
+                    ?.toMap()
+                if (args.isNullOrEmpty()) {
+                    ProactiveRuntime.fetchPluginRoute(result, "GET", "/self-os?timeZone=${BeijingClock.ZONE.id}", null)
+                } else {
+                    val body = LinkedHashMap<String, Any?>()
+                    body["timeZone"] = BeijingClock.ZONE.id
+                    args.forEach { (k, v) -> if (k != "timeZone") body[k] = v }
+                    ProactiveRuntime.fetchPluginRoute(result, "POST", "/self-os", body)
+                }
+            }
+            "companyOp" -> {
+                val args = (call.arguments as? Map<*, *>)?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
+                    ?.toMap()
+                if (args.isNullOrEmpty()) {
+                    ProactiveRuntime.fetchPluginRoute(result, "GET", "/company?timeZone=${BeijingClock.ZONE.id}", null)
+                } else {
+                    val body = LinkedHashMap<String, Any?>()
+                    body["timeZone"] = BeijingClock.ZONE.id
+                    args.forEach { (k, v) -> if (k != "timeZone") body[k] = v }
+                    ProactiveRuntime.fetchPluginRoute(result, "POST", "/company", body)
+                }
+            }
+            "jitLeaseOp" -> {
+                val args = (call.arguments as? Map<*, *>)?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
+                    ?.toMap()
+                if (args.isNullOrEmpty()) {
+                    ProactiveRuntime.fetchPluginRoute(result, "GET", "/jit-lease?timeZone=${BeijingClock.ZONE.id}", null)
+                } else {
+                    val body = LinkedHashMap<String, Any?>()
+                    body["timeZone"] = BeijingClock.ZONE.id
+                    args.forEach { (k, v) -> if (k != "timeZone") body[k] = v }
+                    ProactiveRuntime.fetchPluginRoute(result, "POST", "/jit-lease", body)
+                }
+            }
             "v6LiveSignals" -> result.success(ProactiveRuntime.liveSignalMap(context))
             "triggerWakeQuizNow" -> ProactiveRuntime.triggerWakeMicroQuizNow(manual = true) { ok ->
                 result.success(ok)

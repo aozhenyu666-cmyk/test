@@ -7,15 +7,33 @@
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d)
 
+export const SURVIVAL_PACKAGES = Object.freeze([
+  'io.github.ccch1mneyyy.dsh_app.fish',
+  'io.github.ccch1mneyyy.dsh_app.fish.live',
+  'com.google.android.apps.bard',
+  'com.tencent.mm',
+  'com.eg.android.AlipayGphone',
+  'com.autonavi.minimap',
+  'com.baidu.BaiduMap',
+])
+
+const PERFUNCTORY_WORDS = new Set([
+  '嗯', '哦', '好', '好的', '行', '还行', '可以', '知道了', '知道', '明白',
+  '明天', '明天做', '再说', '凑合', '跳过', 'ok', 'yes', 'done', 'pass', '1',
+])
+
 export const LOCK_PRIORITIES = Object.freeze([
   'EMERGENCY_SUSPEND',
   'NIGHT_CURFEW',
   'HARD_BLACKOUT',
   'SISTER_BREAK',
   'GEMINI_LIVE_CELL',
+  'JIT_POINT_TO_POINT_LEASE',
   'CONTRACT_OVERDUE_STRICT',
   'TAKEOVER_STRICT',
   'BOUT_STRICT',
+  'EARNED_REWARD_PASS',
+  'INVINCIBLE_BRICK_BASELINE',
   'CONTRACT_FLEX',
   'AUTONOMY_RELAXED',
 ])
@@ -25,6 +43,7 @@ export function computeUnifiedLockArbiter({
   hardBlackout = null,
   breakPass = null,
   geminiSession = null,
+  jitLease = null,
   aiWorkSession = null,
   takeoverSession = null,
   contractSession = null,
@@ -34,6 +53,8 @@ export function computeUnifiedLockArbiter({
   autonomy = null,
   lockRequests = [],
   dayWorkWallEnabled = true,
+  invincibleBrick = false,
+  earnedRewardUntil = 0,
   now = Date.now(),
 } = {}) {
   const reqs = (Array.isArray(lockRequests) ? lockRequests : []).filter((r) => r && (!r.until || num(r.until) > now))
@@ -108,6 +129,22 @@ export function computeUnifiedLockArbiter({
       why: String(src?.topic ? `正在连麦「${src.topic}」` : (src?.why || 'Gemini Live 连麦中，只放行 Gemini 与急事底线')),
       allow: Array.isArray(src?.allow) ? src.allow : [],
       unlockHow: String(gemReq?.unlockHow || '完成连麦并提交【复盘】，或连麦到期后自动解除'),
+    }
+  }
+
+  // P2.5：节点级点对点 JIT 动态白名单租约（仅放行本步声明的 1-3 个 App + 生存通道，到期立刻回砖）
+  if (jitLease && jitLease.active !== false && num(jitLease.until) > now) {
+    return {
+      active: true,
+      priority: 'P2.5',
+      source: 'JIT_POINT_TO_POINT_LEASE',
+      label: String(jitLease.label || `点对点 JIT 白名单 · ${jitLease.topic || '推进中'}`),
+      why: String(jitLease.why || `本步仅精确放行声明工具（剩余 ${Math.max(1, Math.ceil((num(jitLease.until) - now) / 60_000))} 分钟）`),
+      allow: [...new Set([...(Array.isArray(jitLease.allow) ? jitLease.allow : []), ...SURVIVAL_PACKAGES])],
+      until: num(jitLease.until),
+      taskId: String(jitLease.taskId || ''),
+      forcePullBack: true,
+      unlockHow: '完成当前 DAG 步骤冷静验收，或租约到期瞬间强拉回砖态',
     }
   }
 
@@ -224,6 +261,33 @@ export function computeUnifiedLockArbiter({
     }
   }
 
+  if (num(earnedRewardUntil) > now) {
+    return {
+      active: false,
+      priority: 'P4.4',
+      source: 'EARNED_REWARD_PASS',
+      label: '已兑换奖励放风余额',
+      why: `正在消耗已通过验收赚取的娱乐额度（剩余 ${Math.max(1, Math.ceil((num(earnedRewardUntil) - now) / 60_000))} 分钟）`,
+      allow: ['*'],
+      until: num(earnedRewardUntil),
+      forcePullBack: true,
+      unlockHow: '倒计时归零瞬间自动回砖，不允许赖在娱乐 App 内',
+    }
+  }
+
+  if (invincibleBrick === true) {
+    return {
+      active: true,
+      priority: 'P4.5',
+      source: 'INVINCIBLE_BRICK_BASELINE',
+      label: '默认近变砖底态 · 仅留生存与外脑',
+      why: '未申请节点白名单或奖励余额前，手机默认保持变砖底态（仅放行大肥鱼/Gemini/电话/支付/地图）',
+      allow: [...SURVIVAL_PACKAGES],
+      forcePullBack: true,
+      unlockHow: '点开 NextTodo 步骤问清调用 App 批临时白名单，或交验收赚取解锁余额',
+    }
+  }
+
   const relaxed = Boolean(autonomy?.unlockedRelaxation)
   return {
     active: false,
@@ -235,6 +299,74 @@ export function computeUnifiedLockArbiter({
       : '当前未触发任何严格锁定，可随时开启专注局或契约计划',
     allow: ['*'],
     unlockHow: '当前无拦截，保持主线推进节奏即可',
+  }
+}
+
+/**
+ * Anti-perfunctory gate for DAG step / accountability submissions.
+ * Rejects blank inputs or one-word filler unless backed by objective evidence,
+ * a valid 4-choice root-cause pill + note, flaw-spot pass, or DeepTutor receipt.
+ */
+export function validateStepSubmission({
+  text = '',
+  rootCauseChoice = '',
+  voiceTranscript = '',
+  attachmentRef = '',
+  flawPassed = false,
+  deepTutorReceipt = null,
+  minChars = 8,
+} = {}) {
+  if (deepTutorReceipt && deepTutorReceipt.passed === true) {
+    return { ok: true, mode: 'deeptutor_receipt', reason: 'DeepTutor 电脑端验卷通过' }
+  }
+  if (flawPassed === true) {
+    return { ok: true, mode: 'flaw_spot', reason: '残局挑刺识别通过' }
+  }
+  const combined = String(voiceTranscript || text || '').replace(/\s+/g, ' ').trim()
+  const bare = combined.toLowerCase().replace(/[。！!,.，?？~～]/g, '')
+  if (bare && PERFUNCTORY_WORDS.has(bare)) {
+    return { ok: false, code: 'ERR_PERFUNCTORY', message: `检测到敷衍词「${combined}」，请补一句真实结果或选中真实卡点。` }
+  }
+  const hasEvidence = Boolean(String(attachmentRef || '').trim())
+  if (rootCauseChoice && (combined.length >= 4 || hasEvidence)) {
+    return { ok: true, mode: 'prefilled_root_cause', reason: '已明确病因与事实锚点' }
+  }
+  if (hasEvidence && combined.length >= 4) {
+    return { ok: true, mode: 'attachment_evidence', reason: '已提交截图/文件凭证与简述' }
+  }
+  if (combined.length < Math.max(4, Number(minChars) || 8)) {
+    return {
+      ok: false,
+      code: 'ERR_TOO_SHORT',
+      message: `提交过短（至少 ${Math.max(4, Number(minChars) || 8)} 字客观事实或断点，也可点选病因+4字说明），拒绝糊弄过关。`,
+    }
+  }
+  return { ok: true, mode: 'structured_text', reason: '提交符合实质验收门槛' }
+}
+
+/**
+ * Dual-pool reward redemption cap:
+ * - Mainline verified today -> full requested reward minutes allowed
+ * - Unverified today -> misc quiz redemption capped to 10m survival short-lease
+ */
+export function evaluateDualPoolUnlock({
+  mainlineVerifiedToday = false,
+  requestedMinutes = 15,
+  poolBalanceMinutes = 0,
+} = {}) {
+  const bal = Math.max(0, Math.round(Number(poolBalanceMinutes) || 0))
+  const req = Math.max(1, Math.round(Number(requestedMinutes) || 15))
+  if (bal < req) {
+    return { ok: false, error: `奖励池余额不足（当前仅剩 ${bal} 分钟），请先完成 DAG 节点验收。`, grantMinutes: 0 }
+  }
+  const cap = mainlineVerifiedToday ? req : Math.min(10, req)
+  return {
+    ok: true,
+    grantMinutes: cap,
+    cappedByDualPool: !mainlineVerifiedToday && req > 10,
+    note: !mainlineVerifiedToday && req > 10
+      ? '今日尚未推进主线 DAG 节点，杂题兑换单次封顶 10 分钟基础短租；推进主线立解锁全额。'
+      : `已批准兑换 ${cap} 分钟自由租约，到期自动强拉回砖。`,
   }
 }
 

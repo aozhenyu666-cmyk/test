@@ -1,0 +1,748 @@
+/**
+ * dsh-go-companion · 公司制、NextTodo DAG、SELF OS 内阁、JIT 点对点租约 & PC DeepTutor/Patina 路由组装层
+ */
+
+import {
+  addDagEdge,
+  cleanDagState,
+  cloneFolderTemplate,
+  completeDagTaskVerified,
+  defaultDagState,
+  evaluateDagBoard,
+  importGeminiPlaybookIntoDag,
+  pauseOrStopDagRunDock,
+  removeDagEdge,
+  startDagRunDock,
+  upsertDagFolder,
+  upsertDagTask,
+} from './dag_engine.js'
+import {
+  addAchievement,
+  addJournalOrMetric,
+  applyWorkspaceConfig,
+  BIWEEKLY_RADAR_ITEMS,
+  buildRiskDefusalPlaybookText,
+  checkinHabit,
+  cleanSelfOsState,
+  defaultSelfOsState,
+  scanLifeRiskRadar,
+  togglePrepItem,
+  upsertHabit,
+  upsertImportantDay,
+  upsertPracticeEntity,
+} from './self_os_engine.js'
+import {
+  buildBotBoard,
+  buildWeeklyBoardroom,
+  CFO_WIP_CAPS,
+  checkCfoWipGate,
+  computeTimePnL,
+  evaluateShapeUpCampaigns,
+  reconcileDrift,
+} from './company_ops.js'
+import {
+  checkRollbackWatchdog,
+  cleanPolicyState,
+  curateSkillsLifecycle,
+  defaultPolicyState,
+  evaluateAdaptivePolicy,
+  mutatePolicy,
+  SAFETY_ENVELOPE,
+  updateSkillEntry,
+} from './policy_state.js'
+import { lintBatch, lintCard } from './card_lint.js'
+import { evaluateDualPoolUnlock, validateStepSubmission } from './unified_arbiter.js'
+import { readLedger } from './ledger.js'
+import { dayString } from './daily.js'
+
+const clip = (v, max = 160) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max)
+
+export function createCompanyRoutes({
+  readState,
+  writeJson,
+  stateFile,
+  record,
+  home,
+  zoneOr,
+  config,
+  loadHorizons,
+  onSyncCards,
+  onSyncStele,
+  loadBankQuestions,
+  readLegacyFunBalance,
+} = {}) {
+  const loadDag = (now = Date.now()) => cleanDagState(readState(stateFile('dag-board.json'), null), now)
+  const saveDag = (st) => writeJson(stateFile('dag-board.json'), st)
+
+  const loadSelfOs = (now = Date.now()) => cleanSelfOsState(readState(stateFile('self-os.json'), null), now)
+  const saveSelfOs = (st) => writeJson(stateFile('self-os.json'), st)
+
+  const hasPolicyFile = () => Boolean(readState(stateFile('policy-state.json'), null))
+  const loadPolicy = (now = Date.now()) => {
+    const raw = readState(stateFile('policy-state.json'), null)
+    if (!raw) {
+      return { ...defaultPolicyState(now), invincibleBrick: false }
+    }
+    return cleanPolicyState(raw, now)
+  }
+  const savePolicy = (st) => writeJson(stateFile('policy-state.json'), st)
+
+  const loadRewardState = (now = Date.now(), tz = 'Asia/Shanghai') => {
+    const raw = readState(stateFile('reward-pool.json'), null) || {}
+    const today = dayString(now, tz)
+    const verifiedDays = raw.verifiedDays && typeof raw.verifiedDays === 'object' ? raw.verifiedDays : {}
+    return {
+      v: 1,
+      balanceMinutes: Math.max(0, Math.round(Number(raw.balanceMinutes) || 0)),
+      activePassUntil: Math.max(0, Number(raw.activePassUntil) || 0),
+      mainlineVerifiedToday: Boolean(verifiedDays[today]),
+      verifiedDays,
+      patinaLogs: Array.isArray(raw.patinaLogs) ? raw.patinaLogs.slice(-60) : [],
+      deepTutorReceipts: Array.isArray(raw.deepTutorReceipts) ? raw.deepTutorReceipts.slice(-60) : [],
+    }
+  }
+  const saveRewardState = (st) => writeJson(stateFile('reward-pool.json'), st)
+
+  function activeJitLeaseView(now = Date.now()) {
+    const dag = loadDag(now)
+    const rs = dag.runState
+    if (!rs.activeTaskId || !rs.leaseUntilMs || rs.leaseUntilMs <= now) return null
+    const t = dag.tasks.find((x) => x.id === rs.activeTaskId)
+    return {
+      active: true,
+      taskId: rs.activeTaskId,
+      topic: t?.title || '步骤推进',
+      allow: rs.allowApps || [],
+      until: rs.leaseUntilMs,
+      why: `点对点 JIT 白名单（${t?.title || 'DAG 步骤'} · 仅放行声明工具）`,
+    }
+  }
+
+  function activeBrickView(now = Date.now()) {
+    const policy = loadPolicy(now)
+    const rw = loadRewardState(now, zoneOr(config?.timeZone))
+    return {
+      invincibleBrick: hasPolicyFile() ? Boolean(policy.invincibleBrick) : false,
+      earnedRewardUntil: rw.activePassUntil > now ? rw.activePassUntil : 0,
+      balanceMinutes: rw.balanceMinutes,
+      mainlineVerifiedToday: rw.mainlineVerifiedToday,
+    }
+  }
+
+  function dagRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    const action = String(b.action || 'list').trim()
+    let st = loadDag(now)
+
+    if (action === 'list' || action === 'status') {
+      const board = evaluateDagBoard(st, { now, tz })
+      return { v: 1, ok: true, board, jitLease: activeJitLeaseView(now), rewardPool: loadRewardState(now, tz) }
+    }
+    if (action === 'upsert_folder') {
+      if (!b.id) {
+        const wip = checkCfoWipGate({
+          horizons: loadHorizons?.() || {},
+          dagBoard: evaluateDagBoard(st, { now, tz }),
+          lifeRiskDesk: loadSelfOs(now).lifeRiskDesk,
+          track: b.track || 'primary',
+          kind: 'cycle',
+        })
+        if (!wip.ok) return { v: 1, ok: false, error: wip.message, code: wip.code }
+      }
+      const res = upsertDagFolder(st, b, now)
+      if (res.ok) saveDag(res.state)
+      return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }) }
+    }
+    if (action === 'upsert_task') {
+      const res = upsertDagTask(st, b, now)
+      if (res.ok) saveDag(res.state)
+      return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }) }
+    }
+    if (action === 'add_edge') {
+      const res = addDagEdge(st, b.beforeId, b.afterId, now)
+      if (res.ok) saveDag(res.state)
+      return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }) }
+    }
+    if (action === 'remove_edge') {
+      const res = removeDagEdge(st, b.beforeId, b.afterId, now)
+      saveDag(res.state)
+      return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }) }
+    }
+    if (action === 'clone_template') {
+      const res = cloneFolderTemplate(st, b.folderId, b.newName, now)
+      if (res.ok) saveDag(res.state)
+      return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }) }
+    }
+    if (action === 'import_playbook') {
+      const wip = b.skipWipGate ? { ok: true } : checkCfoWipGate({
+        horizons: loadHorizons?.() || {},
+        dagBoard: evaluateDagBoard(st, { now, tz }),
+        lifeRiskDesk: loadSelfOs(now).lifeRiskDesk,
+        track: b.track || 'primary',
+        kind: 'cycle',
+      })
+      if (!wip.ok) return { v: 1, ok: false, error: wip.message, code: wip.code }
+      const res = importGeminiPlaybookIntoDag(st, b.rawText || b.playbook || '', { track: b.track || 'primary', now })
+      if (res.ok) {
+        saveDag(res.state)
+        record?.({ state: 'dag-playbook-import', at: now, folderId: res.folder.id, steps: res.tasks.length })
+      }
+      return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }) }
+    }
+    if (action === 'start_step_lease') {
+      const res = startDagRunDock(st, {
+        taskId: b.taskId,
+        allowApps: b.allowApps,
+        leaseMinutes: b.leaseMinutes,
+        now,
+        tz,
+      })
+      if (res.ok) {
+        saveDag(res.state)
+        record?.({ state: 'jit-lease-start', at: now, taskId: res.activeTask.id, minutes: res.leaseMinutes, allowApps: res.allowApps })
+      }
+      return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }), jitLease: activeJitLeaseView(now) }
+    }
+    if (action === 'pause_run' || action === 'resume_run' || action === 'stop_run') {
+      const act = action === 'pause_run' ? 'pause' : (action === 'resume_run' ? 'resume' : 'stop')
+      const res = pauseOrStopDagRunDock(st, { action: act, breakpoint: b.breakpoint, now })
+      saveDag(res.state)
+      return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }), jitLease: activeJitLeaseView(now) }
+    }
+    if (action === 'complete_verified' || action === 'drop_task') {
+      const isDrop = action === 'drop_task' || b.dropped === true
+      if (!isDrop && b.skipVerify !== true) {
+        const chk = validateStepSubmission({
+          text: b.evidenceSummary || b.summary || b.breakpoint,
+          rootCauseChoice: b.rootCauseChoice,
+          voiceTranscript: b.voiceTranscript,
+          attachmentRef: b.attachmentRef,
+          flawPassed: b.flawPassed,
+          deepTutorReceipt: b.deepTutorReceipt,
+          minChars: Number(b.minChars) || 8,
+        })
+        if (!chk.ok) return { v: 1, ok: false, error: chk.message, code: chk.code }
+      }
+      const res = completeDagTaskVerified(st, {
+        taskId: b.taskId,
+        dropped: isDrop,
+        evidenceSummary: b.evidenceSummary || b.summary || '',
+        breakpoint: b.breakpoint || '',
+        spentMinutes: b.spentMinutes || 0,
+        now,
+        tz,
+      })
+      if (!res.ok) return { v: 1, ...res }
+      saveDag(res.state)
+
+      let grantedReward = res.rewardMinutes || 0
+      if (!isDrop) {
+        const rw = loadRewardState(now, tz)
+        const board = evaluateDagBoard(res.state, { now, tz })
+        const ledger = readLedger?.(home(), 300) || []
+        const pnl = computeTimePnL({ dagBoard: board, ledgerEntries: ledger, patinaLogs: rw.patinaLogs, deepTutorReceipts: rw.deepTutorReceipts, now, tz })
+        const drift = reconcileDrift({ pnl7d: pnl, dagBoard: board, now })
+        const mult = (res.task.track === 'primary' || res.task.track === 'risk_desk') ? drift.mainlineStepMultiplier : 1.0
+        grantedReward = Math.round(grantedReward * mult)
+        rw.balanceMinutes += grantedReward
+        rw.verifiedDays[dayString(now, tz)] = true
+        saveRewardState(rw)
+        record?.({
+          state: 'dag-verified-pass',
+          at: now,
+          taskId: res.task.id,
+          track: res.task.track,
+          minutes: Number(b.spentMinutes) || res.task.leaseMinutes || 15,
+          rewardGranted: grantedReward,
+        })
+      } else {
+        record?.({ state: 'dag-task-dropped', at: now, taskId: res.task.id })
+      }
+      return {
+        v: 1,
+        ...res,
+        rewardGranted: grantedReward,
+        rewardPool: loadRewardState(now, tz),
+        board: evaluateDagBoard(res.state, { now, tz }),
+      }
+    }
+    if (action === 'inspirations_add') {
+      const txt = clip(b.text, 400)
+      if (!txt) return { v: 1, ok: false, error: '杂念内容不能为空' }
+      const item = {
+        id: `insp-${now.toString(36).slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`,
+        text: txt,
+        folderId: clip(b.folderId, 60),
+        sourceTaskId: clip(b.sourceTaskId, 64),
+        status: 'pending',
+        deployedTaskId: '',
+        createdAt: now,
+        updatedAt: now,
+      }
+      st = cleanDagState({ ...st, inspirations: [item, ...st.inspirations].slice(0, 120), updatedAt: now }, now)
+      saveDag(st)
+      return { v: 1, ok: true, item, board: evaluateDagBoard(st, { now, tz }) }
+    }
+    if (action === 'inspirations_deploy') {
+      const insp = st.inspirations.find((x) => x.id === String(b.id || ''))
+      if (!insp) return { v: 1, ok: false, error: '杂念条目不存在' }
+      const up = upsertDagTask(st, {
+        folderId: b.folderId || insp.folderId || (st.folders[0]?.id || ''),
+        title: b.title || insp.text.slice(0, 80),
+        description: insp.text,
+        layer: 'trial',
+        hillPhase: 'uphill',
+      }, now)
+      if (!up.ok) return { v: 1, ...up }
+      const inspirations = up.state.inspirations.map((x) => (x.id === insp.id ? { ...x, status: 'deployed', deployedTaskId: up.task.id, updatedAt: now } : x))
+      const next = cleanDagState({ ...up.state, inspirations, updatedAt: now }, now)
+      saveDag(next)
+      return { v: 1, ok: true, task: up.task, board: evaluateDagBoard(next, { now, tz }) }
+    }
+    if (action === 'inspirations_discard') {
+      const inspirations = st.inspirations.map((x) => (x.id === String(b.id || '') ? { ...x, status: 'discarded', updatedAt: now } : x))
+      st = cleanDagState({ ...st, inspirations, updatedAt: now }, now)
+      saveDag(st)
+      return { v: 1, ok: true, board: evaluateDagBoard(st, { now, tz }) }
+    }
+    return { v: 1, ok: false, error: `unknown dag action: ${action}` }
+  }
+
+  function selfOsRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    const action = String(b.action || 'snapshot').trim()
+    const st = loadSelfOs(now)
+
+    if (action === 'snapshot' || action === 'status') {
+      return { v: 1, ok: true, selfOs: st, radarCatalog: BIWEEKLY_RADAR_ITEMS }
+    }
+    if (action === 'workspace_config') {
+      const res = applyWorkspaceConfig(st, b, now)
+      saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action.startsWith('practice_')) {
+      const kind = action.replace('practice_', '')
+      const res = upsertPracticeEntity(st, kind, b, now)
+      if (res.ok) saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action === 'habit_upsert') {
+      const res = upsertHabit(st, b, now)
+      if (res.ok) saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action === 'habit_checkin') {
+      const res = checkinHabit(st, { habitId: b.habitId, day: b.day, value: b.value, now, tz })
+      if (res.ok) saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action === 'journal_add' || action === 'metrics_set') {
+      const res = addJournalOrMetric(st, {
+        type: action === 'metrics_set' ? 'metrics' : 'journal',
+        text: b.text || b.note,
+        energy: b.energy,
+        focus: b.focus,
+        body: b.body,
+        day: b.day,
+        now,
+        tz,
+      })
+      if (res.ok) saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action === 'important_day_upsert') {
+      const res = upsertImportantDay(st, b, now)
+      if (res.ok) saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action === 'achievement_add') {
+      const res = addAchievement(st, b, now, tz)
+      if (res.ok) {
+        saveSelfOs(res.state)
+        if (b.engraveToWanshiming === true && typeof onSyncStele === 'function') {
+          onSyncStele(res.stelePayload)
+        }
+      }
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action === 'prep_toggle' || action === 'prep_reset') {
+      const res = togglePrepItem(st, { checklistId: b.checklistId, itemId: b.itemId, resetAll: action === 'prep_reset', now })
+      saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action === 'risk_radar_scan') {
+      const res = scanLifeRiskRadar(st, { pickedIds: b.pickedIds, now })
+      saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
+    if (action === 'risk_export_dag') {
+      const risk = st.lifeRiskDesk.risks.find((r) => r.id === String(b.riskId || ''))
+      const playbook = buildRiskDefusalPlaybookText(risk?.title || b.title || '母亲社保核查', risk?.estimatedLossYuan || 30000)
+      const dag = loadDag(now)
+      const imp = importGeminiPlaybookIntoDag(dag, playbook, { track: 'risk_desk', now })
+      if (!imp.ok) return { v: 1, ok: false, error: imp.error }
+      saveDag(imp.state)
+      if (risk) {
+        const nextRisks = st.lifeRiskDesk.risks.map((r) => (r.id === risk.id ? { ...r, linkedFolderId: imp.folder.id, updatedAt: now } : r))
+        saveSelfOs({ ...st, lifeRiskDesk: { ...st.lifeRiskDesk, risks: nextRisks }, updatedAt: now })
+      }
+      return { v: 1, ok: true, folder: imp.folder, tasks: imp.tasks, board: evaluateDagBoard(imp.state, { now, tz }) }
+    }
+    return { v: 1, ok: false, error: `unknown self-os action: ${action}` }
+  }
+
+  function companyRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    const action = String(b.action || 'overview').trim()
+
+    const dag = evaluateDagBoard(loadDag(now), { now, tz })
+    const selfOs = loadSelfOs(now)
+    const rw = loadRewardState(now, tz)
+    const ledger = readLedger?.(home(), 400) || []
+    let policy = loadPolicy(now)
+
+    const pnl7d = computeTimePnL({
+      dagBoard: dag,
+      practiceSessions: selfOs.practice.sessions,
+      ledgerEntries: ledger,
+      patinaLogs: rw.patinaLogs,
+      deepTutorReceipts: rw.deepTutorReceipts,
+      now,
+      tz,
+    })
+    const drift = reconcileDrift({ pnl7d, dagBoard: dag, now })
+    const campaigns = evaluateShapeUpCampaigns(dag, { now, tz })
+    const deepTutorOnline = rw.deepTutorReceipts.some((r) => now - (Number(r.at) || 0) < 30 * 60_000)
+
+    if (action === 'overview' || action === 'status') {
+      const curSkills = curateSkillsLifecycle(policy, { now })
+      const wd = checkRollbackWatchdog(curSkills.state, {
+        currentPassRate: pnl7d.totals.verifiedDone > 0 ? 1.0 : 0.4,
+        now,
+      })
+      if (wd.triggered) savePolicy(wd.state)
+      policy = wd.state
+      const alerts = wd.triggered ? [wd.reason] : []
+      return {
+        v: 1,
+        ok: true,
+        caps: CFO_WIP_CAPS,
+        pnl7d,
+        drift,
+        campaigns,
+        botBoard: buildBotBoard({ dagBoard: dag, pnl7d, drift, policyAlerts: alerts, deepTutorOnline, now }),
+        policy,
+        rewardPool: rw,
+        watchdogAlert: wd.triggered ? wd.reason : '',
+      }
+    }
+    if (action === 'weekly_boardroom') {
+      return {
+        v: 1,
+        ok: true,
+        boardroom: buildWeeklyBoardroom({ pnl7d, drift, campaigns, policyStatus: policy, now }),
+      }
+    }
+    if (action === 'boardroom_decide') {
+      const folderId = clip(b.folderId, 60)
+      const decision = String(b.decision || 'continue')
+      const rawDag = loadDag(now)
+      if (folderId && decision === 'circuit_break') {
+        const folders = rawDag.folders.map((f) => (f.id === folderId ? { ...f, archived: true, updatedAt: now } : f))
+        saveDag(cleanDagState({ ...rawDag, folders, updatedAt: now }, now))
+      } else if (folderId && decision === 'archive_stele') {
+        const f = rawDag.folders.find((x) => x.id === folderId)
+        const folders = rawDag.folders.map((x) => (x.id === folderId ? { ...x, archived: true, updatedAt: now } : x))
+        saveDag(cleanDagState({ ...rawDag, folders, updatedAt: now }, now))
+        if (f && typeof onSyncStele === 'function') {
+          onSyncStele({
+            title: `战役结项：${f.name}`,
+            stage: '破局结项',
+            category: '战役',
+            body: clip(b.note || `经由公司经营董事会正式结项归档「${f.name}」`, 260),
+            echo: '以真交付收官，不留僵尸悬账。',
+            starred: true,
+          })
+        }
+      }
+      record?.({ state: 'boardroom-decision', at: now, folderId, decision })
+      return { v: 1, ok: true, decision, folderId }
+    }
+    if (action === 'policy_mutate') {
+      const base = hasPolicyFile() ? policy : { ...defaultPolicyState(now), invincibleBrick: policy.invincibleBrick }
+      const res = mutatePolicy(base, {
+        dailyFloorMinutes: b.dailyFloorMinutes,
+        popupCooldownMinutes: b.popupCooldownMinutes,
+        invincibleBrick: b.invincibleBrick,
+        actor: b.actor || 'user',
+        reason: b.reason,
+        emergencyOverride: b.emergencyOverride === true,
+        baselinePassRate: b.baselinePassRate ?? 0.7,
+        now,
+        tz,
+      })
+      savePolicy(res.state)
+      return { v: 1, ...res }
+    }
+    if (action === 'policy_adaptive_tick') {
+      const res = evaluateAdaptivePolicy(policy, {
+        consecutiveMissDays: b.consecutiveMissDays || 0,
+        consecutivePassDays: b.consecutivePassDays || 0,
+        now,
+      })
+      if (res.mutation) savePolicy(res.state)
+      return { v: 1, ...res }
+    }
+    if (action === 'skills_manage') {
+      const res = updateSkillEntry(policy, {
+        skillId: b.skillId,
+        action: b.skillAction || 'touch',
+        summary: b.summary,
+        by: b.by || 'user',
+        targetRev: b.targetRev,
+        now,
+      })
+      if (res.ok) savePolicy(res.state)
+      return { v: 1, ...res }
+    }
+    if (action === 'card_lint') {
+      const existing = typeof loadBankQuestions === 'function' ? loadBankQuestions() : []
+      if (Array.isArray(b.cards)) {
+        return { v: 1, ok: true, ...lintBatch(b.cards, existing) }
+      }
+      return { v: 1, ok: true, ...lintCard(b.card || b, existing) }
+    }
+    return { v: 1, ok: false, error: `unknown company action: ${action}` }
+  }
+
+  function jitLeaseRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    const action = String(b.action || 'status').trim()
+
+    if (action === 'status') {
+      return {
+        v: 1,
+        ok: true,
+        jitLease: activeJitLeaseView(now),
+        brick: activeBrickView(now),
+        rewardPool: loadRewardState(now, tz),
+      }
+    }
+    if (action === 'toggle_brick') {
+      const cur = loadPolicy(now)
+      const res = mutatePolicy(cur, {
+        actor: b.actor || 'user',
+        invincibleBrick: b.enabled !== undefined ? Boolean(b.enabled) : !cur.invincibleBrick,
+        emergencyOverride: Boolean(b.enabled !== false || b.emergencyOverride),
+        reason: b.reason || '切换默认近变砖底态',
+        now,
+        tz,
+      })
+      savePolicy(res.state)
+      return { v: 1, ...res, brick: activeBrickView(now) }
+    }
+    if (action === 'redeem_reward') {
+      const rw = loadRewardState(now, tz)
+      const evalRes = evaluateDualPoolUnlock({
+        mainlineVerifiedToday: rw.mainlineVerifiedToday || b.mainlineVerifiedToday === true,
+        requestedMinutes: b.minutes || 15,
+        poolBalanceMinutes: rw.balanceMinutes,
+      })
+      if (!evalRes.ok) return { v: 1, ...evalRes, rewardPool: rw }
+      rw.balanceMinutes = Math.max(0, rw.balanceMinutes - evalRes.grantMinutes)
+      rw.activePassUntil = now + evalRes.grantMinutes * 60_000
+      saveRewardState(rw)
+      record?.({ state: 'reward-pool-redeem', at: now, minutes: evalRes.grantMinutes, capped: evalRes.cappedByDualPool })
+      return { v: 1, ...evalRes, activePassUntil: rw.activePassUntil, rewardPool: rw }
+    }
+    return { v: 1, ok: false, error: `unknown jit-lease action: ${action}` }
+  }
+
+  function deepTutorReceiptRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    const receipt = {
+      id: clip(b.id, 64) || `dt-${now.toString(36)}`,
+      status: b.status === 'pc_unknown' ? 'pc_unknown' : 'online',
+      focusMinutes: Math.max(0, Math.round(Number(b.focusMinutes) || 0)),
+      score: Math.max(0, Math.min(100, Math.round(Number(b.score) || 0))),
+      passed: b.passed === true,
+      dagTaskId: clip(b.dagTaskId, 64),
+      weakTopics: Array.isArray(b.weakTopics) ? b.weakTopics.slice(0, 12) : [],
+      at: now,
+    }
+    if (receipt.status === 'pc_unknown') {
+      return { v: 1, ok: true, status: 'pc_unknown', ignoredPenalty: true }
+    }
+    const rw = loadRewardState(now, tz)
+    rw.deepTutorReceipts = [...rw.deepTutorReceipts, receipt].slice(-60)
+
+    let completedTask = null
+    if (receipt.passed && receipt.dagTaskId) {
+      const res = completeDagTaskVerified(loadDag(now), {
+        taskId: receipt.dagTaskId,
+        evidenceSummary: `DeepTutor 验卷通过 (${receipt.score}分 · ${receipt.focusMinutes}m)`,
+        spentMinutes: receipt.focusMinutes,
+        now,
+        tz,
+      })
+      if (res.ok) {
+        saveDag(res.state)
+        completedTask = res.task
+        rw.balanceMinutes += res.rewardMinutes || 20
+        rw.verifiedDays[dayString(now, tz)] = true
+      }
+    }
+    saveRewardState(rw)
+
+    let cardsIngest = { accepted: [], rejected: [] }
+    if (Array.isArray(b.distilledCards) && b.distilledCards.length) {
+      const existing = typeof loadBankQuestions === 'function' ? loadBankQuestions() : []
+      cardsIngest = lintBatch(b.distilledCards, existing)
+      if (cardsIngest.accepted.length && typeof onSyncCards === 'function') {
+        onSyncCards(cardsIngest.accepted)
+      }
+    }
+    record?.({
+      state: 'deeptutor-receipt',
+      at: now,
+      passed: receipt.passed,
+      score: receipt.score,
+      minutes: receipt.focusMinutes,
+      cardsAccepted: cardsIngest.accepted.length,
+    })
+    return {
+      v: 1,
+      ok: true,
+      receipt,
+      completedTask,
+      cardsAccepted: cardsIngest.accepted.length,
+      cardsRejected: cardsIngest.rejected.length,
+      rewardPool: rw,
+    }
+  }
+
+  function pcPatinaRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    if (b.status === 'pc_unknown') {
+      return { v: 1, ok: true, status: 'pc_unknown', ignoredPenalty: true }
+    }
+    const entry = {
+      day: clip(b.day, 16) || dayString(now, tz),
+      primaryMinutes: Math.max(0, Math.round(Number(b.primaryMinutes) || 0)),
+      secondaryMinutes: Math.max(0, Math.round(Number(b.secondaryMinutes) || 0)),
+      entertainmentMinutes: Math.max(0, Math.round(Number(b.entertainmentMinutes) || 0)),
+      audioActiveMinutes: Math.max(0, Math.round(Number(b.audioActiveMinutes) || 0)),
+      at: now,
+    }
+    const rw = loadRewardState(now, tz)
+    rw.patinaLogs = [...rw.patinaLogs.filter((p) => p.day !== entry.day), entry].slice(-60)
+    saveRewardState(rw)
+    record?.({ state: 'pc-patina-sync', at: now, ...entry })
+    return { v: 1, ok: true, entry }
+  }
+
+  function globalTools(toolOutput) {
+    return [
+      {
+        name: 'dafeiyu_dag_op',
+        description: '操作 NextTodo 地铁依赖轨道与单轨推进：支持导入 Gemini【大肥鱼分析剧本】(import_playbook)、查看当前可执行步骤(list)、启动点对点 JIT 白名单租约(start_step_lease)、提交过关验收(complete_verified)、或往杂念池丢灵感(inspirations_add)。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string' },
+            rawText: { type: 'string' },
+            taskId: { type: 'string' },
+            allowApps: { type: 'array', items: { type: 'string' } },
+            leaseMinutes: { type: 'integer' },
+            evidenceSummary: { type: 'string' },
+            rootCauseChoice: { type: 'string' },
+            breakpoint: { type: 'string' },
+            text: { type: 'string' },
+          },
+          required: ['action'],
+        },
+        output: toolOutput,
+        execute: (args = {}) => dagRoute(args),
+      },
+      {
+        name: 'dafeiyu_company_ops',
+        description: '公司制控制面（CFO/QA/防漂移/Skill生命周期/CardLint）：查近7天时间P&L(overview)、防漂移倍率、周度经营董事会(weekly_boardroom)、在安全包络线内微调策略(policy_mutate)、管理Skill置顶/锁定/回滚(skills_manage)及题卡质检(card_lint)。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string' },
+            dailyFloorMinutes: { type: 'integer' },
+            popupCooldownMinutes: { type: 'integer' },
+            invincibleBrick: { type: 'boolean' },
+            reason: { type: 'string' },
+            skillId: { type: 'string' },
+            skillAction: { type: 'string' },
+            card: { type: 'object' },
+          },
+          required: ['action'],
+        },
+        output: toolOutput,
+        execute: (args = {}) => companyRoute({ ...args, actor: args.actor || 'two_fish' }),
+      },
+      {
+        name: 'dafeiyu_self_os',
+        description: 'SELF OS 个人内阁与第9部门现实风控拆弹台：一键切换极简/常规/完整预设(workspace_config)、推进台(practice_problem/solution)、记录状态/编年史(metrics_set/journal_add)、风控扫雷(risk_radar_scan)与一键生成母亲社保3步拆弹轨道(risk_export_dag)。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string' },
+            preset: { type: 'string', enum: ['minimal', 'standard', 'cabinet'] },
+            title: { type: 'string' },
+            text: { type: 'string' },
+            riskId: { type: 'string' },
+            pickedIds: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['action'],
+        },
+        output: toolOutput,
+        execute: (args = {}) => selfOsRoute(args),
+      },
+      {
+        name: 'dafeiyu_jit_lease',
+        description: '查询或兑换节点奖励池与切换「默认近变砖底态」(status / toggle_brick / redeem_reward)。未推进主线时杂题单次兑换封顶10分钟，推进主线解锁全额。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['status', 'toggle_brick', 'redeem_reward'] },
+            enabled: { type: 'boolean' },
+            minutes: { type: 'integer' },
+            reason: { type: 'string' },
+          },
+          required: ['action'],
+        },
+        output: toolOutput,
+        execute: (args = {}) => jitLeaseRoute({ ...args, actor: args.actor || 'two_fish' }),
+      },
+    ]
+  }
+
+  return {
+    dagRoute,
+    selfOsRoute,
+    companyRoute,
+    jitLeaseRoute,
+    deepTutorReceiptRoute,
+    pcPatinaRoute,
+    activeJitLeaseView,
+    activeBrickView,
+    globalTools,
+  }
+}
