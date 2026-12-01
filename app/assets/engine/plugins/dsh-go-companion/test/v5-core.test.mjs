@@ -28,6 +28,17 @@ import {
   resolveActiveSisterSkin,
 } from '../lib/unified_arbiter.js'
 import { buildPrompt } from '../lib/prompt.js'
+
+const ZONES = [
+  'Asia/Shanghai', 'Europe/London', 'America/Sao_Paulo', 'America/New_York', 'America/Chicago', 'America/Denver',
+  'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Asia/Tokyo', 'Europe/Berlin', 'Europe/Moscow',
+  'Asia/Kolkata', 'Asia/Dubai', 'Australia/Sydney', 'Pacific/Auckland', 'Atlantic/Azores', 'America/Halifax',
+]
+function minuteOfDayOf(now, tz) {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now))
+  return Number(p.find((x) => x.type === 'hour').value) * 60 + Number(p.find((x) => x.type === 'minute').value)
+}
+const DAY_TZ = ZONES.find((z) => { const m = minuteOfDayOf(Date.now(), z); return m >= 9 * 60 && m < 17 * 60 }) || 'Asia/Shanghai'
 import { apply } from '../lib/index.js'
 
 const MIN = 60_000
@@ -340,6 +351,8 @@ test('HTTP routes (/analytics, /storyline, /today, /plan geminiAutoPull) and V5 
     writeFileSync(join(cfgDir, 'config.json'), JSON.stringify({
       sessionId: 'sis-1',
       strategistSessionId: 'big-1',
+      timeZone: DAY_TZ,
+      lockTimeZone: false,
       quietStart: 2,
       quietEnd: 7,
       minGapMs: 0,
@@ -372,6 +385,7 @@ test('HTTP routes (/analytics, /storyline, /today, /plan geminiAutoPull) and V5 
     await callHttp(handler, 'POST', '/dsh-go-companion/v1/config', { quietStart: 12, quietEnd: 12 })
     const planRes = await callHttp(handler, 'POST', '/dsh-go-companion/v1/plan', {
       v: 1,
+      timeZone: DAY_TZ,
       phone: {
         app: 'com.ss.android.ugc.aweme',
         label: '抖音',
@@ -435,6 +449,7 @@ test('HTTP routes (/analytics, /storyline, /today, /plan geminiAutoPull) and V5 
     // Next /plan consumes queued pendingAutoPull even in gentle mode
     const planAfterTool = await callHttp(handler, 'POST', '/dsh-go-companion/v1/plan', {
       v: 1,
+      timeZone: DAY_TZ,
       phone: { app: 'md.obsidian', minutes: 2, fun: false, screenOn: true, local: '14:25' },
     })
     assert.equal(planAfterTool.body.geminiAutoPull?.triggered, true)

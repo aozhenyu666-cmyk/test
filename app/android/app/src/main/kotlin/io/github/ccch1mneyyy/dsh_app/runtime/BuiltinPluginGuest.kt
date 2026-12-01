@@ -300,6 +300,13 @@ object BuiltinPluginGuest {
                 "lib/diagnostic_export.js",
                 "lib/partner_brain.js",
                 "lib/v6_engine.js",
+                // 2026-12-02 综合终局体系（NextTodo DAG / SELF OS 内阁 / 公司制调度 / 策略安全护栏 / 制卡质检 / 路由桥）
+                "lib/card_lint.js",
+                "lib/company_ops.js",
+                "lib/company_routes.js",
+                "lib/dag_engine.js",
+                "lib/policy_state.js",
+                "lib/self_os_engine.js",
             ),
         ),
     )

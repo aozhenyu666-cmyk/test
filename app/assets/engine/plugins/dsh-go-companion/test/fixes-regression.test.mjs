@@ -24,6 +24,16 @@ import { startOfDay } from '../lib/tz.js'
 
 const SIS = 'session-sis'
 const BIG = 'session-big'
+const ZONES = [
+  'Asia/Shanghai', 'Europe/London', 'America/Sao_Paulo', 'America/New_York', 'America/Chicago', 'America/Denver',
+  'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Asia/Tokyo', 'Europe/Berlin', 'Europe/Moscow',
+  'Asia/Kolkata', 'Asia/Dubai', 'Australia/Sydney', 'Pacific/Auckland', 'Atlantic/Azores', 'America/Halifax',
+]
+function minuteOfDayOf(now, tz) {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now))
+  return Number(p.find((x) => x.type === 'hour').value) * 60 + Number(p.find((x) => x.type === 'minute').value)
+}
+const DAY_TZ = ZONES.find((z) => { const m = minuteOfDayOf(Date.now(), z); return m >= 9 * 60 && m < 17 * 60 }) || 'Asia/Shanghai'
 
 function agentOf(id) {
   const sent = []
@@ -104,6 +114,8 @@ function setup(home, cfg = {}) {
   writeFileSync(join(home, 'companion', 'config.json'), JSON.stringify({
     sessionId: SIS,
     strategistSessionId: BIG,
+    timeZone: DAY_TZ,
+    lockTimeZone: false,
     dual: true,
     quietStart: 12,
     quietEnd: 12,
@@ -122,7 +134,7 @@ function setup(home, cfg = {}) {
   const sis = agentOf(SIS)
   const big = agentOf(BIG)
   const h = host({ [SIS]: sis, [BIG]: big })
-  return { h, sis, big, plan: (phone) => call(h.handler(), 'POST', '/plan', { phone }) }
+  return { h, sis, big, plan: (phone) => call(h.handler(), 'POST', '/plan', { timeZone: DAY_TZ, phone }) }
 }
 
 test('GET /bouts 与 POST /bouts 支持开局/切严格/收局，且 listBeats 已导入不会 ReferenceError', async () => {

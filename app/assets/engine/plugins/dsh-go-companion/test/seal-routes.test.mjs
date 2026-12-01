@@ -13,7 +13,17 @@ import { minuteOfDay } from '../lib/tz.js'
 const PREFIX = '/dsh-go-companion/v1'
 const SIS = 'session-sis'
 const BIG = 'session-big'
-const TZ = 'Asia/Shanghai'
+const ZONES = [
+  'Asia/Shanghai', 'Europe/London', 'America/Sao_Paulo', 'America/New_York', 'America/Chicago', 'America/Denver',
+  'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Asia/Tokyo', 'Europe/Berlin', 'Europe/Moscow',
+  'Asia/Kolkata', 'Asia/Dubai', 'Australia/Sydney', 'Pacific/Auckland', 'Atlantic/Azores', 'America/Halifax',
+]
+function minuteOfDayOf(now, tz) {
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now))
+  return Number(p.find((x) => x.type === 'hour').value) * 60 + Number(p.find((x) => x.type === 'minute').value)
+}
+const DAY_TZ = ZONES.find((z) => { const m = minuteOfDayOf(Date.now(), z); return m >= 9 * 60 && m < 17 * 60 }) || 'Asia/Shanghai'
+const TZ = DAY_TZ
 
 function agentOf(id) {
   const tools = {}
@@ -61,7 +71,7 @@ async function withHome(fn) {
   process.env.DSH_HOME = home
   try {
     mkdirSync(join(home, 'companion'), { recursive: true })
-    writeFileSync(join(home, 'companion', 'config.json'), JSON.stringify({ sessionId: SIS, strategistSessionId: BIG, timeZone: TZ, quietStart: 12, quietEnd: 12 }))
+    writeFileSync(join(home, 'companion', 'config.json'), JSON.stringify({ sessionId: SIS, strategistSessionId: BIG, timeZone: TZ, lockTimeZone: false, quietStart: 12, quietEnd: 12 }))
     writeFileSync(join(home, 'companion', 'v6-state.json'), JSON.stringify({ v: 1, framework: { dailySilentExamEnabled: false } }))
     // 题库类验收点要题库里有题（空题库会被拒：立了只能被锁）
     writeFileSync(join(home, 'companion', 'bank.json'), JSON.stringify({ 题库版本: 1, id: 'b', 名称: '行测', 题目: [{ id: 'q-1', 题干: '题', 选项: ['甲', '乙'], 答案: 'A', 解析: '甲' }] }))
