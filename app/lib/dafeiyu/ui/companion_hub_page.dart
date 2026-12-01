@@ -17,6 +17,7 @@ import '../../ui/pets/pet_settings_page.dart';
 import 'app_tiers_page.dart';
 import 'bank_manager_page.dart';
 import 'bout_voice_page.dart';
+import 'company_war_room_page.dart';
 import 'covenant_page.dart';
 import 'gemini_bridge_page.dart';
 import 'health_page.dart';
@@ -1002,11 +1003,21 @@ class _CompanionHubPageState extends ConsumerState<CompanionHubPage> {
                 key: const ValueKey('hub-entry-strategy'),
                 icon: AppIcons.planMode,
                 iconColor: Theme.of(context).colorScheme.primary,
-                title: '公司调度与 NextTodo 地铁轨道大盘',
-                subtitle: 'JIT 点对点变砖锁 · CFO 7天时间损益 · 山丘图 · Gemini 剧本黑箱步进',
+                title: '三层战略作战室（原版）',
+                subtitle: '长期北极星 · 中期战役 · 今日计划与验收锁 · 精力快选',
                 subtitleMaxLines: 2,
                 chevron: true,
                 onTap: () => _openPage(StrategyHorizonsPage(channel: _channel)),
+              ),
+              ListPageRow(
+                key: const ValueKey('hub-entry-company-dag'),
+                icon: AppIcons.planMode,
+                iconColor: Theme.of(context).colorScheme.primary,
+                title: 'NextTodo 轨道 & 公司经营台',
+                subtitle: 'DAG 依赖轨 · JIT 点对点变砖锁 · CFO 7天时间损益 · 山丘图',
+                subtitleMaxLines: 2,
+                chevron: true,
+                onTap: () => _openPage(CompanyWarRoomPage(channel: _channel)),
               ),
               ListPageRow(
                 key: const ValueKey('hub-entry-self-os'),

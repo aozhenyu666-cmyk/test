@@ -3,16 +3,26 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/common/capsule_chip.dart';
+import '../../ui/common/list_page_row.dart';
+import '../../ui/common/overview_card.dart';
+import '../../ui/common/progress_halo.dart';
+import '../../ui/common/segmented_pill.dart';
+import '../../ui/common/status_chip.dart';
+import '../../ui/shell/page_frame.dart';
+import '../../ui/theme/app_icons.dart';
+import '../../ui/theme/theme.dart';
 import '../channels/proactive_state.dart';
+import 'company_war_room_page.dart';
 import 'horizon_dossier_page.dart';
+import 'locks_balance_page.dart';
+import 'seal_page.dart';
 import 'self_os_cabinet_page.dart';
+import 'today_cards.dart';
+import 'usage_analytics_page.dart';
 import 'wanshiming_page.dart';
-import 'widgets/company_charts.dart';
-import 'widgets/dependency_rail_painter.dart';
-import 'widgets/editorial_theme.dart';
 
-/// DSH Go · 完整公司制超级调度大盘 & NextTodo 地铁依赖轨道（暗墨鎏金编辑风）。
-/// 融合：NextTodo DAG 轨道 × SELF OS 预设裁剪 × 点对点 JIT 变砖锁 × CFO 7天损益 × Shape Up 山丘图 × 舒时单轨运行条。
+/// DSH Go · 三层战略作战室（3 页签：长期 · 北极星 / 中期 · 战役 / 今日 · 计划与验收锁）。
 class StrategyHorizonsPage extends StatefulWidget {
   const StrategyHorizonsPage({
     super.key,
@@ -40,29 +50,23 @@ class StrategyHorizonsPage extends StatefulWidget {
 
 class _StrategyHorizonsPageState extends State<StrategyHorizonsPage> {
   late final ProactiveChannel _channel = widget.channel ?? ProactiveChannel();
+  late int _tab = widget.initialTab.clamp(0, 2);
+
+  final _longCtrl = TextEditingController();
+  final _mediumCtrl = TextEditingController();
+  final _todayCtrl = TextEditingController();
 
   bool _loading = true;
   bool _busy = false;
-  String _selectedFolderId = '';
-  String _energyGear = 'normal'; // 'full' | 'normal' | 'rescue3m'
-  bool _showLegacyHorizons = false;
+  bool _inboxExpanded = false;
+  String? _banner;
+  int _refreshTick = 0;
 
-  Map<String, dynamic> _dagBoard = const {};
-  Map<String, dynamic> _company = const {};
-  Map<String, dynamic> _selfOs = const {};
-  Map<String, dynamic> _jitStatus = const {};
+  Map<String, dynamic> _today = const {};
   Map<String, dynamic> _horizons = const {};
-
-  static const _quickApps = <(String label, String pkg)>[
-    ('微信', 'com.tencent.mm'),
-    ('Gemini', 'com.google.android.apps.bard'),
-    ('浏览器', 'com.android.browser'),
-    ('电话', 'com.android.dialer'),
-    ('相册', 'com.android.gallery3d'),
-    ('粉笔', 'com.fenbi.android.servant'),
-    ('Obsidian', 'md.obsidian'),
-    ('小红书', 'com.xingin.xhs'),
-  ];
+  Map<String, dynamic>? _seals;
+  Map<String, dynamic>? _storyline;
+  Map<String, Object?>? _wall;
 
   @override
   void initState() {
@@ -70,736 +74,1445 @@ class _StrategyHorizonsPageState extends State<StrategyHorizonsPage> {
     unawaited(_refresh());
   }
 
+  @override
+  void dispose() {
+    _longCtrl.dispose();
+    _mediumCtrl.dispose();
+    _todayCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _refresh() async {
-    final results = await Future.wait<Map<String, dynamic>?>([
-      _channel.dagOp({'action': 'list'}).catchError((_) => null),
-      _channel.companyOp({'action': 'overview'}).catchError((_) => null),
-      _channel.selfOsOp({'action': 'snapshot'}).catchError((_) => null),
-      _channel.jitLeaseOp({'action': 'status'}).catchError((_) => null),
+    if (mounted && _today.isEmpty && _horizons.isEmpty) {
+      setState(() => _loading = true);
+    }
+    unawaited(
+      _channel.sealsOp(const {'action': 'locks_overview'}).then((r) {
+        if (!mounted || r == null) return;
+        setState(() => _seals = _asMap(r));
+      }).catchError((_) {}),
+    );
+    unawaited(
+      _channel.storylineOp(const {'action': 'get'}).then((r) {
+        if (!mounted || r == null) return;
+        setState(() => _storyline = _asMap(r));
+      }).catchError((_) {}),
+    );
+    final results = await Future.wait<Object?>([
+      _channel.todayStatus().catchError((_) => null),
       _channel.horizonsOp().catchError((_) => null),
+      _channel.wallStatus().catchError((_) => null),
     ]);
     if (!mounted) return;
     setState(() {
       _loading = false;
-      if (results[0]?['board'] is Map) _dagBoard = EditorialTokens.asMap(results[0]!['board']);
-      if (results[1] != null) _company = EditorialTokens.asMap(results[1]);
-      if (results[2]?['selfOs'] is Map) _selfOs = EditorialTokens.asMap(results[2]!['selfOs']);
-      if (results[3] != null) _jitStatus = EditorialTokens.asMap(results[3]);
-      if (results[4] != null) {
-        final h = EditorialTokens.asMap(results[4]);
-        _horizons = h['horizons'] is Map ? EditorialTokens.asMap(h['horizons']) : h;
+      _refreshTick++;
+      if (results[0] is Map) _today = _asMap(results[0]);
+      if (results[1] is Map) {
+        final hResp = _asMap(results[1]);
+        _horizons = hResp['horizons'] is Map ? _asMap(hResp['horizons']) : hResp;
+      } else if (_today['horizons'] is Map) {
+        _horizons = _asMap(_today['horizons']);
       }
-      final pol = EditorialTokens.asMap(_company['policy']);
-      final floor = EditorialTokens.asInt(pol['dailyFloorMinutes'], 60);
-      _energyGear = floor <= 5 ? 'rescue3m' : (floor >= 90 ? 'full' : 'normal');
+      _wall = results[2] is Map<String, Object?> ? results[2] as Map<String, Object?> : null;
     });
   }
 
-  Set<String> get _disabledFeatures {
-    final wc = EditorialTokens.asMap(_selfOs['workspaceConfig']);
-    final list = wc['disabledFeatures'];
-    return list is List ? {for (final x in list) '$x'} : const {};
-  }
-
-  bool _enabled(String feature) => !_disabledFeatures.contains(feature);
-
-  void _toast(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
-  }
-
-  Future<void> _toggleBrick(bool next) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    final res = await _channel.jitLeaseOp({
-      'action': 'toggle_brick',
-      'enabled': next,
-      'reason': next ? '开启默认近变砖底态' : '暂停变砖底态',
-    });
-    await _refresh();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (res?['deferredT1'] == true) {
-      _toast('${res?['message'] ?? '放松调整将在明日生效'}');
-    } else {
-      _toast(next ? '🧱 已启用「默认近变砖底态」：未申请节点或余额前仅留 5 生存通道' : '已调整底态');
+  static Map<String, dynamic> _asMap(Object? raw) {
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) {
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
     }
+    return const {};
   }
 
-  Future<void> _setEnergyGear(String gear) async {
-    if (_busy || _energyGear == gear) return;
-    final mins = gear == 'rescue3m' ? 3 : (gear == 'full' ? 90 : 60);
-    setState(() => _busy = true);
-    final res = await _channel.companyOp({
-      'action': 'policy_mutate',
-      'actor': 'two_fish',
-      'dailyFloorMinutes': mins,
-      'reason': '作战大盘三档电量切换 ($gear)',
-    });
-    await _refresh();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    _toast(res?['ok'] == true ? '✓ 已切至「${gear == 'rescue3m' ? '残血3m保火种' : (gear == 'full' ? '满电攻坚' : '常规推进')}」' : '切换未成功');
-  }
-
-  Future<void> _redeemReward() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    final res = await _channel.jitLeaseOp({'action': 'redeem_reward', 'minutes': 15});
-    await _refresh();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    _toast('${res?['note'] ?? res?['error'] ?? '兑换完成'}');
-  }
-
-  Future<void> _openJitLaunchSheet(Map<String, dynamic> task) async {
-    final initApps = (task['allowApps'] is List) ? {for (final x in task['allowApps'] as List) '$x'} : <String>{};
-    var mins = EditorialTokens.asInt(task['leaseMinutes'], 20).clamp(5, 120);
-    final customCtrl = TextEditingController();
-    final revealBody = '${task['visibleRevealBody'] ?? task['revealBody'] ?? ''}';
-    final thinkPrompt = '${task['thinkPrompt'] ?? ''}';
-
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: EditorialTokens.surface,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('JIT 点对点白名单开工单', style: TextStyle(color: EditorialTokens.goldBright, fontSize: 18, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Text('${task['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 15, fontWeight: FontWeight.w700)),
-                if (revealBody.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: EditorialTokens.cardDeco(highlighted: true, radius: 12),
-                    child: Text(revealBody, style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 12.5, height: 1.45)),
-                  ),
-                ],
-                if (thinkPrompt.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text('验收问题：$thinkPrompt', style: const TextStyle(color: EditorialTokens.gold, fontSize: 12, fontWeight: FontWeight.w600)),
-                ],
-                const SizedBox(height: 12),
-                const Text('本步精确调用哪几个 App？（其余全锁，到点瞬间强拉回砖）', style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final app in _quickApps)
-                      FilterChip(
-                        label: Text(app.$1, style: const TextStyle(fontSize: 11.5)),
-                        selected: initApps.contains(app.$2) || initApps.contains(app.$1),
-                        selectedColor: EditorialTokens.gold.withValues(alpha: 0.25),
-                        onSelected: (v) => setSheet(() {
-                          if (v) {
-                            initApps.add(app.$2);
-                          } else {
-                            initApps.remove(app.$2);
-                            initApps.remove(app.$1);
-                          }
-                        }),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: customCtrl,
-                  style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5),
-                  decoration: const InputDecoration(
-                    labelText: '额外包名/工具（逗号分隔，可选）',
-                    labelStyle: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    const Text('精确时限：', style: TextStyle(color: EditorialTokens.inkBody, fontSize: 13)),
-                    for (final m in const [10, 15, 25, 45])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text('${m}m', style: const TextStyle(fontSize: 11.5)),
-                          selected: mins == m,
-                          onSelected: (_) => setSheet(() => mins = m),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                  child: Text('批准这 ${mins}m 白名单并单轨开工'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (ok == true) {
-      final extra = customCtrl.text.split(RegExp(r'[,，\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty);
-      initApps.addAll(extra);
-      setState(() => _busy = true);
-      final res = await _channel.dagOp({
-        'action': 'start_step_lease',
-        'taskId': '${task['id']}',
-        'allowApps': initApps.toList(),
-        'leaseMinutes': mins,
-      });
-      await _refresh();
-      if (mounted) {
-        setState(() => _busy = false);
-        _toast(res?['ok'] == true ? '✓ 已开单轨与 ${mins}m 点对点白名单' : '${res?['error'] ?? '开窗失败'}');
-      }
-    }
-    customCtrl.dispose();
-  }
-
-  Future<void> _openVerifySheet(Map<String, dynamic> task) async {
-    const causes = [
-      '已按预期拿到客观事实/结论',
-      '卡在上坡：缺前置线索或不会做',
-      '中途分神滑进信息流',
-      '低电量仅推进局部，留断点下班接',
+  static List<Map<String, dynamic>> _asListOfMaps(Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map) _asMap(item),
     ];
-    var selectedCause = causes[0];
-    final evidenceCtrl = TextEditingController();
-    final bpCtrl = TextEditingController(text: '${task['lastBreakpoint'] ?? ''}');
-    final thinkPrompt = '${task['thinkPrompt'] ?? ''}';
-    String? errMsg;
-
-    final passed = await showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: EditorialTokens.surface,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('冷静反敷衍验收台（90% 预填）', style: TextStyle(color: EditorialTokens.goldBright, fontSize: 18, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Text('${task['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 14.5, fontWeight: FontWeight.w700)),
-                if (thinkPrompt.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text('固定追问：$thinkPrompt', style: const TextStyle(color: EditorialTokens.gold, fontSize: 12.5)),
-                ],
-                const SizedBox(height: 10),
-                const Text('1. 点选本次真实状况（免空白构思）', style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final c in causes)
-                      ChoiceChip(
-                        label: Text(c, style: const TextStyle(fontSize: 11.5)),
-                        selected: selectedCause == c,
-                        onSelected: (_) => setSheet(() => selectedCause = c),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: evidenceCtrl,
-                  maxLines: 3,
-                  style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: '2. 客观结论 / 回答要点（拒收“嗯/还行”等敷衍词）*',
-                    labelStyle: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: bpCtrl,
-                  style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5),
-                  decoration: const InputDecoration(
-                    labelText: '3. 下次 10 秒物理起步断点（写回轨道永久记忆）',
-                    labelStyle: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
-                  ),
-                ),
-                if (errMsg != null) ...[
-                  const SizedBox(height: 8),
-                  Text(errMsg!, style: const TextStyle(color: EditorialTokens.crimson, fontSize: 12)),
-                ],
-                const SizedBox(height: 14),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: EditorialTokens.emerald, foregroundColor: EditorialTokens.bg),
-                  onPressed: () async {
-                    final res = await _channel.dagOp({
-                      'action': 'complete_verified',
-                      'taskId': '${task['id']}',
-                      'rootCauseChoice': selectedCause,
-                      'evidenceSummary': evidenceCtrl.text.trim(),
-                      'breakpoint': bpCtrl.text.trim(),
-                    });
-                    if (!ctx.mounted) return;
-                    if (res?['ok'] == true) {
-                      Navigator.of(ctx).pop(true);
-                    } else {
-                      setSheet(() => errMsg = '${res?['error'] ?? '验收未通过，请补充真实结论'}');
-                    }
-                  },
-                  child: Text('提交验收 · 领 +${task['rewardMinutes'] ?? 15}m 奖励并点亮下一步'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    evidenceCtrl.dispose();
-    bpCtrl.dispose();
-    if (passed == true) {
-      await _refresh();
-      _toast('✓ 验真过关！已点亮后续轨道并打入奖励余额池');
-    }
   }
 
-  Future<void> _openImportPlaybookDialog() async {
-    final ctrl = TextEditingController();
-    final ok = await showDialog<bool>(
+  static int _asInt(Object? raw, [int fallback = 0]) => raw is num ? raw.round() : fallback;
+
+  Map<String, dynamic> _resolveOverview() {
+    final fromSeals = _asMap(_seals?['locksOverview']);
+    if (fromSeals.isNotEmpty) return fromSeals;
+    return _asMap(_today['locksOverview']);
+  }
+
+  Future<void> _addHorizon(String horizon, TextEditingController ctrl) async {
+    final title = ctrl.text.trim();
+    if (title.isEmpty || _busy) return;
+    ctrl.clear();
+    setState(() => _busy = true);
+    final res = await _channel.horizonsOp({
+      'action': 'upsert',
+      'horizon': horizon,
+      'title': title,
+      'targetSteps': horizon == 'long' ? 10 : 5,
+    });
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = res?['ok'] == true
+          ? '✓ 已写入${horizon == 'long' ? '长期主航道（同步 Obsidian 长期规划.md）' : '中期战役'}：$title'
+          : '保存失败：${res?['error'] ?? '伴侣引擎暂未应答'}';
+    });
+  }
+
+  Future<void> _setDue(String horizon, Map<String, dynamic> item) async {
+    if (_busy) return;
+    final now = DateTime.now();
+    final current = DateTime.tryParse('${item['due'] ?? ''}');
+    final picked = await showDatePicker(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surface,
-        title: const Text('导入 Gemini【大肥鱼分析剧本】', style: TextStyle(color: EditorialTokens.ink, fontSize: 16)),
-        content: Column(
+      initialDate: current ?? now.add(const Duration(days: 7)),
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 5),
+      helpText: '「${item['title'] ?? ''}」的截止日',
+    );
+    if (picked == null || !mounted) return;
+    final due =
+        '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+    setState(() => _busy = true);
+    await _channel.horizonsOp({'action': 'upsert', 'horizon': horizon, 'id': item['id'], 'due': due});
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = '✓ 「${item['title']}」截止日定在 $due';
+    });
+  }
+
+  Future<void> _pickHorizonStatus(String horizon, Map<String, dynamic> item) async {
+    if (_busy) return;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              '粘贴 Gemini 生成的分步剧本，自动解析成 NextTodo 依赖轨道并开启逐步揭示锁。',
-              style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text('调整「${item['title'] ?? ''}」状态', style: Theme.of(ctx).textTheme.titleMedium),
+            ),
+            ListTile(
+              leading: const Icon(AppIcons.running),
+              title: const Text('进行中'),
+              onTap: () => Navigator.of(ctx).pop('active'),
+            ),
+            ListTile(
+              leading: const Icon(AppIcons.paused),
+              title: const Text('搁置'),
+              onTap: () => Navigator.of(ctx).pop('paused'),
+            ),
+            ListTile(
+              leading: const Icon(AppIcons.archive),
+              title: const Text('归档'),
+              onTap: () => Navigator.of(ctx).pop('archived'),
+            ),
+            ListTile(
+              leading: const Icon(AppIcons.success),
+              title: const Text('已达成'),
+              onTap: () => Navigator.of(ctx).pop('done'),
             ),
             const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () async {
-                  final data = await Clipboard.getData('text/plain');
-                  if (data?.text != null) ctrl.text = data!.text!;
-                },
-                icon: const Icon(Icons.content_paste, size: 15),
-                label: const Text('粘贴剪贴板'),
-              ),
-            ),
-            TextField(
-              controller: ctrl,
-              maxLines: 7,
-              style: const TextStyle(color: EditorialTokens.ink, fontSize: 12),
-              decoration: const InputDecoration(
-                hintText: '【大肥鱼分析剧本】省考选岗\nStep 1 | 目标：... | 需调用：浏览器 15m | 奖励：+15m\n揭示材料：...\n思考验收：...',
-                hintStyle: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 11),
-              ),
-            ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('解析导入轨道')),
-        ],
       ),
     );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
-      setState(() => _busy = true);
-      final res = await _channel.dagOp({'action': 'import_playbook', 'rawText': ctrl.text.trim(), 'track': 'primary'});
-      await _refresh();
-      if (mounted) {
-        setState(() => _busy = false);
-        _toast(res?['ok'] == true ? '✓ 已导入轨道并锁定未解锁步骤' : '${res?['error'] ?? '导入被 CFO WIP 闸门拦截'}');
-      }
-    }
-    ctrl.dispose();
+    if (picked == null || !mounted) return;
+    setState(() => _busy = true);
+    await _channel.horizonsOp({
+      'action': 'upsert',
+      'horizon': horizon,
+      'id': item['id'],
+      'status': picked,
+    });
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = '✓ 已将「${item['title']}」状态更新为 ${_horizonStatusLabel(picked).$1}';
+    });
   }
 
-  Future<void> _openBoardroomModal() async {
-    final res = await _channel.companyOp({'action': 'weekly_boardroom'});
-    if (!mounted) return;
-    final br = EditorialTokens.asMap(res?['boardroom']);
-    final questions = (br['questions'] is List) ? (br['questions'] as List).map((e) => '$e').toList() : const <String>[];
-    final campaigns = EditorialTokens.asListOfMaps(br['campaigns']);
+  static (String, StatusTone) _horizonStatusLabel(Object? raw) => switch ('${raw ?? 'active'}') {
+        'done' => ('已达成', StatusTone.ok),
+        'archived' => ('归档', StatusTone.idle),
+        'paused' || 'shelved' => ('搁置', StatusTone.warn),
+        _ => ('进行中', StatusTone.busy),
+      };
 
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: EditorialTokens.surface,
-      isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('周度经营董事会（董事长裁决）', style: TextStyle(color: EditorialTokens.goldBright, fontSize: 18, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 10),
-              for (final q in questions)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('• $q', style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 13, height: 1.4)),
+  static String _dueText(Object? raw) {
+    final due = DateTime.tryParse('${raw ?? ''}');
+    if (due == null) return '';
+    final today = DateTime.now();
+    final left = DateTime(due.year, due.month, due.day).difference(DateTime(today.year, today.month, today.day)).inDays;
+    final ymd = '${raw ?? ''}';
+    if (left < 0) return '截止 $ymd · 已过 ${-left} 天';
+    if (left == 0) return '截止 $ymd · 就是今天';
+    return '截止 $ymd · 还剩 $left 天';
+  }
+
+  Future<void> _bumpStep(String horizon, Map<String, dynamic> item) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    await _channel.horizonsOp({
+      'action': 'upsert',
+      'horizon': horizon,
+      'id': item['id'],
+      'bumpStep': true,
+    });
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = '✓ 「${item['title']}」进度 +1';
+    });
+  }
+
+  Future<void> _pushToToday(Map<String, dynamic> item) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final res = await _channel.horizonsOp({
+      'action': 'push_to_today',
+      'id': item['id'],
+      'minutes': 45,
+    });
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = res?['ok'] == true
+          ? '⚡ 已将「${item['title']}」拆一局推入今日作战队列'
+          : '推入失败：${res?['error'] ?? '引擎暂未就绪'}';
+    });
+  }
+
+  Future<void> _addTodayTask() async {
+    final title = _todayCtrl.text.trim();
+    if (title.isEmpty || _busy) return;
+    _todayCtrl.clear();
+    setState(() => _busy = true);
+    final res = await _channel.todayTask(action: 'add', title: title, minutes: 45);
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = res?['ok'] == true ? '✓ 已加入今日作战队列：$title' : '加入失败：${res?['text'] ?? '引擎未应答'}';
+    });
+  }
+
+  Future<void> _launchTodayTask(Map<String, dynamic> task) async {
+    if (_busy) return;
+    final title = '${task['title'] ?? task['protocolId'] ?? '推进主线'}';
+    final minutes = _asInt(task['minutes'] ?? task['budget'], 45).clamp(15, 180);
+    setState(() => _busy = true);
+    final res = await _channel.todayStart(
+      goal: title,
+      minutes: minutes,
+      strict: true,
+      protocolId: '${task['protocolId'] ?? 'execute'}',
+    );
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = res?['ok'] == true ? '🚀 已开启严格专注「$title」（${minutes}m）' : '启动失败：${res?['error'] ?? '引擎未就绪'}';
+    });
+  }
+
+  Future<void> _applyEnergyPreset({required int minutes, required String label}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final now = DateTime.now();
+    final nowMin = now.hour * 60 + now.minute;
+    final dueMinute = (nowMin + minutes + 30).clamp(60, 1435);
+    final floor = (minutes / 2).round().clamp(10, minutes);
+    final res = await _channel.sealsOp({
+      'action': 'plan-day',
+      'target': 'today',
+      'by': 'user',
+      'seals': [
+        {
+          'title': '今日精力定调（$label ${minutes}m）',
+          'kind': 'bout_minutes',
+          'stretch': minutes,
+          'floor': floor,
+          'startMinute': nowMin,
+          'dueMinute': dueMinute,
+          'estMinutes': minutes,
+        },
+      ],
+    });
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = res?['ok'] == true
+          ? '✓ 已按「$label ${minutes}m」套算并落盘今日保底验收（保底 ${floor}m）'
+          : '${res?['text'] ?? res?['error'] ?? '套算未成功，请检查引擎连接'}';
+    });
+  }
+
+  Future<void> _sealTomorrowQuick() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final medList = _asListOfMaps(_horizons['medium']);
+    final baseTitle = medList.isNotEmpty ? '${medList.first['title']} · 明日主线' : '明日主线首局保底';
+    final res = await _channel.sealsOp({
+      'action': 'plan-day',
+      'target': 'tomorrow',
+      'by': 'user',
+      'seals': [
+        {
+          'title': baseTitle,
+          'kind': 'bout_minutes',
+          'stretch': 45,
+          'floor': 25,
+          'startMinute': 9 * 60 + 30,
+          'dueMinute': 11 * 60,
+          'estMinutes': 60,
+        },
+      ],
+    });
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = res?['ok'] == true
+          ? '✓ 已封印明日首局目标「$baseTitle」（明日 09:30–11:00）'
+          : '${res?['text'] ?? res?['error'] ?? '封印未成功，请检查引擎连接'}';
+    });
+  }
+
+  Future<void> _openScheduleSlot(Map<String, dynamic> slot) async {
+    if (_busy) return;
+    final id = '${slot['id'] ?? ''}';
+    setState(() => _busy = true);
+    if (id.isNotEmpty && slot['sourceKind'] != 'task') {
+      final res = await _channel.sealsOp({'action': 'open', 'id': id});
+      await _refresh();
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _banner = res?['ok'] == true
+            ? '${res?['toast'] ?? '🚀 已开启时段局「${slot['title']}」'}'
+            : '${res?['text'] ?? res?['error'] ?? '未能开局'}';
+      });
+      return;
+    }
+    await _launchTodayTask(slot);
+  }
+
+  Future<void> _checkScheduleSlot(Map<String, dynamic> slot) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final res = await _channel.sealsOp({'action': 'check'});
+    await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = res?['ok'] == true ? '✓ 已按代码证据刷新验收判定' : '暂未连上伴侣引擎';
+    });
+  }
+
+  String _buildStrategyBrief({String focusHorizon = 'all'}) {
+    final longList = _asListOfMaps(_horizons['long']);
+    final medList = _asListOfMaps(_horizons['medium']);
+    final todayTasks = _asListOfMaps(_today['unifiedTasks'] ?? _today['tasks']);
+    final promptBlock = '${_storyline?['promptBlock'] ?? ''}'.trim();
+
+    final buf = StringBuffer()..writeln('【DSH 三层战略作战上下文】');
+    if (focusHorizon == 'long' || focusHorizon == 'all') {
+      buf.writeln('## 长期北极星（${longList.length} 条）');
+      if (longList.isEmpty) {
+        buf.writeln('- 暂无');
+      } else {
+        for (final l in longList) {
+          buf.writeln('- ${l['title']}（${_horizonStatusLabel(l['status']).$1} · ${l['doneSteps'] ?? 0}/${l['targetSteps'] ?? 10}${_dueText(l['due']).isNotEmpty ? ' · ${_dueText(l['due'])}' : ''}）');
+        }
+      }
+    }
+    if (focusHorizon == 'medium' || focusHorizon == 'all') {
+      buf.writeln('## 中期战役（${medList.length} 条）');
+      if (medList.isEmpty) {
+        buf.writeln('- 暂无');
+      } else {
+        for (final m in medList) {
+          buf.writeln('- ${m['title']}（${m['doneSteps'] ?? 0}/${m['targetSteps'] ?? 5}${_dueText(m['due']).isNotEmpty ? ' · ${_dueText(m['due'])}' : ''}）');
+        }
+      }
+    }
+    buf.writeln('## 今日作战队列（${todayTasks.length} 项）');
+    if (todayTasks.isEmpty) {
+      buf.writeln('- 暂无');
+    } else {
+      for (final t in todayTasks) {
+        buf.writeln('- ${t['title'] ?? t['protocolId']}（${_asInt(t['minutes'] ?? t['budget'], 45)}m）');
+      }
+    }
+    if (promptBlock.isNotEmpty) {
+      buf.writeln('## 今日连续脉络与收件箱');
+      buf.writeln(promptBlock);
+    }
+    return buf.toString().trim();
+  }
+
+  Future<void> _copyStrategyBrief() async {
+    final brief = _buildStrategyBrief();
+    await Clipboard.setData(ClipboardData(text: brief));
+    if (!mounted) return;
+    setState(() => _banner = '✓ 已复制三层战略上下文简报到剪贴板');
+  }
+
+  Future<void> _launchGeminiStrategy({
+    required String topic,
+    String focusHorizon = 'all',
+  }) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final brief = _buildStrategyBrief(focusHorizon: focusHorizon);
+    final pullMode = '${_storyline?['pullMode'] ?? 'countdown_3s'}';
+    await Clipboard.setData(ClipboardData(text: brief));
+    final ok = await _channel.launchGeminiProactive(
+      topic: topic,
+      brief: brief,
+      mode: pullMode,
+      preferVoice: true,
+    );
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _banner = ok
+          ? '⚡ 已唤起 Gemini 联调「$topic」（上下文已装入剪贴板）'
+          : '未能拉起 Gemini（三层战略简报已复制到剪贴板，可手动切过去粘贴）';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+
+    final longList = _asListOfMaps(_horizons['long']);
+    final medList = _asListOfMaps(_horizons['medium']);
+    final todayTasks = _asListOfMaps(_today['unifiedTasks'] ?? _today['tasks']);
+    final overview = _resolveOverview();
+
+    return AppPage.list(
+      title: '三层战略作战室',
+      subtitle: const Text('长期北极星 · 中期战役 · 今日计划与验收锁'),
+      actions: [
+        WanshimingCornerSealButton(channel: _channel),
+        GlassIconButton(
+          icon: AppIcons.planMode,
+          tooltip: 'NextTodo 轨道与公司经营台',
+          onPressed: () => unawaited(CompanyWarRoomPage.open(context, channel: _channel)),
+        ),
+        GlassIconButton(
+          icon: AppIcons.allFeatures,
+          tooltip: 'SELF OS 内阁与减法开关',
+          onPressed: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel)),
+        ),
+        GlassIconButton(
+          icon: AppIcons.lock,
+          tooltip: '锁与余额总控',
+          onPressed: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
+        ),
+        GlassIconButton(
+          icon: AppIcons.chart,
+          tooltip: '查看每日统计大屏',
+          onPressed: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
+        ),
+        GlassIconButton(
+          icon: AppIcons.refresh,
+          tooltip: '刷新三层战略',
+          onPressed: () => unawaited(_refresh()),
+        ),
+      ],
+      children: [
+        if (_banner != null) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: GlassSurface(
+              tier: GlassTier.pill,
+              borderRadius: AppShape.radiusMd,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: [
+                    const AnimatedStatusDot(tone: StatusTone.ok, size: 7),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(_banner!, style: theme.textTheme.bodySmall?.copyWith(color: colors.info)),
+                    ),
+                    GestureDetector(
+                      onTap: () => setState(() => _banner = null),
+                      child: Icon(AppIcons.close, size: 16, color: colors.textTertiary),
+                    ),
+                  ],
                 ),
-              const SizedBox(height: 10),
-              for (final c in campaigns)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: EditorialTokens.cardDeco(),
+              ),
+            ),
+          ),
+        ],
+
+        // 统一锁裁决器横幅（三页签顶部常驻，点击直达锁与余额总控页）
+        _buildLockArbiterBanner(theme, colors, overview),
+
+        // 三页签切换：长期 / 中期 / 今日 & 验收锁
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          child: SegmentedPill<int>(
+            key: const ValueKey('strategy-tabs-pill'),
+            segments: const [
+              PillSegment(0, '长期 · 北极星'),
+              PillSegment(1, '中期 · 战役'),
+              PillSegment(2, '今日 · 计划与验收锁'),
+            ],
+            selected: _tab,
+            onChanged: (next) => setState(() => _tab = next),
+          ),
+        ),
+
+        if (_loading && longList.isEmpty && medList.isEmpty && todayTasks.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else ...[
+          if (_tab == 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: _buildLongHorizonSection(theme, colors, longList),
+            ),
+          if (_tab == 1)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: _buildMediumCampaignSection(theme, colors, medList),
+            ),
+          if (_tab == 2) ..._buildTodayWarRoomTab(theme, colors, overview, longList, medList, todayTasks),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLockArbiterBanner(ThemeData theme, DshColors colors, Map<String, dynamic> overview) {
+    final ovLock = _asMap(overview['activeLock']);
+    final arbiter = ovLock.isNotEmpty ? ovLock : _asMap(_today['lockArbiter']);
+    final hasArbiter = arbiter.isNotEmpty;
+    final wallLocked = _wall?['locked'] == true;
+    final active = hasArbiter ? (arbiter['active'] == true) : wallLocked;
+    final priority = '${arbiter['priority'] ?? (wallLocked ? 'P3' : 'P6')}';
+    final source = '${arbiter['source'] ?? (wallLocked ? 'BOUT_STRICT' : 'AUTONOMY_RELAXED')}';
+    final label = '${arbiter['label'] ?? (wallLocked ? '严格锁护航中' : '放风 / 自主自治')}';
+    final why = '${arbiter['why'] ?? (_wall?['why'] ?? '由统一锁裁决器 UnifiedLockArbiter 实时判定当前优先级')}';
+    final unlockHow = '${arbiter['unlockHow'] ?? (wallLocked ? '完成本局验收 / 锁屏刷对 10 题临放 5 分钟' : '正常放行')}';
+
+    final tone = switch (priority) {
+      'P0' => StatusTone.busy,
+      'P1' || 'P5' => StatusTone.ok,
+      'P2' || 'P3' || 'P3.5' || 'P4' => StatusTone.error,
+      _ => active ? StatusTone.warn : StatusTone.ok,
+    };
+
+    return OverviewCard(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      leading: OverviewGlyph(
+        active ? AppIcons.lockActive : AppIcons.unlock,
+        tint: active ? 3 : 6,
+      ),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text('统一锁裁决 · $priority $label', maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          const SizedBox(width: 8),
+          StatusChip(tone: tone, label: source),
+        ],
+      ),
+      subtitle: Text(why, maxLines: 2, overflow: TextOverflow.ellipsis),
+      onTap: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
+      footer: OverviewFooter(
+        tone: tone,
+        text: '唯一解锁出口：$unlockHow',
+      ),
+      onFooterTap: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
+    );
+  }
+
+  // ── Tab 0: 长期北极星 ──────────────────────────────────────────
+  Widget _buildLongHorizonSection(ThemeData theme, DshColors colors, List<Map<String, dynamic>> longList) {
+    final scheme = theme.colorScheme;
+    final charts = _asMap(_today['charts']);
+    final buckets = _asMap(charts['buckets']);
+    final mainlineMin = _asInt(buckets['mainlineMin']) + _asInt(buckets['videoStudyMin']) + _asInt(buckets['geminiMin']);
+    final tinkerAndFun = _asInt(buckets['toolTinkerMin']) + _asInt(buckets['funMin']);
+    final total = mainlineMin + tinkerAndFun;
+    final mainlinePct = total > 0 ? ((mainlineMin * 100) / total).round() : 100;
+    final drifting = total > 0 && tinkerAndFun > mainlineMin;
+
+    return GlassSurface(
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusLg,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                ProgressHalo(
+                  value: mainlinePct / 100.0,
+                  size: 46,
+                  strokeWidth: 4,
+                  color: drifting ? colors.warning : scheme.primary,
+                  child: Text(
+                    '$mainlinePct%',
+                    style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('${c['title']} (${c['doneCount']}/${c['totalCount']})', style: const TextStyle(color: EditorialTokens.ink, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          TextButton(
-                            onPressed: () async {
-                              await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'continue'});
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            },
-                            child: const Text('续推'),
-                          ),
-                          TextButton(
-                            onPressed: () async {
-                              await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'circuit_break'});
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            },
-                            child: const Text('熔断止损', style: TextStyle(color: EditorialTokens.crimson)),
-                          ),
-                          TextButton(
-                            onPressed: () async {
-                              await _channel.companyOp({'action': 'boardroom_decide', 'folderId': c['folderId'], 'decision': 'archive_stele'});
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                            },
-                            child: const Text('结项入万世铭', style: TextStyle(color: EditorialTokens.gold)),
-                          ),
-                        ],
+                      Text(
+                        '长期主航道 · 考公 / 就业',
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        drifting
+                            ? '⚠️ 今日折腾+娱乐(${tinkerAndFun}m)已超过主航道投入(${mainlineMin}m)'
+                            : '双向同步 Obsidian《长期规划.md》· 今日主航道占比 $mainlinePct%',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: drifting ? colors.warning : colors.textTertiary,
+                        ),
                       ),
                     ],
                   ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const ValueKey('strategy-gemini-long'),
+              style: OutlinedButton.styleFrom(shape: AppShape.card),
+              onPressed: _busy
+                  ? null
+                  : () => unawaited(_launchGeminiStrategy(topic: '审视长期北极星大方向', focusHorizon: 'long')),
+              icon: const Icon(AppIcons.askAi, size: 17),
+              label: const Text('叫 Gemini 审视大方向'),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _longCtrl,
+                    decoration: const InputDecoration(
+                      hintText: '新增长期北极星目标（如：2026 省考上岸 / 拿到目标 Offer）',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => unawaited(_addHorizon('long', _longCtrl)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  onPressed: _busy ? null : () => unawaited(_addHorizon('long', _longCtrl)),
+                  child: const Text('立航道'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (longList.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(
+                  '暂无长期主航道。立下 1~2 个终局方向，防止日常琐事和折腾工具吞噬整天。',
+                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                ),
+              )
+            else
+              for (final item in longList) _buildHorizonCard(theme, colors, 'long', item, isNorthStar: true),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Tab 1: 中期战役 ────────────────────────────────────────────
+  Widget _buildMediumCampaignSection(ThemeData theme, DshColors colors, List<Map<String, dynamic>> medList) {
+    return GlassSurface(
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusLg,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(AppIcons.goal, size: 18, color: colors.info),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '中期战役 · 3~21 天攻坚',
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                StatusChip(
+                  tone: medList.isNotEmpty ? StatusTone.ok : StatusTone.idle,
+                  label: '${medList.length} 场战役',
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '不定期弹性硬仗（如：资料分析 200 题通关 / 简历投递 15 家），随时一键拆入今日作战。',
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              key: const ValueKey('strategy-gemini-medium'),
+              style: OutlinedButton.styleFrom(shape: AppShape.card),
+              onPressed: _busy
+                  ? null
+                  : () => unawaited(_launchGeminiStrategy(topic: '拆解中期战役本周小步', focusHorizon: 'medium')),
+              icon: const Icon(AppIcons.askAi, size: 17),
+              label: const Text('叫 Gemini 拆本周小步'),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _mediumCtrl,
+                    decoration: const InputDecoration(
+                      hintText: '新增中期战役（如：行测资料分析 200 题通关）',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => unawaited(_addHorizon('medium', _mediumCtrl)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  onPressed: _busy ? null : () => unawaited(_addHorizon('medium', _mediumCtrl)),
+                  child: const Text('建战役'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (medList.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(
+                  '暂无中期战役。把考公/求职主航道拆成 3~21 天的阶段硬仗吧！',
+                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                ),
+              )
+            else
+              for (final item in medList) _buildHorizonCard(theme, colors, 'medium', item, isNorthStar: false),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHorizonCard(
+    ThemeData theme,
+    DshColors colors,
+    String horizon,
+    Map<String, dynamic> item, {
+    required bool isNorthStar,
+  }) {
+    final done = _asInt(item['doneSteps'], 0);
+    final target = _asInt(item['targetSteps'], isNorthStar ? 10 : 5).clamp(1, 100);
+    final ratio = (done / target).clamp(0.0, 1.0);
+    final isDone = item['status'] == 'done' || done >= target;
+    final barColor = isDone ? colors.success : (isNorthStar ? theme.colorScheme.primary : colors.info);
+    final (statusLabel, statusTone) = _horizonStatusLabel(item['status']);
+    final nodeCount = item['nodes'] is List ? (item['nodes'] as List).length : 0;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: GlassSurface(
+        key: ValueKey('horizon-card-${item['id']}'),
+        tier: GlassTier.pill,
+        borderRadius: AppShape.radiusMd,
+        onTap: () => unawaited(HorizonDossierPage.open(context, horizonId: '${item['id']}', channel: _channel)),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    isDone ? AppIcons.success : (isNorthStar ? AppIcons.planMode : AppIcons.goal),
+                    size: 18,
+                    color: barColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${item['title'] ?? ''}',
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  StatusChip(
+                    tone: statusTone,
+                    label: statusLabel,
+                    onTap: () => unawaited(_pickHorizonStatus(horizon, item)),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    nodeCount > 0 ? '$done/$target 节点 ›' : '$done/$target 阶 ›',
+                    style: AppType.tabular(theme.textTheme.labelMedium!.copyWith(color: barColor, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+              if (_dueText(item['due']).isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  _dueText(item['due']),
+                  style: theme.textTheme.bodySmall?.copyWith(color: colors.warning, fontWeight: FontWeight.w700),
+                ),
+              ],
+              if ('${item['note'] ?? ''}'.isNotEmpty || '${item['spanHint'] ?? ''}'.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '${item['spanHint'] ?? ''}${'${item['note'] ?? ''}'.isNotEmpty ? ' · ${item['note']}' : ''}',
+                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                ),
+              ],
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: ratio,
+                  minHeight: 7,
+                  backgroundColor: theme.colorScheme.outlineVariant.withValues(alpha: 0.2),
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: '设截止日',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _busy ? null : () => unawaited(_setDue(horizon, item)),
+                    icon: const Icon(AppIcons.calendar, size: 18),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      shape: AppShape.card,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _busy ? null : () => unawaited(_bumpStep(horizon, item)),
+                    icon: const Icon(AppIcons.add, size: 15),
+                    label: const Text('推进 +1'),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        shape: AppShape.card,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _busy ? null : () => unawaited(_pushToToday(item)),
+                      icon: const Icon(AppIcons.running, size: 15),
+                      label: const Text('⚡ 拆一局推入今日'),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
       ),
     );
-    await _refresh();
   }
 
-  Future<void> _throwInspirationQuick(String activeTaskId) async {
-    final ctrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surface,
-        title: const Text('1 秒杂念中转匣（绝不切出当下）', style: TextStyle(color: EditorialTokens.ink, fontSize: 15)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(color: EditorialTokens.ink),
-          decoration: const InputDecoration(hintText: '突然想起来的事先丢进来，收工再部署...'),
+  // ── Tab 2: 今日 · 计划与验收锁（默认进入）──────────────────────────────
+  List<Widget> _buildTodayWarRoomTab(
+    ThemeData theme,
+    DshColors colors,
+    Map<String, dynamic> overview,
+    List<Map<String, dynamic>> longList,
+    List<Map<String, dynamic>> medList,
+    List<Map<String, dynamic>> todayTasks,
+  ) {
+    final wallet = _asMap(overview['wallet']);
+    final ledger = TimeLedgerView.fromWire(_today['timeLedger']);
+    final availableMin = wallet.isNotEmpty ? _asInt(wallet['availableMin']) : (ledger?.funLeft ?? 0);
+    final windowLabel = '${wallet['currentWindowLabel'] ?? '今日验收护航时段'}';
+    final scheduleSlots = _resolveScheduleSlots(overview, todayTasks);
+    final isEveningSealTime = DateTime.now().hour >= 21;
+
+    return [
+      // 1) 当前时间段验收锁快捷条 + 双总控入口
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        child: GlassSurface(
+          key: const ValueKey('strategy-today-lock-strip'),
+          tier: GlassTier.card,
+          borderRadius: AppShape.radiusLg,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(AppIcons.balance, size: 18, color: theme.colorScheme.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        windowLabel,
+                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    Text(
+                      '余额 ${availableMin}m',
+                      style: AppType.tabular(theme.textTheme.labelLarge!.copyWith(color: theme.colorScheme.primary)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('strategy-open-locks'),
+                        style: OutlinedButton.styleFrom(shape: AppShape.card),
+                        onPressed: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
+                        icon: const Icon(AppIcons.lock, size: 16),
+                        label: const Text('锁与余额总控'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('strategy-open-analytics'),
+                        style: OutlinedButton.styleFrom(shape: AppShape.card),
+                        onPressed: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
+                        icon: const Icon(AppIcons.chart, size: 16),
+                        label: const Text('App 使用时长'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('暂存')),
-        ],
       ),
-    );
-    if (ok == true && ctrl.text.trim().isNotEmpty) {
-      await _channel.dagOp({'action': 'inspirations_add', 'text': ctrl.text.trim(), 'sourceTaskId': activeTaskId});
-      _toast('✓ 已扔进舒时待部署杂念池，继续当前一棒');
-      await _refresh();
-    }
-    ctrl.dispose();
+
+      // 2) 早/晚 10 秒计划仪式整合（NodMenuCard + 三档精力快选 + 晚间封印明日）
+      NodMenuCard(
+        key: const ValueKey('strategy-nod-slot'),
+        channel: _channel,
+        refreshTick: _refreshTick,
+        onLocked: () => unawaited(_refresh()),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: _buildEnergyRitualCard(theme, colors, isEveningSealTime: isEveningSealTime),
+      ),
+
+      // 3) 当下每个时间段的计划 & 验收点时间轴
+      _buildScheduleTimelineCard(theme, colors, scheduleSlots),
+
+      // 4) 今日作战队列 & 快速添加
+      _buildTodayMappingSection(theme, colors, todayTasks),
+
+      // 5) 长期 / 中期战略主线对齐摘要（不偏航 + 一键推入今日）
+      if (longList.isNotEmpty || medList.isNotEmpty)
+        _buildTodayAlignmentCard(theme, colors, longList, medList),
+
+      // 6) 四部门速记收件箱摘要（可展开）
+      _buildInboxCollapseCard(theme, colors),
+
+      // 7) Gemini 触发器战略联调卡
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        child: _buildGeminiStrategyCard(theme, colors),
+      ),
+    ];
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final folders = EditorialTokens.asListOfMaps(_dagBoard['folders']).where((f) => f['archived'] != true).toList();
-    final allTasks = EditorialTokens.asListOfMaps(_dagBoard['tasks']);
-    final filteredTasks = _selectedFolderId.isEmpty
-        ? allTasks
-        : allTasks.where((t) => '${t['folderId'] ?? ''}' == _selectedFolderId).toList();
-    final rawEdges = (_dagBoard['edges'] is List)
-        ? [
-            for (final e in _dagBoard['edges'] as List)
-              if (e is List && e.length >= 2) ['${e[0]}', '${e[1]}'],
-          ]
-        : const <List<String>>[];
-
-    final runState = EditorialTokens.asMap(_dagBoard['runState']);
-    final activeTaskId = '${runState['activeTaskId'] ?? ''}';
-    final activeTask = activeTaskId.isEmpty
-        ? null
-        : allTasks.cast<Map<String, dynamic>?>().firstWhere((t) => '${t?['id'] ?? ''}' == activeTaskId, orElse: () => null);
-
-    final bots = EditorialTokens.asListOfMaps(_company['botBoard']);
-    final pnl7d = EditorialTokens.asMap(_company['pnl7d']);
-    final drift = EditorialTokens.asMap(_company['drift']);
-    final campaigns = EditorialTokens.asListOfMaps(_company['campaigns']);
-    final importantDays = EditorialTokens.asListOfMaps(_selfOs['importantDays']);
-    final brickMap = EditorialTokens.asMap(_jitStatus['brick']);
-    final rewardPool = EditorialTokens.asMap(_jitStatus['rewardPool']);
-    final brickOn = brickMap['invincibleBrick'] == true;
-    final balMin = EditorialTokens.asInt(rewardPool['balanceMinutes']);
-    final todayYmd = '${_dagBoard['today'] ?? DateTime.now().toIso8601String().substring(0, 10)}';
-
-    return Theme(
-      data: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: EditorialTokens.bg,
-        colorScheme: const ColorScheme.dark(
-          primary: EditorialTokens.gold,
-          secondary: EditorialTokens.emerald,
-          surface: EditorialTokens.surface,
-        ),
-      ),
-      child: Scaffold(
-        backgroundColor: EditorialTokens.bg,
-        appBar: AppBar(
-          backgroundColor: EditorialTokens.bg,
-          foregroundColor: EditorialTokens.ink,
-          title: const Text('公司调度台 · 依赖轨道', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
-          actions: [
-            IconButton(
-              tooltip: 'SELF OS 个人内阁与拆弹',
-              onPressed: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel).then((_) => _refresh())),
-              icon: const Icon(Icons.dashboard_customize_outlined, color: EditorialTokens.gold),
+  Widget _buildEnergyRitualCard(ThemeData theme, DshColors colors, {required bool isEveningSealTime}) {
+    return GlassSurface(
+      key: const ValueKey('strategy-energy-card'),
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusLg,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(AppIcons.today, size: 18, color: colors.info),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '10 秒精力定调（按精力套算今日保底）',
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
             ),
-            IconButton(
-              tooltip: '原版《万世铭》档案馆',
-              onPressed: () => unawaited(WanshimingPage.open(context, channel: _channel)),
-              icon: const Icon(Icons.auto_awesome_outlined, color: EditorialTokens.inkMuted),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                CapsuleChoiceChip(
+                  key: const ValueKey('energy-preset-60'),
+                  icon: AppIcons.running,
+                  label: '满血 60m',
+                  selected: false,
+                  onSelected: () => unawaited(_applyEnergyPreset(minutes: 60, label: '满血')),
+                ),
+                CapsuleChoiceChip(
+                  key: const ValueKey('energy-preset-30'),
+                  icon: AppIcons.verified,
+                  label: '轻保底 30m',
+                  selected: false,
+                  onSelected: () => unawaited(_applyEnergyPreset(minutes: 30, label: '轻保底')),
+                ),
+                CapsuleChoiceChip(
+                  key: const ValueKey('energy-preset-15'),
+                  icon: AppIcons.tip,
+                  label: '恢复日 15m',
+                  selected: false,
+                  onSelected: () => unawaited(_applyEnergyPreset(minutes: 15, label: '恢复日')),
+                ),
+              ],
             ),
-            IconButton(
-              tooltip: '刷新',
-              onPressed: () => unawaited(_refresh()),
-              icon: const Icon(Icons.refresh_rounded),
+            const SizedBox(height: 10),
+            Container(
+              key: const ValueKey('strategy-evening-seal'),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: isEveningSealTime
+                    ? colors.warningContainer.withValues(alpha: 0.65)
+                    : theme.colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    AppIcons.scheduled,
+                    size: 17,
+                    color: isEveningSealTime ? colors.warning : colors.textTertiary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isEveningSealTime
+                          ? '晚间 21:00 后 · 一键封印明日首局目标（23:00 前不打折）'
+                          : '明日目标预封印（23:00 前封不打折）',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: isEveningSealTime ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: const ValueKey('strategy-seal-tomorrow-btn'),
+                    onPressed: _busy ? null : () => unawaited(_sealTomorrowQuick()),
+                    child: const Text('一键封明日'),
+                  ),
+                  TextButton(
+                    onPressed: () => unawaited(SealPage.open(context, channel: _channel)),
+                    child: const Text('细调'),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator(color: EditorialTokens.gold))
-            : Column(
-                children: [
-                  Expanded(
-                    child: RefreshIndicator(
-                      onRefresh: _refresh,
-                      child: ListView(
-                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 90),
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> _resolveScheduleSlots(
+    Map<String, dynamic> overview,
+    List<Map<String, dynamic>> todayTasks,
+  ) {
+    final now = DateTime.now();
+    final nowMin = now.hour * 60 + now.minute;
+    final baseSlots = _asListOfMaps(overview['scheduleSlots']);
+    final merged = <Map<String, dynamic>>[...baseSlots];
+
+    if (merged.isEmpty) {
+      final todayStr = '${_seals?['today'] ?? ''}';
+      final sealItems = _asListOfMaps(_seals?['items']);
+      final todays = sealItems.where((x) => todayStr.isEmpty || x['day'] == todayStr).toList();
+      for (final s in todays) {
+        final start = _asInt(s['startMinute'], -1);
+        final due = _asInt(s['dueMinute'], 18 * 60);
+        final status = '${s['status'] ?? 'open'}';
+        final isCur =
+            status == 'open' && ((start >= 0 && nowMin >= start && nowMin < due) || (start < 0 && nowMin < due));
+        merged.add({
+          'id': s['id'],
+          'title': s['title'],
+          'kind': s['kind'] ?? 'quiz',
+          'startMinute': start,
+          'dueMinute': due,
+          'startHm': start >= 0 ? sealHm(start) : '',
+          'dueHm': sealHm(due),
+          'stretch': s['stretch'] ?? 1,
+          'floor': s['floor'] ?? 1,
+          'progress': s['actual'] ?? 0,
+          'status': status,
+          'isCurrentSlot': isCur,
+          'sourceKind': 'seal',
+        });
+      }
+    }
+
+    // Also merge any today task that carries an explicit time block (`startMinute` or `minute`).
+    final seenTitles = {for (final x in merged) '${x['title'] ?? ''}'};
+    for (final t in todayTasks) {
+      final startRaw = t['startMinute'] ?? t['minute'];
+      if (startRaw is! num) continue;
+      final title = '${t['title'] ?? t['protocolId'] ?? ''}'.trim();
+      if (title.isEmpty || seenTitles.contains(title)) continue;
+      final start = startRaw.round().clamp(0, 1438);
+      final dur = _asInt(t['minutes'] ?? t['budget'], 45).clamp(10, 240);
+      final due = _asInt(t['dueMinute'], (start + dur).clamp(start + 1, 1439));
+      merged.add({
+        'id': t['id'] ?? 'task-$start',
+        'title': title,
+        'kind': 'bout_minutes',
+        'startMinute': start,
+        'dueMinute': due,
+        'startHm': sealHm(start),
+        'dueHm': sealHm(due),
+        'stretch': dur,
+        'floor': (dur / 2).round().clamp(10, dur),
+        'progress': 0,
+        'status': 'open',
+        'isCurrentSlot': nowMin >= start && nowMin < due,
+        'sourceKind': 'task',
+        'minutes': dur,
+        'protocolId': t['protocolId'] ?? 'execute',
+      });
+    }
+
+    merged.sort((a, b) => _asInt(a['startMinute'], _asInt(a['dueMinute'], 1440))
+        .compareTo(_asInt(b['startMinute'], _asInt(b['dueMinute'], 1440))));
+    return merged;
+  }
+
+  Widget _buildScheduleTimelineCard(
+    ThemeData theme,
+    DshColors colors,
+    List<Map<String, dynamic>> slots,
+  ) {
+    final scheme = theme.colorScheme;
+    return ListPageCard(
+      key: const ValueKey('strategy-schedule-card'),
+      title: '今日时间段计划 & 验收点时间轴',
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      children: slots.isEmpty
+          ? [
+              ListPageRow(
+                icon: AppIcons.time,
+                title: '今日暂无时间段验收点',
+                subtitle: '可使用上方 10 秒精力定调一键落盘，或前往验收点时间轴添加',
+                subtitleMaxLines: 2,
+                chevron: true,
+                onTap: () => unawaited(SealPage.open(context, channel: _channel)),
+              ),
+            ]
+          : [
+              for (final slot in slots)
+                () {
+                  final isCurrent = slot['isCurrentSlot'] == true;
+                  final status = '${slot['status'] ?? 'open'}';
+                  final passed = status == 'floor' || status == 'stretch' || status == 'waived';
+                  final startHm = '${slot['startHm'] ?? ''}';
+                  final dueHm = '${slot['dueHm'] ?? ''}';
+                  final span = startHm.isNotEmpty && dueHm.isNotEmpty
+                      ? '$startHm–$dueHm'
+                      : (dueHm.isNotEmpty ? '$dueHm 前' : '今日');
+                  final progress = _asInt(slot['progress']);
+                  final stretch = _asInt(slot['stretch'], 1);
+                  final floor = _asInt(slot['floor'], 1);
+
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Container(
+                      key: ValueKey('schedule-slot-${slot['id']}'),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isCurrent
+                            ? scheme.primaryContainer.withValues(alpha: 0.45)
+                            : theme.colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(14),
+                        border: isCurrent ? Border.all(color: scheme.primary.withValues(alpha: 0.5)) : null,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // 顶部 JIT 变砖锁 + 双池余额 + 快捷入口
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: EditorialTokens.cardDeco(highlighted: brickOn),
-                            child: Column(
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      brickOn ? Icons.shield_rounded : Icons.shield_outlined,
-                                      color: brickOn ? EditorialTokens.gold : EditorialTokens.inkMuted,
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        brickOn ? '近变砖底态守护中（仅留 5 生存通道）' : '默认近变砖底态未开启',
-                                        style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5, fontWeight: FontWeight.w700),
-                                      ),
-                                    ),
-                                    Switch.adaptive(
-                                      value: brickOn,
-                                      activeTrackColor: EditorialTokens.gold,
-                                      onChanged: _busy ? null : (v) => unawaited(_toggleBrick(v)),
-                                    ),
-                                  ],
+                          Row(
+                            children: [
+                              Icon(
+                                passed
+                                    ? AppIcons.success
+                                    : (isCurrent ? AppIcons.running : AppIcons.scheduled),
+                                size: 17,
+                                color: passed ? colors.success : (isCurrent ? scheme.primary : colors.textTertiary),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '${slot['title'] ?? '验收点'}',
+                                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                                 ),
-                                const Divider(color: EditorialTokens.hairline, height: 12),
-                                Row(
-                                  children: [
-                                    Text('奖励池：$balMin m', style: const TextStyle(color: EditorialTokens.goldBright, fontSize: 13, fontWeight: FontWeight.w800)),
-                                    const SizedBox(width: 8),
-                                    OutlinedButton(
-                                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), minimumSize: const Size(0, 28)),
-                                      onPressed: balMin <= 0 || _busy ? null : () => unawaited(_redeemReward()),
-                                      child: const Text('兑换 15m', style: TextStyle(fontSize: 11.5)),
-                                    ),
-                                    const Spacer(),
-                                    SegmentedButton<String>(
-                                      showSelectedIcon: false,
-                                      style: SegmentedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                                        visualDensity: VisualDensity.compact,
-                                        textStyle: const TextStyle(fontSize: 10.5),
-                                      ),
-                                      segments: const [
-                                        ButtonSegment(value: 'rescue3m', label: Text('残血3m')),
-                                        ButtonSegment(value: 'normal', label: Text('常规')),
-                                        ButtonSegment(value: 'full', label: Text('满电')),
-                                      ],
-                                      selected: {_energyGear},
-                                      onSelectionChanged: (s) => unawaited(_setEnergyGear(s.first)),
-                                    ),
-                                  ],
+                              ),
+                              if (isCurrent)
+                                const StatusChip(tone: StatusTone.busy, label: '此刻进行中')
+                              else
+                                StatusChip(
+                                  tone: passed
+                                      ? StatusTone.ok
+                                      : (status == 'below' ? StatusTone.error : StatusTone.idle),
+                                  label: switch (status) {
+                                    'stretch' => '过拉伸',
+                                    'floor' => '过保底',
+                                    'waived' => '已豁免',
+                                    'below' => '逾期锁着',
+                                    _ => '待推进',
+                                  },
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '$span · 进度 $progress/$stretch · 保底 $floor',
+                            style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary)),
+                          ),
+                          if (!passed) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    shape: AppShape.card,
+                                  ),
+                                  onPressed: _busy ? null : () => unawaited(_checkScheduleSlot(slot)),
+                                  child: const Text('去提交验收'),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton.tonal(
+                                  style: FilledButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    shape: AppShape.card,
+                                  ),
+                                  onPressed: _busy ? null : () => unawaited(_openScheduleSlot(slot)),
+                                  child: const Text('开局'),
                                 ),
                               ],
                             ),
-                          ),
-                          const SizedBox(height: 10),
-                          if (_enabled('bot_board') && bots.isNotEmpty) ...[
-                            BotBoardStrip(
-                              bots: bots,
-                              onTapBot: (b) {
-                                if ('${b['id']}' == 'life-risk-desk') {
-                                  unawaited(SelfOsCabinetPage.open(context, channel: _channel, initialTab: 1));
-                                } else {
-                                  unawaited(_openBoardroomModal());
-                                }
-                              },
-                            ),
-                            const SizedBox(height: 10),
-                          ],
-                          if (_enabled('cfo_pnl') && pnl7d.isNotEmpty) ...[
-                            CfoTimePnlBar(pnl7d: pnl7d, drift: drift),
-                            const SizedBox(height: 10),
-                          ],
-                          if (campaigns.isNotEmpty) ...[
-                            HillChartCard(campaigns: campaigns),
-                            const SizedBox(height: 10),
-                          ],
-                          if (_enabled('important_days') && importantDays.isNotEmpty) ...[
-                            SizedBox(
-                              height: 32,
-                              child: ListView(
-                                scrollDirection: Axis.horizontal,
-                                children: [
-                                  for (final d in importantDays)
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 6),
-                                      child: EditorialTokens.pillBadge('📅 ${d['title']} · ${d['date']}', color: EditorialTokens.sky),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                          ],
-                          // 轨道头部操作与文件夹筛选
-                          Row(
-                            children: [
-                              const Text('NextTodo 地铁依赖轨道', style: TextStyle(color: EditorialTokens.ink, fontSize: 15, fontWeight: FontWeight.w800)),
-                              const Spacer(),
-                              TextButton.icon(
-                                onPressed: () => unawaited(_openImportPlaybookDialog()),
-                                icon: const Icon(Icons.playlist_add, size: 17, color: EditorialTokens.gold),
-                                label: const Text('导入剧本', style: TextStyle(color: EditorialTokens.gold, fontSize: 12)),
-                              ),
-                              TextButton.icon(
-                                onPressed: () => unawaited(_openBoardroomModal()),
-                                icon: const Icon(Icons.gavel_rounded, size: 16, color: EditorialTokens.inkMuted),
-                                label: const Text('董事会', style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12)),
-                              ),
-                            ],
-                          ),
-                          if (folders.isNotEmpty)
-                            SizedBox(
-                              height: 36,
-                              child: ListView(
-                                scrollDirection: Axis.horizontal,
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: ChoiceChip(
-                                      label: const Text('全部轨道', style: TextStyle(fontSize: 11.5)),
-                                      selected: _selectedFolderId.isEmpty,
-                                      onSelected: (_) => setState(() => _selectedFolderId = ''),
-                                    ),
-                                  ),
-                                  for (final f in folders)
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 6),
-                                      child: ChoiceChip(
-                                        label: Text('${f['name'] ?? ''}', style: const TextStyle(fontSize: 11.5)),
-                                        selected: _selectedFolderId == '${f['id']}',
-                                        onSelected: (_) => setState(() => _selectedFolderId = '${f['id']}'),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          const SizedBox(height: 8),
-                          DependencyRailList(
-                            tasks: filteredTasks,
-                            edges: rawEdges,
-                            activeTaskId: activeTaskId,
-                            todayYmd: todayYmd,
-                            onStartTap: (t) => unawaited(_openJitLaunchSheet(t)),
-                            onVerifyTap: (t) => unawaited(_openVerifySheet(t)),
-                            onDropTap: (t) async {
-                              await _channel.dagOp({'action': 'drop_task', 'taskId': '${t['id']}', 'dropped': true});
-                              await _refresh();
-                              _toast('已放弃「${t['title']}」（保留记录且不挡后续）');
-                            },
-                          ),
-                          const SizedBox(height: 16),
-                          // 兼容原三层长期目标档案入口（折叠保留，零丢失）
-                          InkWell(
-                            onTap: () => setState(() => _showLegacyHorizons = !_showLegacyHorizons),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                              decoration: EditorialTokens.cardDeco(),
-                              child: Row(
-                                children: [
-                                  const Text('传统长期/中期节点档案 (horizons)', style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12.5)),
-                                  const Spacer(),
-                                  Icon(_showLegacyHorizons ? Icons.expand_less : Icons.expand_more, color: EditorialTokens.inkMuted, size: 18),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (_showLegacyHorizons) ...[
-                            const SizedBox(height: 8),
-                            for (final h in [
-                              ...EditorialTokens.asListOfMaps(_horizons['long']),
-                              ...EditorialTokens.asListOfMaps(_horizons['medium']),
-                            ])
-                              ListTile(
-                                tileColor: EditorialTokens.surface,
-                                title: Text('${h['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 13)),
-                                subtitle: Text('${h['doneSteps'] ?? 0}/${h['targetSteps'] ?? 5} · ${h['due'] ?? ''}', style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 11.5)),
-                                trailing: const Icon(Icons.chevron_right, color: EditorialTokens.inkMuted),
-                                onTap: () => unawaited(HorizonDossierPage.open(context, horizonId: '${h['id']}', channel: _channel)),
-                              ),
                           ],
                         ],
                       ),
                     ),
+                  );
+                }(),
+            ],
+    );
+  }
+
+  Widget _buildTodayMappingSection(ThemeData theme, DshColors colors, List<Map<String, dynamic>> tasks) {
+    return ListPageCard(
+      title: '今日作战队列（映射自统一计划队列）',
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _todayCtrl,
+                  decoration: const InputDecoration(
+                    hintText: '直接追加一条今日作战任务（45m）',
+                    border: OutlineInputBorder(),
+                    isDense: true,
                   ),
-                  ShushiRunDock(
-                    activeTask: activeTask,
-                    runState: runState,
-                    onThrowInspiration: () {
-                      if (activeTask != null) unawaited(_throwInspirationQuick('${activeTask['id']}'));
-                    },
-                    onStopTap: () async {
-                      await _channel.dagOp({'action': 'stop_run'});
-                      await _refresh();
-                      _toast('已暂停单轨并立即收回白名单回砖态');
-                    },
-                    onVerifyTap: () {
-                      if (activeTask != null) unawaited(_openVerifySheet(activeTask));
-                    },
-                  ),
-                ],
+                  onSubmitted: (_) => unawaited(_addTodayTask()),
+                ),
               ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                onPressed: _busy ? null : () => unawaited(_addTodayTask()),
+                child: const Text('加入'),
+              ),
+            ],
+          ),
+        ),
+        if (tasks.isEmpty)
+          const ListPageRow(
+            icon: AppIcons.queued,
+            title: '今日作战队列空着',
+            subtitle: '可从中期战役点击「⚡ 拆一局推入今日」，或在此直接追加任务',
+            subtitleMaxLines: 2,
+          )
+        else
+          for (final t in tasks)
+            ListPageRow(
+              icon: AppIcons.running,
+              iconColor: theme.colorScheme.primary,
+              title: '${t['title'] ?? t['protocolId'] ?? '待开干'}',
+              subtitle:
+                  '${_asInt(t['minutes'] ?? t['budget'], 45)} 分钟 · ${t['parentHorizonId'] != null ? '来自战役映射' : (t['source'] ?? '今日队列')}',
+              trailing: FilledButton.tonal(
+                onPressed: _busy ? null : () => unawaited(_launchTodayTask(t)),
+                child: const Text('开干'),
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _buildTodayAlignmentCard(
+    ThemeData theme,
+    DshColors colors,
+    List<Map<String, dynamic>> longList,
+    List<Map<String, dynamic>> medList,
+  ) {
+    final activeLong = longList.where((x) => x['status'] != 'archived').take(2).toList();
+    final activeMed = medList.where((x) => x['status'] != 'archived').take(2).toList();
+    return ListPageCard(
+      key: const ValueKey('strategy-alignment-card'),
+      title: '主线对齐 · 北极星与战役（不偏航）',
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      children: [
+        for (final item in activeLong)
+          ListPageRow(
+            icon: AppIcons.planMode,
+            iconColor: theme.colorScheme.primary,
+            title: '${item['title'] ?? ''}',
+            subtitle: '长期北极星 · ${item['doneSteps'] ?? 0}/${item['targetSteps'] ?? 10} 阶',
+            onTap: () => setState(() => _tab = 0),
+          ),
+        for (final item in activeMed)
+          ListPageRow(
+            icon: AppIcons.goal,
+            iconColor: colors.info,
+            title: '${item['title'] ?? ''}',
+            subtitle: '中期战役 · ${item['doneSteps'] ?? 0}/${item['targetSteps'] ?? 5} 阶',
+            trailing: FilledButton.tonal(
+              onPressed: _busy ? null : () => unawaited(_pushToToday(item)),
+              child: const Text('⚡ 拆一局推入今日'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildInboxCollapseCard(ThemeData theme, DshColors colors) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListPageCard(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            ListPageRow(
+              key: const ValueKey('strategy-inbox-toggle'),
+              icon: AppIcons.write,
+              iconColor: colors.info,
+              title: '四部门速记收件箱摘要',
+              subtitle: _inboxExpanded ? '点击收起速记收件箱' : '点击展开：随手记下卡壳 / 灵感，打包交 Gemini',
+              trailing: Icon(_inboxExpanded ? AppIcons.collapse : AppIcons.expand, size: 18, color: colors.textTertiary),
+              onTap: () => setState(() => _inboxExpanded = !_inboxExpanded),
+            ),
+          ],
+        ),
+        if (_inboxExpanded)
+          InboxCaptureCard(
+            key: const ValueKey('strategy-inbox-slot'),
+            channel: _channel,
+            refreshTick: _refreshTick,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildGeminiStrategyCard(ThemeData theme, DshColors colors) {
+    return GlassSurface(
+      key: const ValueKey('strategy-gemini-card'),
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusLg,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(AppIcons.askAi, size: 18, color: colors.info),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Gemini 战略联调（汇总三层 + 收件箱上下文）',
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '自动汇总长期北极星、中期战役、今日时间轴与收件箱脉络，一键复制或拉起 Gemini 共脑排计划、剖析卡点。',
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('strategy-gemini-copy'),
+                  style: OutlinedButton.styleFrom(shape: AppShape.card),
+                  onPressed: () => unawaited(_copyStrategyBrief()),
+                  icon: const Icon(AppIcons.copy, size: 16),
+                  label: const Text('复制简报'),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const ValueKey('strategy-gemini-launch'),
+                    style: FilledButton.styleFrom(shape: AppShape.card),
+                    onPressed: _busy
+                        ? null
+                        : () => unawaited(_launchGeminiStrategy(topic: '三层战略排计划与析卡点')),
+                    icon: const Icon(AppIcons.running, size: 16),
+                    label: const Text('⚡ 唤起 Gemini 共脑'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
