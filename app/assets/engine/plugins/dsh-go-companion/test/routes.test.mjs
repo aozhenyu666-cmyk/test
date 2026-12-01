@@ -76,6 +76,7 @@ function seed(home) {
   const cfgDir = join(home, 'companion')
   mkdirSync(cfgDir, { recursive: true })
   writeFileSync(join(cfgDir, 'config.json'), JSON.stringify({ sessionId: 'session-abc', quietStart: 12, quietEnd: 12, minGapMs: 0, dual: false, proactiveTools: false }))
+  writeFileSync(join(cfgDir, 'v6-state.json'), JSON.stringify({ v: 1, framework: { dailySilentExamEnabled: false } }))
 }
 
 test('路由：request → status → 回执账本', async () => {

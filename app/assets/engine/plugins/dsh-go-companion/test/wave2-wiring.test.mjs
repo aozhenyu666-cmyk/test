@@ -100,6 +100,10 @@ async function withHome(fn, cfg = {}, hostOpts = {}) {
       quietEnd: 12,
       ...cfg,
     }))
+    writeFileSync(join(home, 'companion', 'v6-state.json'), JSON.stringify({
+      v: 1,
+      framework: { dailySilentExamEnabled: false },
+    }))
     const sis = agentOf(SIS)
     const big = agentOf(BIG)
     const h = host({ [SIS]: sis, [BIG]: big }, hostOpts)

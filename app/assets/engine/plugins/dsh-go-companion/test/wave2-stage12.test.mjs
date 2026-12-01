@@ -95,6 +95,10 @@ async function withHome(fn, cfg = {}) {
       quietEnd: 12,
       ...cfg,
     }))
+    writeFileSync(join(home, 'companion', 'v6-state.json'), JSON.stringify({
+      v: 1,
+      framework: { dailySilentExamEnabled: false },
+    }))
     const h = host({ [SIS]: agentOf(SIS), [BIG]: agentOf(BIG) })
     const get = (path) => call(h(), 'GET', path).then((r) => r.body)
     const post = (path, body) => call(h(), 'POST', path, body).then((r) => r.body)

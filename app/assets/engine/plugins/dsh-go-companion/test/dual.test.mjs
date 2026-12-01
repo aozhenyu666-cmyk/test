@@ -67,6 +67,8 @@ async function withHome(fn) {
   const home = mkdtempSync(join(tmpdir(), 'companion-dual-'))
   const old = process.env.DSH_HOME
   process.env.DSH_HOME = home
+  mkdirSync(join(home, 'companion'), { recursive: true })
+  writeFileSync(join(home, 'companion', 'v6-state.json'), JSON.stringify({ v: 1, framework: { dailySilentExamEnabled: false } }))
   try { return await fn(home) } finally {
     if (old === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = old

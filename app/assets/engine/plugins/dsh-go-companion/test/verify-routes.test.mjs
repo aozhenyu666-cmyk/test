@@ -69,6 +69,7 @@ async function withHome(fn, extra = {}) {
   try {
     mkdirSync(join(home, 'companion'), { recursive: true })
     writeFileSync(join(home, 'companion', 'config.json'), JSON.stringify({ sessionId: SIS, strategistSessionId: BIG, timeZone: TZ, lockTimeZone: false, quietStart: 12, quietEnd: 12, ...extra }))
+    writeFileSync(join(home, 'companion', 'v6-state.json'), JSON.stringify({ v: 1, framework: { dailySilentExamEnabled: false } }))
     const h = host({ [SIS]: agentOf(SIS), [BIG]: agentOf(BIG) })
     const seals = (body) => call(h(), 'POST', '/seals', body).then((r) => r.body)
     return await fn({ home, seals, h })

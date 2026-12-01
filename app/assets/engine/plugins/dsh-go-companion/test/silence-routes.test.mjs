@@ -68,6 +68,10 @@ function seed(home, config = {}) {
     join(cfgDir, 'config.json'),
     JSON.stringify({ sessionId: 'session-abc', quietStart: 12, quietEnd: 12, minGapMs: 0, ...config }),
   )
+  writeFileSync(
+    join(cfgDir, 'v6-state.json'),
+    JSON.stringify({ v: 1, framework: { dailySilentExamEnabled: false } }),
+  )
   const db = new DatabaseSync(join(memDir, 'fish-memory.sqlite'))
   db.exec('CREATE TABLE topics (id TEXT PRIMARY KEY, scope TEXT, title TEXT, detail TEXT, status TEXT, priority INTEGER, opened_at INTEGER, updated_at INTEGER, last_touch_at INTEGER, next_ask_at INTEGER, attempts INTEGER, due_at INTEGER, closed_at INTEGER, reason TEXT)')
   db.exec('CREATE TABLE facts (id TEXT PRIMARY KEY, scope TEXT, text TEXT, importance INTEGER, pinned INTEGER, updated_at INTEGER, status TEXT)')

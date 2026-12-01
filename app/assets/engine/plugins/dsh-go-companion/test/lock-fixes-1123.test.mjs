@@ -41,6 +41,7 @@ async function withHome(fn) {
   try {
     mkdirSync(join(home, 'companion'), { recursive: true })
     writeFileSync(join(home, 'companion', 'config.json'), JSON.stringify({ sessionId: 'sis', timeZone: TZ, quietStart: 12, quietEnd: 12, lockShadow: false, verifyMode: { enabled: false }, wall: { meals: [] } }))
+    writeFileSync(join(home, 'companion', 'v6-state.json'), JSON.stringify({ v: 1, framework: { dailySilentExamEnabled: false } }))
     return await fn(home)
   } finally {
     if (old === undefined) delete process.env.DSH_HOME

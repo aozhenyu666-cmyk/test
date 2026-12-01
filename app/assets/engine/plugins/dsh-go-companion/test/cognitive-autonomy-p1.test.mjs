@@ -168,6 +168,9 @@ test('M1.3: withdrawal 状态机与 /plan 冷却抑制及目标 App / 实操解�
       patrolHours: [],
       apps: [{ pkg: 'md.obsidian', label: 'Obsidian', role: 'work' }],
     }))
+    writeFileSync(join(home, 'companion', 'v6-state.json'), JSON.stringify({
+      v: 1, framework: { dailySilentExamEnabled: false },
+    }))
     writeFileSync(join(home, 'companion', 'withdrawal.json'), JSON.stringify({
       v: 1, streak: 2, personaCooldownUntil: Date.now() + 30 * 60_000, triggeredAt: Date.now(),
     }))
@@ -205,6 +208,9 @@ test('M1.4 & SYS-002: <strategist_audit> 剥离、审计日志提取、反顺从
     mkdirSync(join(home, 'companion'), { recursive: true })
     writeFileSync(join(home, 'companion', 'config.json'), JSON.stringify({
       sessionId: 'session-sis', strategistSessionId: 'session-big', quietStart: 12, quietEnd: 12,
+    }))
+    writeFileSync(join(home, 'companion', 'v6-state.json'), JSON.stringify({
+      v: 1, framework: { dailySilentExamEnabled: false },
     }))
     const sis = agentOf('session-sis')
     const big = agentOf('session-big')
