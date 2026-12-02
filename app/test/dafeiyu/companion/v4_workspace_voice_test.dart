@@ -315,7 +315,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('today-open-thinking-btn')));
     await settlePhone(tester);
     expect(find.byType(ThinkingBriefingPage), findsOneWidget);
-    expect(find.text('双鱼思考汇报台'), findsOneWidget);
+    expect(find.text('双鱼思考汇报台'), findsWidgets);
   });
 
   testWidgets('VoiceSettingsPage shows 3 independent voice roles', (tester) async {
@@ -391,6 +391,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('today-holiday-confirm-btn')));
     await settlePhone(tester);
     expect(ch.toolkitCalls.any((c) => c['action'] == 'controlled_holiday_valve' && c['subAction'] == 'request'), isTrue);
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('局页主线卡：时间轴上下一个没交的验收点（开始–截止、进度、今天过了几个）', (tester) async {

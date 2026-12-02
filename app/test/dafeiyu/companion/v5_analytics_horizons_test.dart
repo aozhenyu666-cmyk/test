@@ -435,10 +435,14 @@ void main() {
     await pumpPhone(tester, BoutsWorkspacePage(asTab: true, channel: ch, loopChannel: _FakeV5LoopChannel()));
     await settlePhone(tester);
 
-    // 两个入口改成原生的行：主线卡底部「三层战略主线」，使用情况卡底部「查看完整使用情况」。
-    expect(find.text('全部计划'), findsOneWidget);
+    // 两个入口已收敛进「治理与档案」Tab：主线卡底部「全部计划」，使用情况卡底部「查看完整使用情况」。
+    await tester.tap(find.text('治理与档案'));
+    await settlePhone(tester);
+    await tester.scrollUntilVisible(find.text('查看完整使用情况'), 300, scrollable: find.byType(Scrollable).first);
     expect(find.text('查看完整使用情况'), findsOneWidget);
     expect(find.text('● Gemini 沟通 28m'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('全部计划'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('全部计划'), findsOneWidget);
 
     await pumpPhone(tester, PlanModalityPage(channel: ch, loopChannel: _FakeV5LoopChannel()));
     await settlePhone(tester);

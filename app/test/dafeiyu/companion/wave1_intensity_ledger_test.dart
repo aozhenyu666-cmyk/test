@@ -189,10 +189,13 @@ void main() {
   testWidgets('timeLedger renders identical remaining allowance across Hub, BoutsWorkspace and UsageAnalytics', (tester) async {
     final ch = _FakeWave1Channel();
 
-    // 中枢改成纯设置页：今日使用情况只在局页（每项只出现一次）。
-    // 局页：时间账并进了「今日使用情况」一张卡（娱乐剩余 / 挣来池 / 游戏剩余），数字必须和另外两页一致。
+    // 局页收敛后，「今日使用情况」已收进「治理与档案」Tab，数字必须与另两页一致。
     await pumpPhone(tester, BoutsWorkspacePage(asTab: true, channel: ch, loopChannel: _FakeWave1LoopChannel()));
     await settlePhone(tester);
+    await tester.tap(find.text('治理与档案'));
+    await settlePhone(tester);
+    await tester.scrollUntilVisible(find.text('今日使用情况'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('60m'));
     expect(find.text('今日使用情况'), findsOneWidget);
     expect(find.text('102m'), findsOneWidget);
     expect(find.text('+35m'), findsOneWidget);

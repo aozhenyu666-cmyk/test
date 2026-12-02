@@ -651,11 +651,15 @@ class _ProactivePageState extends State<ProactivePage> with WidgetsBindingObserv
             ListPageRow(
               icon: AppIcons.chat,
               title: '小鱼·鱼丸专属对话（${_sessions.companionSessionName}）',
-              subtitle: _sessions.sessionId == null
-                  ? '尚未绑定专属对话；点此选择已有对话，或点击下方一键重建'
-                  : '已隔离绑定 · ${_shortSessionTag(_sessions.sessionId)} · 只有在此对话才注入鱼丸人设',
+              subtitle: !_sessions.ready
+                  ? '读不到会话列表（${_sessions.error}）'
+                  : (_sessions.sessionId == null
+                      ? '尚未绑定专属对话；点此选择已有对话，或点击下方一键重建'
+                      : '已隔离绑定 · ${_shortSessionTag(_sessions.sessionId)} · 只有在此对话才注入鱼丸人设'),
               subtitleMaxLines: 2,
-              value: _sessions.sessionId == null && _sessions.ready ? DafeiyuStrings.fromL10n(l10n).proactiveSessionNone : '已绑',
+              value: !_sessions.ready
+                  ? '未连上'
+                  : (_sessions.sessionId == null ? DafeiyuStrings.fromL10n(l10n).proactiveSessionNone : '已绑'),
               onTap: () => unawaited(_pickSession()),
             ),
             ListPageRow(

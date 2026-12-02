@@ -270,12 +270,12 @@ void main() {
 
       await tester.tap(find.textContaining('小鱼·鱼丸专属对话'));
       await settlePhone(tester);
-      expect(find.textContaining('session-a'), findsOneWidget);
-      expect(find.textContaining('session-b'), findsOneWidget);
+      expect(find.textContaining('未命名对话 (session-a)'), findsOneWidget);
+      expect(find.textContaining('未命名对话 (session-b)'), findsOneWidget);
       expect(find.textContaining('空闲，可以发'), findsOneWidget);
       expect(find.textContaining('正在忙'), findsOneWidget);
 
-      await tester.tap(find.textContaining('session-a'));
+      await tester.tap(find.textContaining('未命名对话 (session-a)'));
       await settlePhone(tester);
       expect(native.argsOf('agentSessionSet').last, {'sessionId': 'session-a'});
       expect(find.textContaining('已隔离绑定'), findsWidgets);

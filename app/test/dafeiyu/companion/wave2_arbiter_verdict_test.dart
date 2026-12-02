@@ -162,6 +162,10 @@ void main() {
 
     await pumpPhone(tester, BoutsWorkspacePage(asTab: true, channel: ch, loopChannel: _FakeWave2LoopChannel()));
     await settlePhone(tester);
+    await tester.tap(find.text('治理与档案'));
+    await settlePhone(tester);
+    await tester.scrollUntilVisible(find.text('硬日判：空转'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('投入分 39'));
     expect(find.text('硬日判：空转'), findsOneWidget);
     expect(find.text('投入分 39'), findsOneWidget);
 
