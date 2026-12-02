@@ -3,6 +3,10 @@ package io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive
 import android.content.Context
 import android.util.Log
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.ArbiterDecision
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.ArbiterPersistencePolicy
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.AtomicJsonFile
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.PersistedArbiterSnapshot
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.StrictAcceptanceLockState
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.intercept.InterceptRuntime
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.SessionFactsOf
 import java.io.File
@@ -119,8 +123,57 @@ object ArbiterShadow {
     private const val KEY_ENFORCE = "arbiter_enforce"
     @Volatile private var current: ArbiterDecision? = null
     @Volatile private var receivedAt: Long = 0L
+    @Volatile private var strictLock: StrictAcceptanceLockState = StrictAcceptanceLockState()
+    @Volatile private var restored: Boolean = false
+    @Volatile private var appCtx: Context? = null
     @Volatile private var enforceCache: Boolean? = null
+    private val persistLock = Any()
     private val lastLogged = HashMap<String, Long>()
+
+    private fun storeFile(ctx: Context): File = File(File(ctx.applicationContext.filesDir, "loop"), "arbiter_decision.json")
+
+    fun ensureRestored(ctx: Context) {
+        val c = ctx.applicationContext
+        if (appCtx == null) appCtx = c
+        if (restored) return
+        synchronized(persistLock) {
+            if (restored) return
+            restored = true
+            runCatching {
+                val f = storeFile(c)
+                if (f.isFile) {
+                    val snap = ArbiterPersistencePolicy.decode(f.readText(Charsets.UTF_8))
+                    if (current == null && snap.decision != null) {
+                        current = snap.decision
+                        receivedAt = snap.receivedAt
+                    }
+                    if (!strictLock.active && snap.strictLock.active) {
+                        strictLock = snap.strictLock
+                    }
+                }
+            }.onFailure { Log.w(TAG, "restore arbiter snapshot failed", it) }
+        }
+    }
+
+    private fun persistNow(ctx: Context? = appCtx) {
+        val c = ctx?.applicationContext ?: return
+        synchronized(persistLock) {
+            runCatching {
+                val f = storeFile(c)
+                f.parentFile?.mkdirs()
+                val text = ArbiterPersistencePolicy.encode(
+                    PersistedArbiterSnapshot(
+                        decision = current,
+                        receivedAt = receivedAt,
+                        strictLock = strictLock,
+                    ),
+                )
+                val tmp = File(f.parentFile, "${f.name}.tmp")
+                tmp.writeText(text, Charsets.UTF_8)
+                if (!tmp.renameTo(f)) f.writeText(text, Charsets.UTF_8)
+            }.onFailure { Log.w(TAG, "persist arbiter snapshot failed", it) }
+        }
+    }
 
     fun enforceEnabled(ctx: Context): Boolean {
         enforceCache?.let { return it }
@@ -142,26 +195,31 @@ object ArbiterShadow {
     }
 
     fun evaluateForEnforce(ctx: Context, pkg: String?): ArbiterEnforceOutcome? {
+        ensureRestored(ctx)
         if (!enforceEnabled(ctx)) return null
         val p = pkg?.trim().orEmpty()
-        val released = runCatching { ProactiveRuntime.hasUnifiedRelease() }.getOrDefault(false) ||
+        val now = System.currentTimeMillis()
+        val released = runCatching { ProactiveRuntime.hasUnifiedRelease(now) }.getOrDefault(false) ||
             runCatching { InterceptRuntime.isBoutBufferActive() }.getOrDefault(false)
-        return ArbiterEnforcePolicy.evaluateAt(
+        val (effective, fresh) = ArbiterPersistencePolicy.resolveEffectiveDecision(
+            PersistedArbiterSnapshot(current, receivedAt, strictLock),
+            now,
+        )
+        return ArbiterEnforcePolicy.evaluate(
             arbiterEnforce = true,
-            // 过期的裁决（引擎超过 10 分钟没给新的）不执法，退回旧路径。
-            decision = current,
-            receivedAt = receivedAt,
-            now = System.currentTimeMillis(),
+            decision = effective,
             pkg = p,
             neverLock = p.isNotEmpty() && LockSafety.neverLock(ctx, p),
-            disarmed = LockSafety.disarmed(ctx),
+            disarmed = LockSafety.disarmed(ctx, now),
             shadow = LockSafety.shadow(ctx),
             isSystem = p.isNotEmpty() && SessionFactsOf.isSystem(ctx, p),
             released = released,
+            decisionFresh = fresh,
         )
     }
 
     fun isNeedPass(ctx: Context, pkg: String?): Boolean {
+        ensureRestored(ctx)
         if (!enforceEnabled(ctx)) return false
         val p = pkg?.trim().orEmpty()
         if (p.isEmpty()) return false
@@ -169,9 +227,49 @@ object ArbiterShadow {
         return p in d.needPass
     }
 
-    fun update(raw: Any?) {
-        current = ArbiterDecision.fromWire(raw)
-        receivedAt = if (current != null) System.currentTimeMillis() else 0L
+    fun update(raw: Any?, ctx: Context? = null) {
+        if (ctx != null) ensureRestored(ctx)
+        val parsed = ArbiterDecision.fromWire(raw)
+        if (parsed != null) {
+            current = parsed
+            receivedAt = System.currentTimeMillis()
+        } else if (raw == null) {
+            current = null
+            receivedAt = 0L
+        }
+        persistNow(ctx)
+    }
+
+    fun setStrictAcceptanceLock(
+        ctx: Context,
+        taskTitle: String,
+        allowPackages: Set<String> = emptySet(),
+        until: Long = 0L,
+    ) {
+        ensureRestored(ctx)
+        val now = System.currentTimeMillis()
+        strictLock = StrictAcceptanceLockState(
+            active = true,
+            taskTitle = taskTitle.trim().take(160),
+            lockedAt = now,
+            until = until,
+            allowPackages = allowPackages.map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
+        )
+        persistNow(ctx)
+        Log.i(TAG, "strictAcceptanceLock armed: title=$taskTitle allow=${strictLock.allowPackages}")
+    }
+
+    fun clearStrictAcceptanceLock(ctx: Context? = appCtx) {
+        if (ctx != null) ensureRestored(ctx)
+        if (!strictLock.active) return
+        strictLock = StrictAcceptanceLockState()
+        persistNow(ctx)
+        Log.i(TAG, "strictAcceptanceLock cleared")
+    }
+
+    fun strictAcceptanceState(ctx: Context): StrictAcceptanceLockState {
+        ensureRestored(ctx)
+        return strictLock
     }
 
     /** 吊销「Live 在线免锁」瞬态缓存，防止切出后沿用旧免锁态滑进娱乐 App。 */
@@ -214,7 +312,10 @@ object ArbiterShadow {
     fun current(): ArbiterDecision? = current
 
     fun currentFresh(now: Long = System.currentTimeMillis()): ArbiterDecision? =
-        current?.takeIf { ArbiterDecision.isFresh(receivedAt, now) }
+        ArbiterPersistencePolicy.resolveEffectiveDecision(
+            PersistedArbiterSnapshot(current, receivedAt, strictLock),
+            now,
+        ).first
 
     /** 底座：永不锁那一层，加上系统自带的 App（宁可放过）。 */
     fun isBase(ctx: Context, pkg: String): Boolean =

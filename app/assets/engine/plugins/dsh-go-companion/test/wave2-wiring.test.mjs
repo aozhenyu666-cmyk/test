@@ -644,7 +644,7 @@ test('[locksOverview & recentActions & jsonl compaction] 全量 8 锁大盘、�
     assert.equal(ov.wallet.earnedBankCap, 60)
     assert.equal(ov.wallet.daytimeCapMin, 30)
     assert.equal(ov.wallet.eveningCapMin, 120)
-    assert.equal(ov.wallet.lockShadow, true, '红线：config.lockShadow 默认保持 true')
+    assert.equal(ov.wallet.lockShadow, false, '默认生产真锁：config.lockShadow 默认为 false')
 
     // scheduleSlots 按 startMinute 升序排列
     assert.equal(ov.scheduleSlots.length, 2)

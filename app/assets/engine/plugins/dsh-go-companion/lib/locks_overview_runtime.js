@@ -630,7 +630,7 @@ export function createLocksOverviewRuntime(deps) {
             untilHm: zoneHm(Number(sp.until), tz),
           }
         : null,
-      lockShadow: config.lockShadow !== false,
+      lockShadow: config.lockShadow === true,
     }
 
     const scheduleSlots = todaySeals.map((s) => {

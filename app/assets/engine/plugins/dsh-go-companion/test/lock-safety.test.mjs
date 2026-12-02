@@ -132,16 +132,19 @@ for (const [app, label] of [['com.bbk.launcher2', '桌面'], ['io.github.ccch1mn
   })
 }
 
-test('/plan：测试模式默认开着；live_locks 之后关，手动 /config 可以再开', async () => {
+test('/plan：生产真锁默认开启（shadow=false）；手动 /config 可开关测试模式', async () => {
   await withHome(async (home) => {
     seed(home, { mode: 'coach' })
     const host = makeHost({ agent: makeAgent() })
     const a = await call(host.handler, 'POST', '/dsh-go-companion/v1/plan', { v: 1, timeZone: 'Asia/Shanghai', phone: front('com.tencent.tmgp.sgame', '王者荣耀') })
-    assert.equal(a.body.shadow, true)
-    assert.equal(a.body.force.app, 'com.tencent.tmgp.sgame', '娱乐 App 照常给锁目标（测试模式只是手机不真锁）')
-    await call(host.handler, 'POST', '/dsh-go-companion/v1/config', { lockShadow: false })
+    assert.equal(a.body.shadow, false)
+    assert.equal(a.body.force.app, 'com.tencent.tmgp.sgame', '娱乐 App 照常给锁目标')
+    await call(host.handler, 'POST', '/dsh-go-companion/v1/config', { lockShadow: true })
     const b = await call(host.handler, 'POST', '/dsh-go-companion/v1/plan', { v: 1, timeZone: 'Asia/Shanghai', phone: front('com.tencent.tmgp.sgame', '王者荣耀') })
-    assert.equal(b.body.shadow, false)
+    assert.equal(b.body.shadow, true)
+    await call(host.handler, 'POST', '/dsh-go-companion/v1/config', { lockShadow: false })
+    const c = await call(host.handler, 'POST', '/dsh-go-companion/v1/plan', { v: 1, timeZone: 'Asia/Shanghai', phone: front('com.tencent.tmgp.sgame', '王者荣耀') })
+    assert.equal(c.body.shadow, false)
   })
 })
 

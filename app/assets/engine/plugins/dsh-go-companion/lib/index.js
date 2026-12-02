@@ -110,7 +110,7 @@ import { composeBoutProtocol, loadProtocol } from './protocol.js'
 import { createOfficial } from './boutrun.js'
 // 第八轮 P5：排一段专注之前的必答项。规则在 autobout.js，这里只接线。
 import { answerPrompt, missingAnswers } from './autobout.js'
-import { getDayPlan, listBeats, listBouts, listEscalations, listVerdicts, openBoutsDb, reapRunning, runningBout, saveDayPlan, startEscalation, upsertProtocol } from './bouts.js'
+import { endEscalation, getDayPlan, listBeats, listBouts, listEscalations, listVerdicts, openBoutsDb, reapRunning, runningBout, saveDayPlan, startEscalation, upsertProtocol } from './bouts.js'
 // 第八轮 P4 接线：一条回答 → 分类 → 记敷衍 → 判升级 → 落手机。全部在 ladder.js 里，
 // 这里只负责把状态读写、数据库、手机快照喂给它。
 import { ALL_LOCK, CELL, funStep, landing, rowOf, step as ladderStep } from './ladder.js'
@@ -356,9 +356,13 @@ export { drillToggle }
 export function apply(ctx) {
   let config = readConfig()
   // #18: 默认启用单一裁决器执法；仅当磁盘 config.json 显式写过布尔值 false 时保持影子模式
+  // 默认开启生产真锁（lockShadow = false）；仅当磁盘 config.json 显式写过布尔值 true 时进入测试模式
   const rawCfgInit = readState(configPath(), null)
   if (typeof rawCfgInit?.arbiterEnforce !== 'boolean') {
     config = { ...config, arbiterEnforce: true }
+  }
+  if (typeof rawCfgInit?.lockShadow !== 'boolean') {
+    config = { ...config, lockShadow: false }
   }
   compactJsonlFile(stateFile('ctx-budget.jsonl'), 512 * 1024, 300)
   compactJsonlFile(stateFile('seals.jsonl'), 512 * 1024, 300)
@@ -2857,7 +2861,10 @@ export function apply(ctx) {
       tasks: v.tasks, longTerm: v.longTerm,
     })
     // 过关了这条义务就消掉；没过得留着（超时会重新挂）。
-    if (v.satisfied) commit({ obligations: clearObligation(config.obligations, v.kind) })
+    if (v.satisfied) {
+      commit({ obligations: clearObligation(config.obligations, v.kind) })
+      closeActiveEscalation(`verdict:${v.kind || 'ok'}`, now)
+    }
     if (!v.satisfied) return { ok: true, text: '记下了：这轮不算过。锁还在，说清它什么时候解决。' }
     const patch = { followup: closeLock(config.followup, { now, by: 'verdict' }) }
     if (v.kind === 'morning' && v.tasks) {
@@ -8448,8 +8455,6 @@ export function apply(ctx) {
   const declaredApps = () => appsOf().filter((a) => a && a.role && a.role !== 'fun').map((a) => a.pkg)
 
   /** 记一次升级。写进 escalations 表——墙的「今日升级」读的就是这张表。 */
-  // shortcut: 只写开、不写关（bouts.js 的 endEscalation 目前没被调用），所以墙只看开始时间，
-  // 那一行不显示「几点结束」。什么时候该补：复盘要按「这一轮怎么结束的」分类统计的那天。
   function fileEscalation(verdict, now) {
     const row = rowOf(verdict)
     let db = null
@@ -8467,6 +8472,33 @@ export function apply(ctx) {
       } catch {
         // 关不掉不影响这一条
       }
+    }
+  }
+
+  /** 正式关闭当前挂起升级记录，形成 endEscalation 闭环。 */
+  function closeActiveEscalation(endedBy = 'resolved', now = Date.now()) {
+    const doc = loadLadderDoc()
+    const ids = []
+    if (doc.escalationId) ids.push(doc.escalationId)
+    let db = null
+    try {
+      db = openBoutsDb(memoryPath())
+      if (!ids.length) {
+        const open = listEscalations(db, { limit: 20 }).filter((x) => !x.endedAt)
+        for (const row of open) ids.push(row.id)
+      }
+      for (const id of ids) {
+        endEscalation(db, id, { endedBy, now, home: home() })
+      }
+      if (doc.escalationId || doc.cell || doc.planUntil > 0) {
+        saveLadderDoc({ ...doc, escalationId: '', cell: '', cellUntil: 0, planUntil: 0 })
+      }
+    } catch (error) {
+      console.error('[companion] 关闭升级失败：' + String((error && error.message) || error))
+    } finally {
+      try {
+        db?.close?.()
+      } catch {}
     }
   }
 
@@ -9354,7 +9386,7 @@ export function apply(ctx) {
       emergencyDisarmDailyCap: intInfo.emergencyDisarmDailyCap,
       intensityThresholds: intInfo.thresholds,
       refuseUntil: Number(config.refuseUntil) > Date.now() ? Number(config.refuseUntil) : 0,
-      lockShadow: config.lockShadow !== false,
+      lockShadow: config.lockShadow === true,
       arbiterEnforce: config.arbiterEnforce !== false,
       dayWorkWallEnabled: config.dayWorkWallEnabled !== false,
       sessionId: config.sessionId ?? null,
@@ -9512,7 +9544,7 @@ export function apply(ctx) {
     const emUsed = Number(pl?.emergency?.count) || 0
     const facts = {
       now, lastPlanAt,
-      lockShadow: config.lockShadow !== false,
+      lockShadow: config.lockShadow === true,
       hardCapped: Boolean(info?.hardInterventions?.capped),
       emergencyLeft: emCap ? Math.max(0, emCap - emUsed) : null,
       vault: safe(() => vaultKb(), '') || '',
@@ -15883,8 +15915,8 @@ export function apply(ctx) {
       ...(arbRes.candidates.length ? { speakPick: { picked: arbRes.picked?.reason || null, priority: arbRes.picked?.priority || null, candidates: arbRes.candidates, throttled: arbRes.throttled } } : {}),
       tide: { level: water.level, band: water.band, why: water.why },
       drive: driveRes ? { mode: driveRes.mode, why: driveRes.why, takeover: driveRes.takeover?.active ? { since: driveRes.takeover.since, reason: driveRes.takeover.reason } : null } : null,
-      // 测试模式：手机照常算锁，但只弹「这里本来会锁」的提示，不真锁。默认开，他自己关。
-      shadow: config.lockShadow !== false,
+      // 生产真锁模式默认开启（shadow=false），仅用户显式启用测试模式才只弹提示不真锁。
+      shadow: config.lockShadow === true,
       // 2026-11-19 永不锁只有一份：插件这份（自己 / 急事 / 系统 / 代理 + iQOO 相册文件选图分享相机），
       // 手机存下来、落锁前对照；手机本地的桌面 / DSH / 系统界面硬兜底照旧。
       neverLock: [...new Set([...SELF_PACKAGES, ...EMERGENCY_PACKAGES, ...SYSTEM_PACKAGES, ...PROXY_PACKAGES, ...RESIDENT_PACKAGES, ...BASE_EXTRA])],
@@ -16660,6 +16692,7 @@ export function apply(ctx) {
       if (passed) {
         const tz = zoneOr(config.timeZone)
         reliefPenaltyOnPass(now, tz)
+        closeActiveEscalation('bout:passed', now)
         // H6：验收通过更新 workStore 并自动回涨关联三层主线进度（horizon.doneSteps + 1）
         try {
           const wsCur = workStoreNow(now, tz).store

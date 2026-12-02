@@ -64,6 +64,7 @@ export const DEFAULTS = Object.freeze({
   proactiveTools: true,
   // 念出来（B5）：默认关。关着浮层照常，只是不出声——不联网的系统 TTS 也得他自己点头。
   voice: false,
+  lockShadow: false,
   arbiterEnforce: false,
   companionCard: '',
   strategistCard: '',

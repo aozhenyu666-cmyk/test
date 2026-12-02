@@ -142,10 +142,10 @@ object LockSafety {
 
     // ---------------------------------------------------------------- 测试模式（影子锁）
 
-    /** 默认开：这一版装上后锁只提示不落，他在伴侣中枢或对姐妹说「结束测试模式」才真锁。 */
+    /** 默认关：生产真锁模式默认生效，只有显式开启测试模式（且未受 Invincible 锁定）才切影子模式。 */
     fun shadow(ctx: Context): Boolean {
         shadowCache?.let { return it }
-        return runCatching { prefs(ctx).getBoolean(KEY_SHADOW, true) }.getOrDefault(true).also { shadowCache = it }
+        return runCatching { prefs(ctx).getBoolean(KEY_SHADOW, false) }.getOrDefault(false).also { shadowCache = it }
     }
 
     fun setShadow(ctx: Context, on: Boolean) {
