@@ -87,6 +87,10 @@ export function defaultToolkitState(now = Date.now()) {
       history: [],
       active: null, // { id, kind, startAt, untilAt, reason, day, weekKey }
     },
+    targetedPasses: {
+      history: [],
+      active: null, // { id, pkg, label, startAt, untilAt, minutes, reason, day }
+    },
     feynmanCards: [
       {
         id: 'fm-1',
@@ -134,11 +138,17 @@ export function cleanToolkitState(raw = {}, now = Date.now()) {
   const s = raw && typeof raw === 'object' ? raw : {}
   const hol = s.holidays && typeof s.holidays === 'object' ? s.holidays : {}
   const active = hol.active && typeof hol.active === 'object' && Number(hol.active.untilAt) > now ? hol.active : null
+  const tp = s.targetedPasses && typeof s.targetedPasses === 'object' ? s.targetedPasses : {}
+  const tpActive = tp.active && typeof tp.active === 'object' && Number(tp.active.untilAt) > now ? tp.active : null
   return {
     v: 1,
     holidays: {
       history: Array.isArray(hol.history) ? hol.history.slice(-60) : [],
       active,
+    },
+    targetedPasses: {
+      history: Array.isArray(tp.history) ? tp.history.slice(-60) : [],
+      active: tpActive,
     },
     feynmanCards: Array.isArray(s.feynmanCards) && s.feynmanCards.length ? s.feynmanCards.slice(0, 200) : def.feynmanCards,
     redflagChecks: Array.isArray(s.redflagChecks) ? s.redflagChecks.slice(-60) : [],
@@ -341,6 +351,91 @@ export function endControlledHoliday(toolkitState, { now = Date.now(), tz = 'Asi
     updatedAt: now,
   }, now)
   return { ok: true, ended: true, ...evaluateHolidayStatus(next, { now, tz }), state: next }
+}
+
+const APP_ALIAS_MAP = {
+  微信: { pkg: 'com.tencent.mm', label: '微信' },
+  wechat: { pkg: 'com.tencent.mm', label: '微信' },
+  支付宝: { pkg: 'com.eg.android.AlipayGphone', label: '支付宝' },
+  b站: { pkg: 'tv.danmaku.bili', label: '哔哩哔哩' },
+  bilibili: { pkg: 'tv.danmaku.bili', label: '哔哩哔哩' },
+  哔哩哔哩: { pkg: 'tv.danmaku.bili', label: '哔哩哔哩' },
+  知乎: { pkg: 'com.zhihu.android', label: '知乎' },
+  抖音: { pkg: 'com.ss.android.ugc.aweme', label: '抖音' },
+  小红书: { pkg: 'com.xingin.xhs', label: '小红书' },
+  微博: { pkg: 'com.sina.weibo', label: '微博' },
+  淘宝: { pkg: 'com.taobao.taobao', label: '淘宝' },
+  拼多多: { pkg: 'com.xunmeng.pinduoduo', label: '拼多多' },
+  美团: { pkg: 'com.sankuai.meituan', label: '美团' },
+  高德: { pkg: 'com.autonavi.minimap', label: '高德地图' },
+  高德地图: { pkg: 'com.autonavi.minimap', label: '高德地图' },
+  百度地图: { pkg: 'com.baidu.BaiduMap', label: '百度地图' },
+  百度网盘: { pkg: 'com.baidu.netdisk', label: '百度网盘' },
+  qq: { pkg: 'com.tencent.mobileqq', label: 'QQ' },
+  网易云: { pkg: 'com.netease.cloudmusic', label: '网易云音乐' },
+  obsidian: { pkg: 'md.obsidian', label: 'Obsidian' },
+  gemini: { pkg: 'com.google.android.apps.bard', label: 'Gemini' },
+}
+
+export function resolveAppPackageAlias(appInput, installedApps = []) {
+  const raw = clip(appInput, 120)
+  if (!raw) return null
+  const lower = raw.toLowerCase()
+  if (APP_ALIAS_MAP[lower]) return APP_ALIAS_MAP[lower]
+  for (const [k, v] of Object.entries(APP_ALIAS_MAP)) {
+    if (lower.includes(k)) return v
+  }
+  for (const row of Array.isArray(installedApps) ? installedApps : []) {
+    const pkg = clip(row?.pkg || row?.packageName, 120)
+    const label = clip(row?.label || row?.name, 80)
+    if (!pkg) continue
+    if (pkg.toLowerCase() === lower || (label && label.toLowerCase() === lower)) {
+      return { pkg, label: label || pkg }
+    }
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(raw)) {
+    return { pkg: raw, label: raw }
+  }
+  return null
+}
+
+/** 鲸澜专属：签发「单 App 定向限时通行证」（15–30 分钟，到期自动回锁） */
+export function requestTargetedPass(toolkitState, { app = '', label = '', minutes = 15, reason = '', installedApps = [], now = Date.now(), tz = 'Asia/Shanghai', dailyCap = 3 } = {}) {
+  const s = cleanToolkitState(toolkitState, now)
+  const cleanReason = clip(reason, 120)
+  if (cleanReason.replace(/\s+/g, '').length < 6) {
+    return { ok: false, error: '申请定向限时通行证须写明至少 6 字真实原因或产出承诺', state: s }
+  }
+  const today = dayString(now, tz)
+  const hist = s.targetedPasses?.history || []
+  const usedToday = hist.filter((x) => x.day === today).length
+  if (usedToday >= clampInt(dailyCap, 1, 6, 3)) {
+    return { ok: false, error: `今日鲸澜定向通行证已达 ${dailyCap} 次上限`, state: s }
+  }
+  const resolved = resolveAppPackageAlias(app, installedApps)
+  if (!resolved) {
+    return { ok: false, error: `无法识别目标应用「${clip(app, 40)}」，请给出中文名或完整包名`, state: s }
+  }
+  const clampedMin = clampInt(minutes, 15, 30, 15)
+  const entry = {
+    id: `tpass-${now.toString(36).slice(-5)}`,
+    pkg: resolved.pkg,
+    label: clip(label, 60) || resolved.label,
+    minutes: clampedMin,
+    startAt: now,
+    untilAt: now + clampedMin * 60_000,
+    reason: cleanReason,
+    day: today,
+  }
+  const next = cleanToolkitState({
+    ...s,
+    targetedPasses: {
+      active: entry,
+      history: [...hist, entry].slice(-60),
+    },
+    updatedAt: now,
+  }, now)
+  return { ok: true, pass: entry, state: next }
 }
 
 /** 能力 2：卡壳破冰 · 2 分钟最小物理动作自动拆解并写入 DAG */

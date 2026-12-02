@@ -279,6 +279,8 @@ object ProactiveRuntime {
     private var companionPlan: CompanionPlan? = null
     private var lastPlanError: String? = null
 
+    fun isEngineHealthy(): Boolean = ::app.isInitialized && lastPlanError == null
+
     /** Agent commands that arrived before Dart connected; see [holdAgent]. */
     private data class HeldAgent(val requestId: String, val body: Map<String, Any?>?, val deadline: Long)
     private val heldAgent = LinkedHashMap<String, HeldAgent>()
@@ -661,28 +663,6 @@ object ProactiveRuntime {
                     if (!FishLiveRelay.forwardBrief(app, spec.liveTopic, spec.liveBrief, directLive = true)) {
                         launchGeminiLiveNow(topic = spec.liveTopic)
                     }
-                },
-                onHolidayStart = { kind, reason, fb ->
-                    fetchPluginRoute(
-                        routeCallback { res ->
-                            val ok = res["ok"] == true
-                            if (ok) {
-                                ackBrief(spec.id)
-                                consultPlanSoon(minGapMs = 0L)
-                            }
-                            val err = (res["error"] as? String) ?: "申请未通过"
-                            fb(ok, if (ok) "临时放假已生效" else err)
-                        },
-                        "POST",
-                        "/toolkit",
-                        linkedMapOf(
-                            "action" to "controlled_holiday_valve",
-                            "subAction" to "request",
-                            "kind" to kind,
-                            "reason" to reason,
-                            "timeZone" to BeijingClock.ZONE.id,
-                        ),
-                    )
                 },
                 onDismiss = {
                     ackBrief(spec.id)
@@ -1137,7 +1117,7 @@ object ProactiveRuntime {
         }
         if (!sessionActive()) return false
         val unifiedRelease = hasUnifiedRelease(now)
-        val disarmed = LockSafety.disarmed(app, now)
+        val disarmed = LockSafety.isDisarmedForPackage(app, pkg, now)
         val neverLock = LockSafety.neverLock(app, pkg)
         val arbiterOutcome = if (unifiedRelease || disarmed || neverLock) {
             null
@@ -2514,7 +2494,7 @@ object ProactiveRuntime {
         // 锁的闸门只有三道：测试模式（shadowHit）、紧急解除、永不锁名单（桌面 / DSH / 系统 / 输入法 / 代理）。
         if (!::app.isInitialized) return
         if (hasUnifiedRelease()) return
-        if (LockSafety.disarmed(app)) {
+        if (LockSafety.isDisarmedForPackage(app, f.app)) {
             Log.i(TAG, "disarmed: skip force on ${f.app}")
             return
         }

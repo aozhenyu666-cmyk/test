@@ -2,14 +2,17 @@ package io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive
 
 import android.content.Context
 import android.util.Log
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.AppAliasMapper
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.ArbiterDecision
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.ArbiterPersistencePolicy
-import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.AtomicJsonFile
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.BeijingClock
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.PersistedArbiterSnapshot
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.StrictAcceptanceLockState
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.TargetedPassPlan
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.intercept.InterceptRuntime
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.SessionFactsOf
 import java.io.File
+import java.time.LocalDate
 
 /**
  * Pure JVM-testable enforcement evaluator when `arbiterEnforce` is enabled.
@@ -121,6 +124,11 @@ object ArbiterShadow {
     private const val DEDUPE_MS = 10 * 60_000L
     private const val PREFS = "dsh_arbiter_enforce"
     private const val KEY_ENFORCE = "arbiter_enforce"
+    private const val KEY_PASS_PKG = "targeted_pass_pkg"
+    private const val KEY_PASS_LABEL = "targeted_pass_label"
+    private const val KEY_PASS_UNTIL = "targeted_pass_until"
+    private const val KEY_PASS_DAY = "targeted_pass_day"
+    private const val KEY_PASS_USED = "targeted_pass_used"
     @Volatile private var current: ArbiterDecision? = null
     @Volatile private var receivedAt: Long = 0L
     @Volatile private var strictLock: StrictAcceptanceLockState = StrictAcceptanceLockState()
@@ -199,6 +207,15 @@ object ArbiterShadow {
         if (!enforceEnabled(ctx)) return null
         val p = pkg?.trim().orEmpty()
         val now = System.currentTimeMillis()
+        val activePass = activeTargetedPass(ctx, now)
+        if (p.isNotEmpty() && activePass?.first == p) {
+            return ArbiterEnforceOutcome(
+                shouldLock = false,
+                why = "鲸澜定向限时通行证生效中（${activePass.second}）",
+                unlockHow = "到期原生自动回锁",
+                reasonTag = "targeted_pass",
+            )
+        }
         val released = runCatching { ProactiveRuntime.hasUnifiedRelease(now) }.getOrDefault(false) ||
             runCatching { InterceptRuntime.isBoutBufferActive() }.getOrDefault(false)
         val (effective, fresh) = ArbiterPersistencePolicy.resolveEffectiveDecision(
@@ -210,12 +227,54 @@ object ArbiterShadow {
             decision = effective,
             pkg = p,
             neverLock = p.isNotEmpty() && LockSafety.neverLock(ctx, p),
-            disarmed = LockSafety.disarmed(ctx, now),
+            disarmed = LockSafety.isDisarmedForPackage(ctx, p, now),
             shadow = LockSafety.shadow(ctx),
             isSystem = p.isNotEmpty() && SessionFactsOf.isSystem(ctx, p),
             released = released,
             decisionFresh = fresh,
         )
+    }
+
+    fun activeTargetedPass(ctx: Context, now: Long = System.currentTimeMillis()): Triple<String, String, Long>? {
+        val prefs = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val until = prefs.getLong(KEY_PASS_UNTIL, 0L)
+        val pkg = prefs.getString(KEY_PASS_PKG, "").orEmpty().trim()
+        if (pkg.isEmpty() || until <= now) return null
+        val label = prefs.getString(KEY_PASS_LABEL, pkg).orEmpty().ifBlank { pkg }
+        return Triple(pkg, label, until)
+    }
+
+    fun grantTargetedPass(ctx: Context, appInput: String, minutes: Int, reason: String): Pair<TargetedPassPlan, Long> {
+        val appCtx = ctx.applicationContext
+        val pm = appCtx.packageManager
+        val installedLabels = runCatching {
+            pm.getInstalledApplications(0).associate { info ->
+                info.packageName to pm.getApplicationLabel(info).toString()
+            }
+        }.getOrDefault(emptyMap())
+        val prefs = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = LocalDate.now(BeijingClock.ZONE).toString()
+        val storedDay = prefs.getString(KEY_PASS_DAY, "").orEmpty()
+        val usedToday = if (storedDay == today) prefs.getInt(KEY_PASS_USED, 0) else 0
+        val planned = AppAliasMapper.planTargetedPass(
+            appInput = appInput,
+            minutesRequested = minutes,
+            rawReason = reason,
+            dailyUsed = usedToday,
+            dailyCap = 3,
+            installedLabels = installedLabels,
+        )
+        if (!planned.ok) return planned to 0L
+        val until = System.currentTimeMillis() + planned.minutes * 60_000L
+        prefs.edit()
+            .putString(KEY_PASS_PKG, planned.packageName)
+            .putString(KEY_PASS_LABEL, planned.appLabel)
+            .putLong(KEY_PASS_UNTIL, until)
+            .putString(KEY_PASS_DAY, today)
+            .putInt(KEY_PASS_USED, usedToday + 1)
+            .apply()
+        Log.i(TAG, "targetedPass granted: pkg=${planned.packageName} label=${planned.appLabel} min=${planned.minutes}")
+        return planned to until
     }
 
     fun isNeedPass(ctx: Context, pkg: String?): Boolean {

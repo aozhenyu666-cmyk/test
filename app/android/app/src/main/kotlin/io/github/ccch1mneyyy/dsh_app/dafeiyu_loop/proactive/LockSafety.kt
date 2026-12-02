@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.R
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.EmergencyWhitelistPolicy
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.focus.FocusPageActivity
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.intercept.InterceptPageActivity
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.SessionFactsOf
@@ -90,9 +91,11 @@ object LockSafety {
     private const val KEY_DISARM_COUNT = "disarm_count"
     private const val KEY_DISARM_SEQ = "disarm_seq"
     private const val KEY_DISARM_CAP = "disarm_daily_cap"
+    private const val KEY_DISARM_COUNTED = "disarm_counted"
     private const val KEY_PENDING_DISARMS = "pending_disarms"
     const val DAILY_DISARM_CAP = 3
     const val DISARM_MINUTES = 10
+    @Volatile private var cooldownPendingUntilElapsed: Long = 0L
     private const val MAX_PENDING_DISARMS = 20
     private const val CHANNEL = "dsh_lock_safety"
     private const val NOTIF_ID = 0x5AFE
@@ -209,6 +212,20 @@ object LockSafety {
     fun disarmed(ctx: Context, now: Long = System.currentTimeMillis()): Boolean {
         if (disarmCache < 0) disarmCache = runCatching { prefs(ctx).getLong(KEY_DISARM_UNTIL, 0L) }.getOrDefault(0L)
         return now < disarmCache
+    }
+
+    /**
+     * 包级离线紧急解除判定：
+     * - adb 开发者通道（counted=false）全放行；
+     * - 用户本地通知栏离线解除（counted=true，3 次 × 10 分）严格限定民生白名单（电话/短信/设置/微信/支付宝/地图/相机/Obsidian/DSH），
+     *   永久禁止放行 B站 / 抖音 / 小红书 / 游戏等娱乐黑名单。
+     */
+    fun isDisarmedForPackage(ctx: Context, pkg: String?, now: Long = System.currentTimeMillis()): Boolean {
+        if (!disarmed(ctx, now)) return false
+        val counted = runCatching { prefs(ctx).getBoolean(KEY_DISARM_COUNTED, true) }.getOrDefault(true)
+        if (!counted) return true
+        val p = pkg?.trim().orEmpty()
+        return EmergencyWhitelistPolicy.isAllowedDuringEmergencyDisarm(p, p.isNotEmpty() && neverLock(ctx, p))
     }
 
     fun disarmUntil(ctx: Context): Long {
@@ -384,6 +401,7 @@ object LockSafety {
                     .putString(KEY_DISARM_DAY, day)
                     .putInt(KEY_DISARM_COUNT, planned.nextUsed)
                     .putInt(KEY_DISARM_SEQ, planned.nextSeq)
+                    .putBoolean(KEY_DISARM_COUNTED, counted)
                     .apply()
             }
             planned to nextUntil
@@ -407,7 +425,7 @@ object LockSafety {
             }.onFailure { Log.w(TAG, "notify runtime", it) }
             runCatching {
                 val msg = if (counted) {
-                    "已紧急解除 ${minutes} 分钟（今天第 ${plan.nextUsed}/$cap 次），这件事会记进今晚的账"
+                    "已启用民生应急放行 ${minutes} 分钟（今天第 ${plan.nextUsed}/$cap 次 · 仅限电话/短信/设置/微信/支付宝/地图/相机），会记入今晚账本"
                 } else {
                     "已紧急解除 ${minutes} 分钟（开发者通道）"
                 }
@@ -416,6 +434,45 @@ object LockSafety {
         }
         Log.i(TAG, "disarm id=${plan.disarmId} source=$source until=$until counted=$counted reason=$why")
         return DisarmResult.Ok(until, plan.nextUsed, plan.disarmId)
+    }
+
+    /** 通知栏离线逃生舱：引擎健康在线时强制 60 秒冷静读秒，离线时 0 秒直通（仍限民生白名单）。 */
+    fun requestCountedDisarmWithCooldown(ctx: Context, reason: String, engineHealthy: Boolean) {
+        val waitSec = EmergencyWhitelistPolicy.cooldownSecondsRequired(engineHealthy)
+        if (waitSec <= 0) {
+            val r = disarm(ctx, reason, DISARM_MINUTES, counted = true, source = "notification_offline")
+            if (r is DisarmResult.Refused) {
+                main.post { runCatching { Toast.makeText(ctx.applicationContext, "没解除：" + r.why, Toast.LENGTH_LONG).show() } }
+            }
+            ensureNotification(ctx)
+            return
+        }
+        val appCtx = ctx.applicationContext
+        val cleanReason = reason.trim()
+        if (cleanReason.length < 2) {
+            main.post { runCatching { Toast.makeText(appCtx, "没解除：要写一句理由", Toast.LENGTH_LONG).show() } }
+            return
+        }
+        val nowEl = android.os.SystemClock.elapsedRealtime()
+        if (cooldownPendingUntilElapsed > nowEl) {
+            val remSec = ((cooldownPendingUntilElapsed - nowEl + 999L) / 1000L).coerceAtLeast(1L)
+            main.post { runCatching { Toast.makeText(appCtx, "冷静读秒中：还剩 ${remSec} 秒生效（仅限民生白名单）", Toast.LENGTH_SHORT).show() } }
+            return
+        }
+        cooldownPendingUntilElapsed = nowEl + waitSec * 1000L
+        main.post {
+            runCatching {
+                Toast.makeText(appCtx, "引擎在线中：已启动 ${waitSec} 秒冷静读秒，之后放行民生白名单 ${DISARM_MINUTES} 分钟", Toast.LENGTH_LONG).show()
+            }
+        }
+        main.postDelayed({
+            cooldownPendingUntilElapsed = 0L
+            val r = disarm(appCtx, cleanReason, DISARM_MINUTES, counted = true, source = "notification")
+            if (r is DisarmResult.Refused) {
+                runCatching { Toast.makeText(appCtx, "没解除：" + r.why, Toast.LENGTH_LONG).show() }
+            }
+            ensureNotification(appCtx)
+        }, waitSec * 1000L)
     }
 
     // ---------------------------------------------------------------- 通知栏入口
@@ -427,19 +484,19 @@ object LockSafety {
             if (nm.getNotificationChannel(CHANNEL) == null) {
                 nm.createNotificationChannel(NotificationChannel(CHANNEL, "大肥鱼 · 锁机安全", NotificationManager.IMPORTANCE_MIN))
             }
-            val input = RemoteInput.Builder(EXTRA_REASON).setLabel("为什么要解除？一句话").build()
+            val input = RemoteInput.Builder(EXTRA_REASON).setLabel("为什么要解除？一句话（限民生应急）").build()
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
             val pi = PendingIntent.getBroadcast(
                 ctx, 0x5AFE,
                 Intent(ctx, LockSafetyReceiver::class.java).setAction(ACTION_DISARM),
                 flags,
             )
-            val action = Notification.Action.Builder(null, "紧急解除 ${DISARM_MINUTES} 分钟", pi).addRemoteInput(input).build()
+            val action = Notification.Action.Builder(null, "民生应急 ${DISARM_MINUTES} 分钟", pi).addRemoteInput(input).build()
             val left = (dailyCap(ctx) - usedToday(ctx)).coerceAtLeast(0)
-            val mode = if (shadow(ctx)) "测试模式：锁只提示不落" else "锁已生效"
+            val mode = if (shadow(ctx)) "测试模式：锁只提示不落" else "生产真锁已生效"
             val n = Notification.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_stat_dsh)
                 .setContentTitle("大肥鱼 · $mode")
-                .setContentText("被锁住出不来时用：今天还剩 $left 次紧急解除")
+                .setContentText("断网/急事逃生舱（禁娱乐，剩 $left 次）")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .addAction(action)
@@ -458,7 +515,15 @@ open class LockSafetyReceiver : BroadcastReceiver() {
         val reason = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(LockSafety.EXTRA_REASON)?.toString()
             ?: intent.getStringExtra(LockSafety.EXTRA_REASON).orEmpty()
         val minutes = intent.getIntExtra(LockSafety.EXTRA_MINUTES, LockSafety.DISARM_MINUTES)
-        val r = LockSafety.disarm(context, reason, if (counted) LockSafety.DISARM_MINUTES else minutes, counted)
+        if (counted) {
+            LockSafety.requestCountedDisarmWithCooldown(
+                ctx = context,
+                reason = reason,
+                engineHealthy = runCatching { ProactiveRuntime.isEngineHealthy() }.getOrDefault(false),
+            )
+            return
+        }
+        val r = LockSafety.disarm(context, reason, minutes, counted = false)
         if (r is LockSafety.DisarmResult.Refused) {
             Handler(Looper.getMainLooper()).post {
                 runCatching { Toast.makeText(context.applicationContext, "没解除：" + r.why, Toast.LENGTH_LONG).show() }

@@ -116,7 +116,7 @@ object ShortVideoGuard {
             emptyList()
         }
         val hit = ShortVideoGuardPolicy.classifyShortVideo(p, className, cfg, hints) ?: return
-        if (LockSafety.disarmed(service)) return
+        if (LockSafety.isDisarmedForPackage(service, p)) return
         if (LockSafety.shadowHit(service, p, hit.reason, "short_video_${hit.platform}")) return
 
         lastActionAt = now

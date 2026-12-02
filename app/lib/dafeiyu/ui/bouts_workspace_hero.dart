@@ -192,11 +192,13 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
     return const SizedBox.shrink();
   }
 
-  /// 板块 1：顶部双鱼 + 引擎状态 + 思考汇报台 + 受控临时放假中枢条
+  /// 板块 1：顶部双鱼 + 引擎状态 + 思考汇报台 + 定向限时通行证状态条
   Widget _buildDualFishControlBar(DshColors colors) {
-    final hol = EditorialTokens.asMap(_toolkit['holidayStatus']);
-    final holActive = EditorialTokens.asMap(hol['active']);
-    final remMin = EditorialTokens.asInt(hol['remainingMinutes'], 0);
+    final tp = EditorialTokens.asMap(_todayData['targetedPass']);
+    final tpActive = tp['active'] == true;
+    final remMin = tpActive
+        ? (((EditorialTokens.asInt(tp['untilAt'], 0) - DateTime.now().millisecondsSinceEpoch) + 59999) ~/ 60000).clamp(1, 30)
+        : 0;
     final fishSessions = _fishSessions;
     final compBound = fishSessions?.sessionId != null;
     final stratBound = fishSessions?.strategistSessionId != null;
@@ -204,8 +206,8 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
 
     return MengToGlassCard(
       key: const ValueKey('today-dual-fish-bar'),
-      highlighted: holActive.isNotEmpty || armed,
-      accent: holActive.isNotEmpty ? EditorialTokens.emerald : (armed ? EditorialTokens.crimson : EditorialTokens.goldBright),
+      highlighted: tpActive || armed,
+      accent: tpActive ? EditorialTokens.emerald : (armed ? EditorialTokens.crimson : EditorialTokens.goldBright),
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -219,8 +221,8 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  holActive.isNotEmpty
-                      ? '🌿 临时放假进行中（剩 ${remMin}m · 自动回锁）'
+                  tpActive
+                      ? '🎫 定向通行证：${tp['label'] ?? tp['pkg']}（剩 ${remMin}m · 自动回锁）'
                       : '🐋 大鱼 × 🐠 小鱼双通道已隔离',
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: EditorialTokens.ink),
                 ),
@@ -254,12 +256,6 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
                 ),
                 icon: const Icon(AppIcons.chat, size: 17),
                 label: Text(compBound && stratBound ? '双鱼对话' : '一键建双鱼对话', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-              ),
-              OutlinedButton.icon(
-                key: const ValueKey('today-holiday-valve-btn'),
-                onPressed: _busy ? null : () => unawaited(_openHolidaySheetFromToday()),
-                icon: const Icon(Icons.spa_outlined, size: 17),
-                label: Text(holActive.isNotEmpty ? '提前收假' : '临时放假', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
               ),
             ],
           ),

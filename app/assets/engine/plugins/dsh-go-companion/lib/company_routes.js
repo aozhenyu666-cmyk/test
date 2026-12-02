@@ -68,6 +68,7 @@ import {
   gradeFeynmanDrill,
   pickNextFeynmanDrill,
   requestControlledHoliday,
+  requestTargetedPass,
   runAntiDriftRedflagCheck,
   runMicroStepBreaker,
   runNightlyAutoReview,
@@ -850,6 +851,29 @@ export function createCompanyRoutes({
       }
       return { v: 1, ok: true, ...evaluateHolidayStatus(tk, { now, tz }) }
     }
+    if (action === 'targeted_pass' || action === 'request_targeted_pass') {
+      const res = requestTargetedPass(tk, {
+        app: b.app || b.packageName || b.target || '',
+        label: b.label || '',
+        minutes: b.minutes ?? 15,
+        reason: b.reason || '',
+        installedApps: Array.isArray(b.installedApps) ? b.installedApps : [],
+        now,
+        tz,
+      })
+      if (!res.ok) return { v: 1, ...res, state: undefined }
+      saveToolkit(res.state)
+      record?.({
+        state: 'targeted-pass-grant',
+        at: now,
+        pkg: res.pass.pkg,
+        label: res.pass.label,
+        minutes: res.pass.minutes,
+        untilAt: res.pass.untilAt,
+        reason: res.pass.reason,
+      })
+      return { v: 1, ...res, state: undefined }
+    }
     if (action === 'nightly_auto_review') {
       const ledger = readLedger?.(home(), 400) || []
       const res = runNightlyAutoReview({
@@ -1017,7 +1041,7 @@ export function createCompanyRoutes({
     return clip(parts.join(' | '), 360)
   }
 
-  function fishConversationTools() {
+  function fishConversationTools(role = 'companion') {
     const wrap = (fn) => async (args) => {
       try {
         return fn(args || {})
@@ -1025,7 +1049,7 @@ export function createCompanyRoutes({
         return { ok: false, error: String(e?.message ?? e) }
       }
     }
-    return [
+    const shared = [
       {
         name: 'fish_dag_control',
         description: '大鱼/小鱼直接管理用户的推进轨道(NextTodo DAG)与杂念中转匣：支持查看轨道(list)、新建轨道(upsert_folder)、新增步骤(upsert_task)、加前置依赖(add_edge)、开单步JIT白名单租约(start_step_lease)、交货验收(complete_verified)、或丢杂念(inspirations_add)。',
@@ -1141,6 +1165,24 @@ export function createCompanyRoutes({
         execute: wrap((args) => toolkitRoute({ ...args, action: 'proactive_brief_push' })),
       },
     ]
+    if (role !== 'companion') {
+      shared.push({
+        name: 'grant_targeted_pass',
+        description: '【鲸澜专属】批准单 App 定向限时通行证（15–30 分钟），支持中文应用名自动映射（如“微信/B站/高德地图”），到期后由手机原生层自动硬回锁。',
+        parameters: {
+          type: 'object',
+          properties: {
+            app: { type: 'string', description: '目标应用中文名或完整 Android 包名' },
+            minutes: { type: 'integer', description: '放行分钟数，自动夹在 15–30 分钟' },
+            reason: { type: 'string', description: '真实理由或明确产出承诺（至少 6 字）' },
+          },
+          required: ['app', 'reason'],
+        },
+        output: { schema: { type: 'object', additionalProperties: true } },
+        execute: wrap((args) => toolkitRoute({ ...args, action: 'targeted_pass' })),
+      })
+    }
+    return shared
   }
 
   return {
@@ -1151,7 +1193,12 @@ export function createCompanyRoutes({
     deepTutorReceiptRoute,
     pcPatinaRoute,
     toolkitRoute,
+    targetedPassRoute: (body = {}) => toolkitRoute({ ...(body || {}), action: 'targeted_pass' }),
     peekPendingBrief,
+    activeTargetedPassView: (now = Date.now()) => {
+      const a = loadToolkit(now).targetedPasses?.active
+      return a && Number(a.untilAt) > now ? { active: true, ...a } : null
+    },
     activeHolidayView: (now = Date.now(), tz = zoneOr(config?.timeZone)) => {
       const a = evaluateHolidayStatus(loadToolkit(now), { now, tz }).active
       return a ? { active: true, ...a } : null

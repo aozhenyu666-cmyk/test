@@ -383,14 +383,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('today-now-break-btn')));
     await settlePhone(tester);
     expect(ch.toolkitCalls.any((c) => c['action'] == 'micro_step_breaker' && c['taskId'] == 'dag-1'), isTrue);
-
-    await tester.tap(find.byKey(const ValueKey('today-holiday-valve-btn')));
-    await settlePhone(tester);
-    expect(find.byKey(const ValueKey('today-holiday-dialog')), findsOneWidget);
-    await tester.enterText(find.byKey(const ValueKey('today-holiday-reason-input')), '陪家人医院看病需接听医生电话');
-    await tester.tap(find.byKey(const ValueKey('today-holiday-confirm-btn')));
-    await settlePhone(tester);
-    expect(ch.toolkitCalls.any((c) => c['action'] == 'controlled_holiday_valve' && c['subAction'] == 'request'), isTrue);
+    expect(find.byKey(const ValueKey('today-holiday-valve-btn')), findsNothing);
     await tester.pump(const Duration(seconds: 1));
   });
 

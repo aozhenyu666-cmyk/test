@@ -340,6 +340,18 @@ test('Fish session physical isolation + readable names + direct fish_* conversat
       }
     }
 
+    // Only strategist gets grant_targeted_pass, and Chinese alias resolves cleanly
+    assert.equal(tools.has('fish-small:grant_targeted_pass'), false)
+    assert.equal(tools.has('fish-big:grant_targeted_pass'), true)
+    const tpOut = await tools.get('fish-big:grant_targeted_pass').execute({
+      app: 'B站',
+      minutes: 45,
+      reason: '只看行测资料分析第3节网课',
+    })
+    assert.equal(tpOut.ok, true)
+    assert.equal(tpOut.pass.pkg, 'tv.danmaku.bili')
+    assert.equal(tpOut.pass.minutes, 30)
+
     // Invoke fish_dag_control & fish_toolkit_run directly via strategist tool
     const dagOut = await tools.get('fish-big:fish_dag_control').execute({
       action: 'upsert_task',

@@ -8207,7 +8207,7 @@ export function apply(ctx) {
         mountProposeTool(role), mountParkTool(role), mountCloseTool(role),
         fishIndexTool(), presetTool(role), brainTool(role), composeBoutTool(role),
         openBoutTool(role), planBoutsTool(role),
-        ...(companyRoutes.fishConversationTools ? companyRoutes.fishConversationTools() : []),
+        ...(companyRoutes.fishConversationTools ? companyRoutes.fishConversationTools(role) : []),
       ].filter(Boolean)
       const list = fullOpen ? all : all.filter((tool) => sub.has(tool.name))
       toolBag.set(role, { sid, all, state, restricted: !fullOpen })
@@ -8816,7 +8816,7 @@ export function apply(ctx) {
     const url = new URL(req.url, 'http://local')
     const path = url.pathname.slice(PREFIX.length)
     try {
-      if (req.method === 'POST' && (path === '/request' || path === '/cancel' || path === '/config' || path === '/intensity' || path === '/plan' || path === '/outcome' || path === '/say' || path === '/event' || path === '/session' || path === '/wall' || path === '/wall/appeal' || path === '/wall/boss-brief' || path === '/wall/boss-chat' || path === '/sisters' || path === '/deposit' || path === '/mount' || path === '/drill-op' || path === '/workflows' || path === '/gemini/due' || path === '/bouts' || path === '/presets' || path === '/plan/day' || path === '/brain' || path === '/emergency-pass' || path === '/lease' || path === '/elastic-check' || path === '/protocols/compose' || path === '/departments' || path === '/clock' || path === '/dice/roll' || path === '/dice/thought' || path === '/memory/import' || path === '/handoff' || path === '/today/start' || path === '/today/task' || path === '/horizons' || path === '/bank' || path === '/plan-contract' || path === '/plan-modality' || path === '/super-spark' || path === '/live-core' || path === '/v6' || path === '/dag' || path === '/self-os' || path === '/company' || path === '/jit-lease' || path === '/toolkit' || path === '/deeptutor-receipt' || path === '/pc-patina' || path === '/skills/audit' || path === '/analytics' || path === '/storyline' || path === '/rotate' || path === '/card' || path === '/tiers' || path === '/seals' || path === '/covenant' || path === '/gemini-bridge' || path === '/health' || path === '/review')) {
+      if (req.method === 'POST' && (path === '/request' || path === '/cancel' || path === '/config' || path === '/intensity' || path === '/plan' || path === '/outcome' || path === '/say' || path === '/event' || path === '/session' || path === '/wall' || path === '/wall/appeal' || path === '/wall/boss-brief' || path === '/wall/boss-chat' || path === '/sisters' || path === '/deposit' || path === '/mount' || path === '/drill-op' || path === '/workflows' || path === '/gemini/due' || path === '/bouts' || path === '/presets' || path === '/plan/day' || path === '/brain' || path === '/emergency-pass' || path === '/lease' || path === '/elastic-check' || path === '/protocols/compose' || path === '/departments' || path === '/clock' || path === '/dice/roll' || path === '/dice/thought' || path === '/memory/import' || path === '/handoff' || path === '/today/start' || path === '/today/task' || path === '/horizons' || path === '/bank' || path === '/plan-contract' || path === '/plan-modality' || path === '/super-spark' || path === '/live-core' || path === '/v6' || path === '/dag' || path === '/self-os' || path === '/company' || path === '/jit-lease' || path === '/toolkit' || path === '/targeted-pass' || path === '/deeptutor-receipt' || path === '/pc-patina' || path === '/skills/audit' || path === '/analytics' || path === '/storyline' || path === '/rotate' || path === '/card' || path === '/tiers' || path === '/seals' || path === '/covenant' || path === '/gemini-bridge' || path === '/health' || path === '/review')) {
         const body = await readJson(req)
         if (body.error) {
           return send(res, body.error, {
@@ -8917,6 +8917,7 @@ export function apply(ctx) {
         if (path === '/company') return send(res, 200, companyRoutes.companyRoute(body.value || {}))
         if (path === '/jit-lease') return send(res, 200, companyRoutes.jitLeaseRoute(body.value || {}))
         if (path === '/toolkit') return send(res, 200, companyRoutes.toolkitRoute(body.value || {}))
+        if (path === '/targeted-pass') return send(res, 200, companyRoutes.targetedPassRoute(body.value || {}))
         if (path === '/deeptutor-receipt') return send(res, 200, companyRoutes.deepTutorReceiptRoute(body.value || {}))
         if (path === '/pc-patina') return send(res, 200, companyRoutes.pcPatinaRoute(body.value || {}))
         if (path === '/skills/audit') return send(res, 200, v4Hub.skillsAuditRoute(body.value || {}))
@@ -11056,9 +11057,17 @@ export function apply(ctx) {
       customAllow,
       now,
     })
+    const targetedPass = companyRoutes?.activeTargetedPassView?.(now) || null
+    const withTargetedPass = (outDec) => {
+      if (!targetedPass || !targetedPass.pkg) return outDec
+      const allow = [...new Set([...(Array.isArray(outDec.allow) ? outDec.allow : []), targetedPass.pkg])]
+      const deny = Array.isArray(outDec.deny) ? outDec.deny.filter((d) => d?.app !== targetedPass.pkg) : []
+      const needPass = Array.isArray(outDec.needPass) ? outDec.needPass.filter((p) => p !== targetedPass.pkg) : []
+      return { ...outDec, allow, deny, needPass }
+    }
     const reverseSess = reverseCapsuleSessionView(now)
     if (reverseSess && (!lockArbiter || !['P0', 'P1', 'P2', 'P3'].includes(lockArbiter.priority))) {
-      return {
+      return withTargetedPass({
         ...dec,
         mode: 'allowlist',
         source: 'REVERSE_CAPSULE',
@@ -11066,9 +11075,9 @@ export function apply(ctx) {
         needPass: [],
         why: reverseSess.why,
         unlockHow: '完成本轮胶囊或手动收局解锁',
-      }
+      })
     }
-    return dec
+    return withTargetedPass(dec)
   }
 
   function loadSuperSparkState() {
@@ -15941,6 +15950,7 @@ export function apply(ctx) {
       lease: leaseNow,
       emergencyPass: emergencyActive ? { active: true, until: epUntil, reason: activeEmergency.reason } : null,
       controlledHoliday: companyRoutes?.activeHolidayView?.(now, tz) || null,
+      targetedPass: companyRoutes?.activeTargetedPassView?.(now) || null,
       unifiedBrief: companyRoutes?.peekPendingBrief?.(now) || null,
       ...(pullBackRes.pullBack ? { emergencyPullBack: { triggered: true, reason: pullBackRes.reason, expiredAt: pullBackRes.expiredAt } } : {}),
       ...(elasticRes ? { elasticBuffer: { ...elasticRes, ...(schedulingFloor ? { schedulingFloor } : {}) } } : {}),
@@ -16045,6 +16055,7 @@ export function apply(ctx) {
       companionSessionName: config.companionSessionName || `🐠 小鱼·${namesNow.companion}（陪跑与提醒）`,
       strategistSessionName: config.strategistSessionName || `🐋 大鱼·${namesNow.strategist}（总控调度）`,
       controlledHoliday: companyRoutes?.activeHolidayView?.(now, tz) || null,
+      targetedPass: companyRoutes?.activeTargetedPassView?.(now) || null,
       unifiedBrief: companyRoutes?.peekPendingBrief?.(now) || null,
       agents: live,
       counters: desk.counters,

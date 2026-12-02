@@ -119,14 +119,15 @@ test('C15 fullToolAccess 关闭时主状态一变，手上的工具跟着换（�
   })
 })
 
-test('C16 默认全权限放开：两姐妹在待命与深夜都挂满 41 个状态机工具 + 4 个双鱼直调 OS 工具', async () => {
+test('C16 默认全权限放开：小鱼挂满 41 + 4，鲸澜多 1 个专属定向通行证工具', async () => {
   await withHome(async (home) => {
     const { sis, big } = mountPair(home, {}, 'night')
-    const expectedCount = ALL_TOOLS.length + 4
-    assert.equal(Object.keys(sis.tools).length, expectedCount)
-    assert.equal(Object.keys(big.tools).length, expectedCount)
+    assert.equal(Object.keys(sis.tools).length, ALL_TOOLS.length + 4)
+    assert.equal(Object.keys(big.tools).length, ALL_TOOLS.length + 5)
     assert.ok(sis.tools.open_bout && sis.tools.notes_vault && sis.tools.gemini_live)
     assert.ok(sis.tools.fish_dag_control && sis.tools.fish_self_os_control && sis.tools.fish_toolkit_run && sis.tools.fish_proactive_brief)
+    assert.ok(!sis.tools.grant_targeted_pass, '小鱼不应拥有直接开定向通行证工具')
+    assert.ok(big.tools.grant_targeted_pass, '鲸澜应拥有 grant_targeted_pass')
   })
 })
 

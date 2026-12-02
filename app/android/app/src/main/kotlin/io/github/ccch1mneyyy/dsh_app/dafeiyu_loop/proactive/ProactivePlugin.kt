@@ -181,6 +181,67 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                 result, "POST", "/wall",
                 linkedMapOf("action" to "status", "timeZone" to BeijingClock.ZONE.id),
             )
+            "scheduleUrgentAlarm" -> {
+                val id = call.argument<String>("id")?.takeIf { it.isNotBlank() } ?: "urgent-${System.currentTimeMillis()}"
+                val triggerAt = call.argument<Number>("triggerAtMs")?.toLong() ?: (System.currentTimeMillis() + 60_000L)
+                val title = call.argument<String>("title").orEmpty().ifBlank { "大肥鱼强唤醒" }
+                val ttsText = call.argument<String>("ttsText").orEmpty().ifBlank { "到点了，请立刻开始当下唯一主线任务" }
+                PersistentAlarmStore.scheduleUrgent(
+                    context,
+                    io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.PersistedUrgentAlarm(
+                        id = id,
+                        triggerAtMs = triggerAt,
+                        title = title,
+                        ttsText = ttsText,
+                    ),
+                )
+                result.success(linkedMapOf("ok" to true, "id" to id, "triggerAtMs" to triggerAt))
+            }
+            "armStrictAcceptanceLock" -> {
+                val active = call.argument<Boolean>("active") != false
+                val taskTitle = call.argument<String>("taskTitle").orEmpty()
+                val allowApps = call.argument<List<*>>("allowPackages")?.mapNotNull { it as? String }?.toSet().orEmpty()
+                val until = call.argument<Number>("until")?.toLong() ?: 0L
+                if (active) {
+                    ArbiterShadow.setStrictAcceptanceLock(context, taskTitle, allowApps, until)
+                } else {
+                    ArbiterShadow.clearStrictAcceptanceLock(context)
+                }
+                result.success(linkedMapOf("ok" to true, "active" to active))
+            }
+            "verifyAcceptanceCode" -> {
+                val code = call.argument<String>("code")
+                val taskId = call.argument<String>("taskId").orEmpty().ifBlank { "strict-lock" }
+                val ok = io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.AcceptanceHmacPolicy.verifyCode(code, taskId)
+                if (ok) {
+                    ArbiterShadow.clearStrictAcceptanceLock(context)
+                    PersistentAlarmStore.markEnteredActiveTask(context)
+                }
+                result.success(linkedMapOf("ok" to ok, "unlocked" to ok))
+            }
+            "grantTargetedPass" -> {
+                val appName = call.argument<String>("app").orEmpty()
+                val minutes = call.argument<Int>("minutes") ?: 15
+                val reason = call.argument<String>("reason").orEmpty()
+                val (planned, until) = ArbiterShadow.grantTargetedPass(context, appName, minutes, reason)
+                if (!planned.ok) {
+                    result.success(linkedMapOf("ok" to false, "error" to planned.error))
+                } else {
+                    ProactiveRuntime.fetchPluginRoute(
+                        result,
+                        "POST",
+                        "/targeted-pass",
+                        linkedMapOf(
+                            "app" to planned.packageName,
+                            "label" to planned.appLabel,
+                            "minutes" to planned.minutes,
+                            "reason" to planned.reason,
+                            "until" to until,
+                            "timeZone" to BeijingClock.ZONE.id,
+                        ),
+                    )
+                }
+            }
             // 姐妹界面（R4-5）：两张角色卡 + 今日审计面板。只读，放松规则的入口不在这里。
             "sisters" -> ProactiveRuntime.fetchPluginRoute(
                 result, "POST", "/sisters",

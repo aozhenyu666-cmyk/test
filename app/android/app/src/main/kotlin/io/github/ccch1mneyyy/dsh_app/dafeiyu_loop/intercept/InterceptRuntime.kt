@@ -342,8 +342,8 @@ object InterceptRuntime {
         expireStale(now)
         // 裁决器影子对比：只记新旧分歧，不执法。
         runCatching { ArbiterShadow.observe(app, packageName) }
-        // 2026-11-18 锁机安全：紧急解除期间什么都不锁；桌面 / DSH 自己 / 系统界面永远不锁。
-        val disarmed = LockSafety.disarmed(app, now)
+        // 2026-11-18 锁机安全：仅民生白名单（或 adb 开发者通道）享受紧急解除；桌面 / DSH 自己 / 系统界面永远不锁。
+        val disarmed = LockSafety.isDisarmedForPackage(app, packageName, now)
         val neverLock = LockSafety.neverLock(app, packageName)
         // 统一放行（刷题达标 / 花余额放行 / 急事放行 / 破窗 / 2.5 分钟局内切出缓冲）优先级高于所有拦截。
         val unifiedRelease = runCatching { ProactiveRuntime.hasUnifiedRelease(now) }.getOrDefault(false)
@@ -414,7 +414,7 @@ object InterceptRuntime {
         val g = ensure(context)
         val now = System.currentTimeMillis()
         expireStale(now)
-        if (LockSafety.disarmed(app, now) || LockSafety.neverLock(app, packageName)) {
+        if (LockSafety.isDisarmedForPackage(app, packageName, now) || LockSafety.neverLock(app, packageName)) {
             Log.i(TAG, "companion lock refused for " + packageName + " (disarmed or never-lock)")
             return false
         }

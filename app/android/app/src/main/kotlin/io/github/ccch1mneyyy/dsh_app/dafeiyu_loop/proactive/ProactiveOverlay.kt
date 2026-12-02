@@ -2371,7 +2371,6 @@ object ProactiveOverlay {
         onStepDone: () -> Unit,
         onReplySubmit: (replyText: String, feedback: (Boolean, String) -> Unit) -> Unit,
         onLaunchLive: () -> Unit,
-        onHolidayStart: (kind: String, reason: String, feedback: (Boolean, String) -> Unit) -> Unit,
         onDismiss: () -> Unit = {},
     ): Boolean {
         val context = app ?: return false
@@ -2385,7 +2384,6 @@ object ProactiveOverlay {
             onStepDone = onStepDone,
             onReplySubmit = onReplySubmit,
             onLaunchLive = onLaunchLive,
-            onHolidayStart = onHolidayStart,
             onDismiss = onDismiss,
         )
         return try {
@@ -2944,15 +2942,12 @@ object ProactiveOverlay {
         private val onStepDone: () -> Unit,
         private val onReplySubmit: (replyText: String, feedback: (Boolean, String) -> Unit) -> Unit,
         private val onLaunchLive: () -> Unit,
-        private val onHolidayStart: (kind: String, reason: String, feedback: (Boolean, String) -> Unit) -> Unit,
         private val onDismiss: () -> Unit,
     ) {
         private val wm = context.getSystemService(WindowManager::class.java)
         private var root: View? = null
         private var statusView: TextView? = null
         private var replyInput: EditText? = null
-        private var holidayReasonInput: EditText? = null
-        private var holidayPanel: LinearLayout? = null
         private var repliedOk = false
         private var stepConfirmed = false
         private var holidayActive = false
@@ -2986,7 +2981,7 @@ object ProactiveOverlay {
 
         private fun tryClose() {
             if (!UnifiedInterventionPolicy.canDismissDirectly(spec, repliedOk, stepConfirmed, holidayActive)) {
-                setStatus("当前是强制推进节点：请点完成推进、回复真实进展或申请受控临时放假，不能直接划走", isError = true)
+                setStatus("当前是强制推进节点：请点完成推进或回复真实进展（如确需临时放行某 App，请向 🐋 大鱼·鲸澜 申请定向通行证）", isError = true)
                 return
             }
             destroy()
@@ -3175,10 +3170,9 @@ object ProactiveOverlay {
                 })
             }
 
-            // Secondary row: Yuma Live + Controlled Holiday Valve
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            // Secondary row: Yuma Live + Jinglan targeted-pass hint (no instant shortcut bypass)
             if (spec.allowLiveRelay) {
-                row.addView(TextView(context).apply {
+                card.addView(TextView(context).apply {
                     text = "🎙️ 语锚 Live 陪伴"
                     gravity = Gravity.CENTER
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -3196,85 +3190,15 @@ object ProactiveOverlay {
                         onLaunchLive()
                         destroy()
                     }
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = context.dp(8f)
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = context.dp(8f)
                 })
             }
-            row.addView(TextView(context).apply {
-                text = "🌿 临时放假 / 缓一缓"
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            card.addView(TextView(context).apply {
+                text = "急事放行请向「🐋 大鱼·鲸澜」申请单 App 定向限时通行证（15–30 分钟到期自锁）"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTextColor(inkMuted)
-                setPadding(context.dp(10f), context.dp(10f), context.dp(10f), context.dp(10f))
-                background = GradientDrawable().apply {
-                    cornerRadius = context.dp(10f).toFloat()
-                    setColor(insetBg)
-                    setStroke(1, hairline)
-                }
-                isClickable = true
-                setOnClickListener {
-                    holidayPanel?.visibility = if (holidayPanel?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f))
-            card.addView(row)
-
-            // Expandable Controlled Holiday sub-panel
-            val hPanel = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                visibility = View.GONE
-                setPadding(0, context.dp(10f), 0, 0)
-            }
-            val hInput = EditText(context).apply {
-                hint = "填至少 6 字真实原因（如：陪家人就医需接电话，到点自动恢复）"
-                setHintTextColor(inkMuted)
-                setTextColor(ink)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                minLines = 2
-                setPadding(context.dp(10f), context.dp(8f), context.dp(10f), context.dp(8f))
-                background = GradientDrawable().apply {
-                    cornerRadius = context.dp(10f).toFloat()
-                    setColor(insetBg)
-                    setStroke(1, hairline)
-                }
-            }
-            holidayReasonInput = hInput
-            hPanel.addView(hInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = context.dp(8f)
             })
-            hPanel.addView(TextView(context).apply {
-                text = "确认开启「缓一缓 30 分钟」（到期自动回锁）"
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(orange)
-                setPadding(context.dp(10f), context.dp(10f), context.dp(10f), context.dp(10f))
-                background = GradientDrawable().apply {
-                    cornerRadius = context.dp(10f).toFloat()
-                    setColor(Color.parseColor("#18EA580C"))
-                    setStroke(1, Color.parseColor("#55EA580C"))
-                }
-                isClickable = true
-                setOnClickListener {
-                    val v = UnifiedInterventionPolicy.validateHolidayReason(hInput.text?.toString())
-                    if (!v.ok) {
-                        setStatus(v.error, isError = true)
-                        return@setOnClickListener
-                    }
-                    setStatus("正在申请受控临时放假…", isError = false)
-                    onHolidayStart("rest_30m", v.reason) { ok, msg ->
-                        main.post {
-                            if (ok) {
-                                holidayActive = true
-                                destroy()
-                            } else {
-                                setStatus(msg.ifBlank { "临时放假未批准（额度可能已满）" }, isError = true)
-                            }
-                        }
-                    }
-                }
-            })
-            holidayPanel = hPanel
-            card.addView(hPanel)
 
             val maxW = minOf((context.resources.displayMetrics.widthPixels * 0.94f).toInt(), context.dp(430f))
             scrim.addView(card, FrameLayout.LayoutParams(maxW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))

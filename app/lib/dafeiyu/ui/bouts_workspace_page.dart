@@ -549,90 +549,6 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     }
   }
 
-  Future<void> _openHolidaySheetFromToday() async {
-    final hol = EditorialTokens.asMap(_toolkit['holidayStatus']);
-    final active = EditorialTokens.asMap(hol['active']);
-    if (active.isNotEmpty) {
-      await _channel.toolkitOp({'action': 'controlled_holiday_valve', 'subAction': 'end'});
-      await _refresh(silent: true);
-      if (!mounted) return;
-      setState(() => _banner = '已提前收假，恢复正常专心推进锁');
-      return;
-    }
-    final quotas = EditorialTokens.asMap(hol['quotas']);
-    var pickedKind = 'rest_30m';
-    final reasonCtrl = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          key: const ValueKey('today-holiday-dialog'),
-          title: const Text('受控「临时放假 / 缓一缓」'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('仍由调度器握总控权：写清至少 6 字真实原因即可合法减压，到点自动恢复硬锁。'),
-                const SizedBox(height: 10),
-                for (final k in const ['rest_30m', 'half_day_4h', 'day_holiday'])
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    onTap: () => setLocal(() => pickedKind = k),
-                    leading: Icon(
-                      pickedKind == k ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                      color: pickedKind == k ? EditorialTokens.goldBright : EditorialTokens.inkSubtle,
-                    ),
-                    title: Text('${EditorialTokens.asMap(quotas[k])['label'] ?? k}'),
-                    subtitle: Text(
-                      '${EditorialTokens.asMap(quotas[k])['limitLabel'] ?? ''} · 剩 ${EditorialTokens.asInt(EditorialTokens.asMap(quotas[k])['remaining'], 1)} 次',
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                TextField(
-                  key: const ValueKey('today-holiday-reason-input'),
-                  controller: reasonCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: '真实原因（至少 6 字）',
-                    hintText: '例如：需要陪家人就医或去处理急事，到点自动恢复',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-            FilledButton(
-              key: const ValueKey('today-holiday-confirm-btn'),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('批准放假'),
-            ),
-          ],
-        ),
-      ),
-    );
-    final reason = reasonCtrl.text.trim();
-    disposeAfterRoute(reasonCtrl);
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    final res = await _channel.toolkitOp({
-      'action': 'controlled_holiday_valve',
-      'subAction': 'request',
-      'kind': pickedKind,
-      'reason': reason,
-    });
-    await _refresh(silent: true);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _banner = res != null && res['ok'] == true
-          ? '🌿 临时放假已生效：$reason（到期自动恢复锁定）'
-          : '未批准：${res?['error'] ?? '原因不足 6 字或今日额度已用完'}';
-    });
-  }
-
   Future<void> _openToolkitSheet() async {
     const fallbackCaps = <Map<String, String>>[
       {'id': 'morning_boot_brief', 'title': '1. 晨间强制开机简报与排程', 'category': '调度', 'desc': '一键生成今日前 2 步并写入推进轨道'},
@@ -644,9 +560,8 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
       {'id': 'habit_streak_shield', 'title': '7. 微习惯与残血保火种连击', 'category': '习惯', 'desc': '在低精力状态用 2 分钟微动作维持不断档'},
       {'id': 'life_risk_defuser', 'title': '8. 第 9 部门现实风控拆弹台', 'category': '拆弹', 'desc': '前往个人内阁扫描重大现实隐雷并建轨道'},
       {'id': 'inspiration_triage_inbox', 'title': '9. 杂念中转匣分拣清理台', 'category': '减噪', 'desc': '查看或录入专注中记下的零散想法'},
-      {'id': 'controlled_holiday_valve', 'title': '10. 受控「临时放假/缓一缓」阀', 'category': '韧性', 'desc': '写明原因申请短暂放假，到点自动恢复锁定'},
-      {'id': 'nightly_auto_review', 'title': '11. 晚间自动复盘与明日锚点', 'category': '沉淀', 'desc': '一键归档今日实打实过关成果并预装明早第一步'},
-      {'id': 'deadline_backwards_planner', 'title': '12. 硬死线自动倒推每日配额', 'category': '全局', 'desc': '按考试/重要截止日计算每日最低推进分钟数'},
+      {'id': 'nightly_auto_review', 'title': '10. 晚间自动复盘与明日锚点', 'category': '沉淀', 'desc': '一键归档今日实打实过关成果并预装明早第一步'},
+      {'id': 'deadline_backwards_planner', 'title': '11. 硬死线自动倒推每日配额', 'category': '全局', 'desc': '按考试/重要截止日计算每日最低推进分钟数'},
     ];
     final remoteCaps = EditorialTokens.asListOfMaps(_toolkit['capabilities']);
     final caps = remoteCaps.isNotEmpty ? remoteCaps : fallbackCaps;

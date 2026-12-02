@@ -8,7 +8,7 @@ import '../channels/proactive_state.dart';
 import 'widgets/editorial_theme.dart';
 
 /// App 内全屏白纸大字「思考汇报台」：
-/// 把「主动说话、晨间排程、2分钟破冰、真实思考汇报、语锚Live、受控临时放假」收在一屏内，
+/// 把「主动说话、晨间排程、2分钟破冰、真实思考汇报、语锚Live」收在一屏内，
 /// 让低专注力用户在 App 内也能零思考成本跟着唯一一步往前推。
 class ThinkingBriefingPage extends StatefulWidget {
   const ThinkingBriefingPage({
@@ -126,92 +126,6 @@ class _ThinkingBriefingPageState extends State<ThinkingBriefingPage> {
     });
   }
 
-  Future<void> _openHolidayDialog() async {
-    final hol = EditorialTokens.asMap(_catalog['holidayStatus']);
-    final active = EditorialTokens.asMap(hol['active']);
-    if (active.isNotEmpty) {
-      await widget.channel.toolkitOp({'action': 'controlled_holiday_valve', 'subAction': 'end'});
-      await _refresh();
-      if (!mounted) return;
-      setState(() => _status = '已提前结束临时放假，恢复专心推进锁');
-      return;
-    }
-    final quotas = EditorialTokens.asMap(hol['quotas']);
-    var pickedKind = 'rest_30m';
-    final reasonCtrl = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('受控「临时放假 / 缓一缓」', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  '调度器仍握总控权，允许你在压力过大或家庭突发情况时受控减压，到点自动恢复锁定。',
-                  style: TextStyle(fontSize: 14.5, color: EditorialTokens.inkBody, height: 1.45),
-                ),
-                const SizedBox(height: 12),
-                for (final k in const ['rest_30m', 'half_day_4h', 'day_holiday'])
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    onTap: () => setLocal(() => pickedKind = k),
-                    leading: Icon(
-                      pickedKind == k ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                      color: pickedKind == k ? EditorialTokens.goldBright : EditorialTokens.inkSubtle,
-                    ),
-                    title: Text(
-                      '${EditorialTokens.asMap(quotas[k])['label'] ?? k}（${EditorialTokens.asMap(quotas[k])['limitLabel'] ?? ''}）',
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: Text(
-                      '剩余 ${EditorialTokens.asInt(EditorialTokens.asMap(quotas[k])['remaining'], 0)} 次',
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: reasonCtrl,
-                  maxLines: 2,
-                  style: const TextStyle(fontSize: 15),
-                  decoration: const InputDecoration(
-                    labelText: '真实原因（至少 6 字，必填）',
-                    hintText: '例如：医院陪床需要接医生电话并办转院手续',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('批准放假')),
-          ],
-        ),
-      ),
-    );
-    final reason = reasonCtrl.text.trim();
-    reasonCtrl.dispose();
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    final res = await widget.channel.toolkitOp({
-      'action': 'controlled_holiday_valve',
-      'subAction': 'request',
-      'kind': pickedKind,
-      'reason': reason,
-    });
-    await _refresh();
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _status = res != null && res['ok'] == true
-          ? '🌿 临时放假已生效：${res['active']?['reason'] ?? reason}（到期自动恢复锁定）'
-          : '未批准：${res?['error'] ?? '原因过短或额度已用完'}';
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final queue = EditorialTokens.asListOfMaps(_catalog['proactiveQueue']);
@@ -223,8 +137,6 @@ class _ThinkingBriefingPageState extends State<ThinkingBriefingPage> {
     final focusId = '${focusStep['id'] ?? ''}';
     final focusTitle = '${focusStep['title'] ?? _morning['headline'] ?? '先生成一个今日最小起步动作'}';
     final risks = EditorialTokens.asListOfMaps(_morning['unresolvedRisks']);
-    final holidayActive = EditorialTokens.asMap(EditorialTokens.asMap(_catalog['holidayStatus'])['active']);
-    final remMin = EditorialTokens.asInt(_catalog['holidayStatus']?['remainingMinutes'], 0);
 
     return AppPage(
       title: '双鱼思考汇报台',
@@ -249,29 +161,6 @@ class _ThinkingBriefingPageState extends State<ThinkingBriefingPage> {
                   child: Text(
                     _status!,
                     style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: EditorialTokens.ink),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (holidayActive.isNotEmpty) ...[
-                MengToGlassCard(
-                  highlighted: true,
-                  accent: EditorialTokens.goldBright,
-                  child: Row(
-                    children: [
-                      const Icon(Icons.spa_outlined, color: EditorialTokens.goldBright, size: 22),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '临时放假进行中（剩 ${remMin}m · ${holidayActive['reason'] ?? ''}）',
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: EditorialTokens.ink),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: _busy ? null : () => unawaited(_openHolidayDialog()),
-                        child: const Text('提前收假'),
-                      ),
-                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -378,32 +267,23 @@ class _ThinkingBriefingPageState extends State<ThinkingBriefingPage> {
                         child: const Text('提交思考汇报并推进', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _busy
-                                  ? null
-                                  : () => unawaited(
-                                        widget.channel.triggerGeminiAutoLive(
-                                          topic: focusTitle,
-                                          brief: '${_morning['briefText'] ?? focusTitle}',
-                                          voiceLine: '思考台接入语锚陪跑：$focusTitle',
-                                        ),
-                                      ),
-                              icon: const Icon(Icons.mic, size: 18),
-                              label: const Text('语锚 Live 陪伴'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _busy ? null : () => unawaited(_openHolidayDialog()),
-                              icon: const Icon(Icons.spa_outlined, size: 18),
-                              label: Text(holidayActive.isNotEmpty ? '结束临时放假' : '临时放假 / 缓一缓'),
-                            ),
-                          ),
-                        ],
+                      OutlinedButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () => unawaited(
+                                  widget.channel.triggerGeminiAutoLive(
+                                    topic: focusTitle,
+                                    brief: '${_morning['briefText'] ?? focusTitle}',
+                                    voiceLine: '思考台接入语锚陪跑：$focusTitle',
+                                  ),
+                                ),
+                        icon: const Icon(Icons.mic, size: 18),
+                        label: const Text('语锚 Live 陪伴'),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        '需临时放行单一外部 App 请向「🐋 大鱼·鲸澜」申请 15–30 分钟定向通行证，到期原生自动回锁。',
+                        style: TextStyle(fontSize: 12.5, color: EditorialTokens.inkMuted),
                       ),
                     ],
                   ),
