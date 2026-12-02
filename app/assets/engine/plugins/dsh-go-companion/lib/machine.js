@@ -76,7 +76,7 @@ export const STATE_TABLE = [
     tools: ['spend_balance', 'set_evening_cap', 'health_check', 'notes_vault', 'fish_index', 'sister_note', 'grant_break', 'workflow_propose', 'capture_review_card', 'gemini_live'] },
   { id: 'standby', priority: 50, enter: ['always'], lock: 'standby', back: null,
     agenda: '待命：帮他挑下一件事、拆出第一步；10 分钟没动就开追问锁。',
-    tools: ['start_task_mode', 'submit_to_wall', 'end_task_mode', 'notes_vault', 'fish_index', 'mount_propose', 'mount_park', 'mount_close', 'open_bout', 'block_apps'] },
+    tools: ['fish_index', 'mount_propose', 'mount_park', 'mount_close', 'open_bout', 'plan_bouts', 'gemini_live', 'block_apps', 'sister_note', 'dafeiyu_control'] },
 ]
 
 /**
