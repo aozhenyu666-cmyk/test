@@ -276,6 +276,7 @@ object BuiltinPluginGuest {
                 "lib/company_routes.js",
                 "lib/dag_engine.js",
                 "lib/daily_os_toolkit.js",
+                "lib/ebbinghaus_engine.js",
                 "lib/policy_state.js",
                 "lib/self_os_engine.js",
             ),

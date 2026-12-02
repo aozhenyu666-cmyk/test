@@ -57,6 +57,14 @@ import { readLedger } from './ledger.js'
 import { dayString } from './daily.js'
 import { generateAcceptanceCode, verifyAcceptanceCode } from './acceptance_hmac.js'
 import {
+  cleanEbbinghausState,
+  createEbbinghausItem,
+  deleteEbbinghausItem,
+  listEbbinghausItems,
+  reviewEbbinghausItem,
+  updateEbbinghausItem,
+} from './ebbinghaus_engine.js'
+import {
   BUILTIN_CHECKLIST_TEMPLATES,
   TOOLKIT_CAPABILITIES,
   buildMorningBriefAndSchedule,
@@ -96,6 +104,9 @@ export function createCompanyRoutes({
 
   const loadSelfOs = (now = Date.now()) => cleanSelfOsState(readState(stateFile('self-os.json'), null), now)
   const saveSelfOs = (st) => writeJson(stateFile('self-os.json'), st)
+
+  const loadEbbinghaus = (now = Date.now()) => cleanEbbinghausState(readState(stateFile('ebbinghaus-store.json'), null), now)
+  const saveEbbinghaus = (st) => writeJson(stateFile('ebbinghaus-store.json'), st)
 
   const hasPolicyFile = () => Boolean(readState(stateFile('policy-state.json'), null))
   const loadPolicy = (now = Date.now()) => {
@@ -767,7 +778,19 @@ export function createCompanyRoutes({
       return { v: 1, ok: true, chronotype }
     }
     if (action === 'feynman_micro_drill') {
-      if (b.answer) {
+      const ebSt = loadEbbinghaus(now)
+      if (b.answer || b.feedback) {
+        if (String(b.cardId || '').startsWith('eb-')) {
+          const fb = b.feedback || (Number(b.grade) === 1 ? 'forgotten' : (Number(b.grade) === 2 ? 'fuzzy' : 'remembered'))
+          const r = reviewEbbinghausItem(ebSt, { id: b.cardId, feedback: fb, answer: b.answer }, now)
+          if (!r.ok) return { v: 1, ...r, state: undefined }
+          saveEbbinghaus(r.state)
+          const rw = loadRewardState(now, tz)
+          rw.balanceMinutes += r.rewardEarned || 0
+          saveRewardState(rw)
+          record?.({ state: 'feynman-drill-pass', at: now, cardId: r.item.id, rewardEarned: r.rewardEarned, feedback: r.feedback })
+          return { v: 1, ok: true, ebbinghaus: true, item: r.item, feedback: r.feedback, rewardEarned: r.rewardEarned, rewardPool: rw }
+        }
         const res = gradeFeynmanDrill(tk, { cardId: b.cardId, answer: b.answer, grade: b.grade, now })
         if (!res.ok) return { v: 1, ...res, state: undefined }
         saveToolkit(res.state)
@@ -776,6 +799,18 @@ export function createCompanyRoutes({
         saveRewardState(rw)
         record?.({ state: 'feynman-drill-pass', at: now, cardId: res.card.id, rewardEarned: res.rewardEarned })
         return { v: 1, ...res, rewardPool: rw, state: undefined }
+      }
+      const ebListed = listEbbinghausItems(ebSt, { now, tz })
+      const topDue = ebListed.dueQueue.find((x) => x.dueNow) || ebListed.dueQueue[0]
+      if (topDue) {
+        return {
+          v: 1,
+          ok: true,
+          ebbinghaus: true,
+          card: { id: topDue.id, prompt: topDue.title, keyPoint: topDue.content, tags: topDue.tags, stageLabel: topDue.stageLabel },
+          dueCount: ebListed.dueNowCount,
+          total: ebListed.total,
+        }
       }
       return { v: 1, ...pickNextFeynmanDrill(tk, { now }) }
     }
@@ -1186,9 +1221,57 @@ export function createCompanyRoutes({
     return shared
   }
 
+  function ebbinghausRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    const action = String(b.action || 'list').trim()
+    const st = loadEbbinghaus(now)
+
+    if (action === 'list' || action === 'summary') {
+      const listed = listEbbinghausItems(st, { tag: b.tag, q: b.q, now, tz })
+      return { v: 1, ...listed }
+    }
+    if (action === 'create') {
+      const res = createEbbinghausItem(st, b, now)
+      if (!res.ok) return { v: 1, ok: false, error: res.error }
+      saveEbbinghaus(res.state)
+      record?.({ state: 'ebbinghaus-create', at: now, id: res.item.id, title: res.item.title })
+      return { v: 1, ok: true, item: res.item, ...listEbbinghausItems(res.state, { tag: b.tag, q: b.q, now, tz }) }
+    }
+    if (action === 'update') {
+      const res = updateEbbinghausItem(st, b, now)
+      if (!res.ok) return { v: 1, ok: false, error: res.error }
+      saveEbbinghaus(res.state)
+      return { v: 1, ok: true, item: res.item, ...listEbbinghausItems(res.state, { tag: b.tag, q: b.q, now, tz }) }
+    }
+    if (action === 'delete') {
+      const res = deleteEbbinghausItem(st, b, now)
+      if (!res.ok) return { v: 1, ok: false, error: res.error }
+      saveEbbinghaus(res.state)
+      return { v: 1, ok: true, deletedId: res.deletedId, ...listEbbinghausItems(res.state, { tag: b.tag, q: b.q, now, tz }) }
+    }
+    if (action === 'review') {
+      const res = reviewEbbinghausItem(st, { id: b.id, feedback: b.feedback, answer: b.answer }, now)
+      if (!res.ok) return { v: 1, ok: false, error: res.error }
+      saveEbbinghaus(res.state)
+      record?.({ state: 'ebbinghaus-review', at: now, id: res.item.id, feedback: res.feedback, stage: res.item.stageLabel })
+      return {
+        v: 1,
+        ok: true,
+        item: res.item,
+        feedback: res.feedback,
+        isWeak: res.isWeak,
+        ...listEbbinghausItems(res.state, { tag: b.tag, q: b.q, now, tz }),
+      }
+    }
+    return { v: 1, ok: false, error: `未知 ebbinghaus action: ${action}` }
+  }
+
   return {
     dagRoute,
     selfOsRoute,
+    ebbinghausRoute,
     companyRoute,
     jitLeaseRoute,
     deepTutorReceiptRoute,
