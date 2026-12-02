@@ -206,3 +206,33 @@ export function exportImportantMemories(db, kbDir, now = Date.now()) {
     return false
   }
 }
+
+const COMPANION_VIOLATION_LINE_RE =
+  /(intercept-hit|blocked-open|escalation|disarm|breach|verify-overdue|CONTRACT_OVERDUE_STRICT|overdueSeals|overdueBlocks|cadenceOverdue|逾期严格锁|P3验收锁|P3\s*验收锁|扣罚|违规扣分|违约(?:记录|次数)|拦截(?:了|命中|\d+|记录)|冷静撤回期|overdue)/i
+
+const COMPANION_HIDDEN_BLOCK_IDS = new Set(['telemetry-contradiction', 'withdrawal'])
+
+/**
+ * 小鱼（鱼丸）上下文物理围栏：剥除所有违规/拦截/升级惩罚日志，保持零负罪感纯陪伴通道。
+ */
+export function sanitizeCompanionContextText(text) {
+  if (!text) return ''
+  return String(text)
+    .split(/\r?\n/)
+    .filter((line) => !COMPANION_VIOLATION_LINE_RE.test(line))
+    .join('\n')
+    .trim()
+}
+
+export function filterCompanionBlocks(blocks) {
+  if (!Array.isArray(blocks)) return []
+  const out = []
+  for (const b of blocks) {
+    if (!b || !b.text) continue
+    if (COMPANION_HIDDEN_BLOCK_IDS.has(b.id)) continue
+    const cleaned = sanitizeCompanionContextText(b.text)
+    if (!cleaned) continue
+    out.push({ ...b, text: cleaned })
+  }
+  return out
+}

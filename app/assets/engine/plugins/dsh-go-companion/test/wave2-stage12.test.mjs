@@ -111,8 +111,8 @@ async function withHome(fn, cfg = {}) {
   }
 }
 
-test('红线校验：ALL_TOOLS 保持 41 把且 Gemini 仍在 WORK_DEFAULT', () => {
-  assert.equal(ALL_TOOLS.length, 41)
+test('红线校验：ALL_TOOLS 收敛至 39 把（裁剪 stance）且 Gemini 仍在 WORK_DEFAULT', () => {
+  assert.equal(ALL_TOOLS.length, 39)
   assert.equal(WORK_DEFAULT.includes('com.google.android.apps.bard'), true)
 })
 

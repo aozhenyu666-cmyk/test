@@ -49,7 +49,7 @@ import {
   seedFromCommitments,
   seedFromMemory,
 } from './garden.js'
-import { lastReplyClass, exportImportantMemories, readCommitments, readCorePersona, readMood, readMoodSummary } from './context.js'
+import { filterCompanionBlocks, lastReplyClass, exportImportantMemories, readCommitments, readCorePersona, readMood, readMoodSummary, sanitizeCompanionContextText } from './context.js'
 import { cleanPhone, funToday, worthObserving } from './phone.js'
 // 外接 APP：他自己声明的应用名单（config.apps）压过内置的娱乐类包名表。
 import { blockDuringLock, cleanApps, declaredFun, emergencyPackages, remark, roleOf } from './apps.js'
@@ -7858,15 +7858,17 @@ export function apply(ctx) {
       // R9 第五项：妹妹报的线索，只有姐姐这一轮看得到（content 层，可裁）。
       { id: 'clues', layer: 'content', priority: 12, text: cueLines.join('\n') },
     ]
+    // 小鱼（companion）上下文零违规/拦截/升级惩罚过滤
+    const effectiveBlocks = role === 'companion' ? filterCompanionBlocks(blocks) : blocks
     // B3：depth 接 P0-3 预算——`config.ctxDepth` 是 low/mid/high（30%/60%/100%），只压内容层。
     // 外层加安全降级：哪怕用户未来把自定义 card 写超长，也绝不把对话轮崩掉。
     let fitted
     try {
-      fitted = fitBudget(blocks, depthBudget(config.ctxDepth, config.ctxBudget))
+      fitted = fitBudget(effectiveBlocks, depthBudget(config.ctxDepth, config.ctxBudget))
     } catch {
       const safeConstraint = [
-        { id: 'persona', layer: 'constraint', priority: 100, text: String(blocks[0].text || '').slice(0, 1200) },
-        { id: 'capability', layer: 'constraint', priority: 90, text: String(blocks[2].text || '').slice(0, 450) },
+        { id: 'persona', layer: 'constraint', priority: 100, text: String(effectiveBlocks[0]?.text || '').slice(0, 1200) },
+        { id: 'capability', layer: 'constraint', priority: 90, text: String(effectiveBlocks[2]?.text || '').slice(0, 450) },
         { id: 'emotion', layer: 'state', priority: 58, text: emotionBlockText },
       ]
       fitted = fitBudget(safeConstraint)
@@ -8205,7 +8207,7 @@ export function apply(ctx) {
         controlTool(), startTaskTool(role), blockTool(role), tightenTool(role), relaxTool(role),
         wallTool(role), verdictTool(role), breakTool(role), endTaskTool(role),
         dailyPlanTool(role), dailyReviewTool(role), predictTool(role), workflowTool(role),
-        takeStanceTool(role), reviseStanceTool(role), proposeCovenantTool(role), addCheckpointsTool(role), startWorkTool(role), spendBalanceTool(role), eveningCapTool(role), healthTool(), captureReviewCardTool(), rateReviewCardTool(),
+        proposeCovenantTool(role), addCheckpointsTool(role), startWorkTool(role), spendBalanceTool(role), eveningCapTool(role), healthTool(), captureReviewCardTool(), rateReviewCardTool(),
         mountProposeTool(role), mountParkTool(role), mountCloseTool(role),
         fishIndexTool(), presetTool(role), brainTool(role), composeBoutTool(role),
         openBoutTool(role), planBoutsTool(role),
@@ -8241,7 +8243,7 @@ export function apply(ctx) {
         name: 'dafeiyu-lock-truth',
         order: 860,
         interpolate: false,
-        text: () => buildLockTruthContext(),
+        text: () => (role === 'companion' ? sanitizeCompanionContextText(buildLockTruthContext()) : buildLockTruthContext()),
       })
       if (typeof offTruth === 'function') ctxOffs.push(offTruth)
     } catch (error) {
