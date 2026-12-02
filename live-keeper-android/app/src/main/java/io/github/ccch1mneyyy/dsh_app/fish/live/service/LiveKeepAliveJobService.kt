@@ -2,7 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.fish.live.service
 
 import android.app.job.JobParameters
 import android.app.job.JobService
-import io.github.ccch1mneyyy.dsh_app.fish.live.core.FishLiveStore
+import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 
 /**
  * Persisted JobService backup that revives LiveKeeperService if both foreground service

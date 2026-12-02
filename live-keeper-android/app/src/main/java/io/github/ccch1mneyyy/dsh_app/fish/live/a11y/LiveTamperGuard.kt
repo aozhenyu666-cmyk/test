@@ -1,7 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.fish.live.a11y
 
 import android.accessibilityservice.AccessibilityService
-import io.github.ccch1mneyyy.dsh_app.fish.live.core.FishLiveStore
+import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveTamperPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.ScheduleAndGatePolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveDeviceAdminReceiver

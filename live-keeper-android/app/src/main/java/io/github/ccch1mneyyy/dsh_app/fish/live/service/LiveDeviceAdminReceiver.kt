@@ -5,7 +5,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import io.github.ccch1mneyyy.dsh_app.fish.live.core.FishLiveStore
+import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 
 /**
  * Device administrator receiver providing two core anti-bypass guarantees:

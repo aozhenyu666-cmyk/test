@@ -9,7 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import io.github.ccch1mneyyy.dsh_app.fish.live.bridge.FishLiveReceiver
-import io.github.ccch1mneyyy.dsh_app.fish.live.core.FishLiveStore
+import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 
 /**
  * Multi-layer low-overhead keepalive scheduler:
