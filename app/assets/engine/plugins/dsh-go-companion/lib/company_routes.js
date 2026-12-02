@@ -65,6 +65,17 @@ import {
   updateEbbinghausItem,
 } from './ebbinghaus_engine.js'
 import {
+  addDailyCapture,
+  appendObsidianL1Line,
+  buildCaptureSummary,
+  cleanDailyCaptureState,
+  flushOfflineOutboxItems,
+  recordRetroLog,
+  resolveStagnantItem,
+  setDailyMetrics,
+} from './daily_capture.js'
+import { PINNED_OBSIDIAN_VAULT, checkPinnedVaultHealth } from './vault_wall.js'
+import {
   BUILTIN_CHECKLIST_TEMPLATES,
   TOOLKIT_CAPABILITIES,
   buildMorningBriefAndSchedule,
@@ -96,6 +107,7 @@ export function createCompanyRoutes({
   loadHorizons,
   onSyncCards,
   onSyncStele,
+  onCreditRetroTime,
   loadBankQuestions,
   readLegacyFunBalance,
 } = {}) {
@@ -107,6 +119,9 @@ export function createCompanyRoutes({
 
   const loadEbbinghaus = (now = Date.now()) => cleanEbbinghausState(readState(stateFile('ebbinghaus-store.json'), null), now)
   const saveEbbinghaus = (st) => writeJson(stateFile('ebbinghaus-store.json'), st)
+
+  const loadDailyCapture = (now = Date.now()) => cleanDailyCaptureState(readState(stateFile('daily-capture.json'), null), now)
+  const saveDailyCapture = (st) => writeJson(stateFile('daily-capture.json'), st)
 
   const hasPolicyFile = () => Boolean(readState(stateFile('policy-state.json'), null))
   const loadPolicy = (now = Date.now()) => {
@@ -1268,10 +1283,124 @@ export function createCompanyRoutes({
     return { v: 1, ok: false, error: `未知 ebbinghaus action: ${action}` }
   }
 
+  function captureRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    const action = String(b.action || 'summary').trim()
+    const st = loadDailyCapture(now)
+    const dag = loadDag(now)
+    const vaultHealth = checkPinnedVaultHealth(b.vaultPath || PINNED_OBSIDIAN_VAULT)
+
+    if (action === 'summary' || action === 'list') {
+      return { v: 1, ...buildCaptureSummary(st, { dagTasks: dag.tasks, vaultHealth, now, tz }) }
+    }
+    if (action === 'capture') {
+      const res = addDailyCapture(st, {
+        kind: b.kind,
+        text: b.text || b.content,
+        tags: b.tags,
+        clientId: b.clientId,
+      }, { now, tz })
+      if (!res.ok) return { v: 1, ok: false, error: res.error }
+      saveDailyCapture(res.state)
+      const obs = appendObsidianL1Line(b.vaultPath || PINNED_OBSIDIAN_VAULT, {
+        kind: res.item.kind,
+        text: res.item.text,
+        tags: res.item.tags,
+        now,
+        tz,
+      })
+      if (b.mirrorEbbinghaus === true) {
+        const eb = createEbbinghausItem(loadEbbinghaus(now), {
+          title: res.item.text.slice(0, 60),
+          content: res.item.text,
+          tags: res.item.tags,
+          source: 'capture',
+          dueNow: false,
+        }, now)
+        if (eb.ok) saveEbbinghaus(eb.state)
+      }
+      record?.({ state: 'daily-capture', at: now, kind: res.item.kind, id: res.item.id })
+      return {
+        v: 1,
+        ok: true,
+        item: res.item,
+        duplicate: res.duplicate,
+        obsidian: obs,
+        ...buildCaptureSummary(res.state, { dagTasks: dag.tasks, vaultHealth, now, tz }),
+      }
+    }
+    if (action === 'metrics') {
+      const res = setDailyMetrics(st, b, { now, tz })
+      saveDailyCapture(res.state)
+      record?.({ state: 'daily-metrics', at: now, day: res.metrics.day, energy: res.metrics.energy, focus: res.metrics.focus })
+      return {
+        v: 1,
+        ok: true,
+        metrics: res.metrics,
+        ...buildCaptureSummary(res.state, { dagTasks: dag.tasks, vaultHealth, now, tz }),
+      }
+    }
+    if (action === 'retro_log') {
+      const res = recordRetroLog(st, b, { now, tz })
+      if (!res.ok) return { v: 1, ok: false, error: res.error }
+      saveDailyCapture(res.state)
+      if (typeof onCreditRetroTime === 'function') {
+        try {
+          onCreditRetroTime({ title: res.retro.title, minutes: res.breakCreditMinutes, at: now, tz })
+        } catch {}
+      }
+      const obs = appendObsidianL1Line(b.vaultPath || PINNED_OBSIDIAN_VAULT, {
+        kind: 'retro_log',
+        text: `${res.retro.title}（${res.retro.minutes}m，+${res.breakCreditMinutes}m）：${res.retro.evidence}`,
+        tags: ['事后补录'],
+        now,
+        tz,
+      })
+      record?.({ state: 'retro-log-credit', at: now, title: res.retro.title, minutes: res.retro.minutes, reward: res.breakCreditMinutes })
+      return {
+        v: 1,
+        ok: true,
+        retro: res.retro,
+        breakCreditMinutes: res.breakCreditMinutes,
+        obsidian: obs,
+        ...buildCaptureSummary(res.state, { dagTasks: dag.tasks, vaultHealth, now, tz }),
+      }
+    }
+    if (action === 'declutter') {
+      const res = resolveStagnantItem(st, { id: b.id, choice: b.choice, now })
+      if (!res.ok) return { v: 1, ok: false, error: res.error }
+      saveDailyCapture(res.state)
+      record?.({ state: 'stagnant-declutter', at: now, id: res.id, choice: res.choice })
+      return {
+        v: 1,
+        ok: true,
+        id: res.id,
+        choice: res.choice,
+        ...buildCaptureSummary(res.state, { dagTasks: dag.tasks, vaultHealth, now, tz }),
+      }
+    }
+    if (action === 'flush_outbox') {
+      const res = flushOfflineOutboxItems(st, b.items, { now, tz })
+      saveDailyCapture(res.state)
+      record?.({ state: 'outbox-flushed', at: now, imported: res.imported, duplicates: res.duplicates })
+      return {
+        v: 1,
+        ok: true,
+        imported: res.imported,
+        duplicates: res.duplicates,
+        ...buildCaptureSummary(res.state, { dagTasks: dag.tasks, vaultHealth, now, tz }),
+      }
+    }
+    return { v: 1, ok: false, error: `未知 capture action: ${action}` }
+  }
+
   return {
     dagRoute,
     selfOsRoute,
     ebbinghausRoute,
+    captureRoute,
     companyRoute,
     jitLeaseRoute,
     deepTutorReceiptRoute,
