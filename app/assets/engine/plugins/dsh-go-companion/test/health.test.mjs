@@ -54,3 +54,19 @@ test('Live 掉回文字页与高频掉麦预警带直修入口 live_core', () =>
   assert.equal(notifItem?.level, 'warn')
   assert.equal(notifItem?.fix, 'notificationListener')
 })
+
+test('Obsidian 固定主库未挂载时显式报 error 且不静默回落', () => {
+  const items = healthItems({
+    ...GOOD,
+    vault: '',
+    vaultHealth: {
+      mounted: false,
+      path: '/sdcard/Documents/obsidian/test/大肥鱼',
+      error: 'Obsidian 主库未挂载或不存在：/sdcard/Documents/obsidian/test/大肥鱼',
+    },
+  })
+  const v = items.find((x) => x.id === 'vault')
+  assert.equal(v?.level, 'error')
+  assert.match(v?.label, /未挂载/)
+  assert.match(v?.detail, /\/sdcard\/Documents\/obsidian\/test\/大肥鱼/)
+})

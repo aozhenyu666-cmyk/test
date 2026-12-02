@@ -306,8 +306,15 @@ export function agendaLines(state) {
 
 /** 常见的笔记库位置（Obsidian 默认、手动放的）。 */
 export const NOTES_CANDIDATES = [
-  '/sdcard/Documents/Obsidian', '/sdcard/Obsidian', '/sdcard/Documents/obsidian',
-  '/sdcard/Documents/Notes', '/sdcard/Documents/笔记', '/sdcard/Notes', '/sdcard/笔记',
+  '/sdcard/Documents/obsidian/test',
+  '/sdcard/Documents/obsidian/test/大肥鱼',
+  '/sdcard/Documents/Obsidian',
+  '/sdcard/Obsidian',
+  '/sdcard/Documents/obsidian',
+  '/sdcard/Documents/Notes',
+  '/sdcard/Documents/笔记',
+  '/sdcard/Notes',
+  '/sdcard/笔记',
 ]
 
 /** 妹妹的几种特殊开场（/plan 定的理由）。 */

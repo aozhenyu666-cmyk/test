@@ -272,7 +272,27 @@ export function appendAudit(kb, day, when, text) {
 // ---------------------------------------------------------------- 找笔记库
 
 /** Obsidian 库常在的上一级目录。 */
-export const VAULT_ROOTS = ['/sdcard/Documents', '/sdcard/Documents/Obsidian', '/sdcard/Obsidian', '/sdcard']
+export const VAULT_ROOTS = [
+  '/sdcard/Documents/obsidian/test',
+  '/sdcard/Documents/obsidian',
+  '/sdcard/Documents',
+  '/sdcard/Documents/Obsidian',
+  '/sdcard/Obsidian',
+  '/sdcard',
+]
+export const PINNED_OBSIDIAN_VAULT = '/sdcard/Documents/obsidian/test/大肥鱼'
+
+export function checkPinnedVaultHealth(pinnedPath = PINNED_OBSIDIAN_VAULT) {
+  const exists = isDirAt(pinnedPath) || isDirAt('/sdcard/Documents/obsidian/test')
+  if (!exists) {
+    return {
+      mounted: false,
+      path: pinnedPath,
+      error: `Obsidian 主库未挂载或不存在：${pinnedPath}（禁止静默降级到隐藏目录）`,
+    }
+  }
+  return { mounted: true, path: pinnedPath, error: '' }
+}
 
 function isDirAt(p) {
   try {

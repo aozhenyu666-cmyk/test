@@ -733,6 +733,40 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                 )
                 result.success(InvincibleGuardStore.statusMap(context))
             }
+            "enqueueOfflineCapture" -> {
+                val kind = call.argument<String>("kind")?.trim().orEmpty().ifEmpty { "thought" }
+                val text = call.argument<String>("text")?.trim().orEmpty()
+                val rawTags = call.argument<List<*>>("tags").orEmpty()
+                val tags = rawTags.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                result.success(OfflineCaptureOutbox.enqueue(context, kind, text, tags))
+            }
+            "vaultHealth" -> {
+                val health = OfflineCaptureOutbox.checkVaultHealth().toMutableMap()
+                health["pendingOutbox"] = OfflineCaptureOutbox.pendingCount(context)
+                result.success(health)
+            }
+            "flushOfflineOutbox" -> {
+                val pending = OfflineCaptureOutbox.readPending(context)
+                if (pending.isEmpty()) {
+                    result.success(linkedMapOf("ok" to true, "flushed" to 0, "remaining" to 0))
+                } else {
+                    val sentIds = pending.mapNotNull { it["clientId"] as? String }.toSet()
+                    ProactiveRuntime.fetchPluginRoute(
+                        { status, _, decoded ->
+                            val m = decoded as? Map<*, *>
+                            if (status in 200..299 && m?.get("ok") == true) {
+                                val remaining = OfflineCaptureOutbox.ackFlushed(context, sentIds)
+                                result.success(linkedMapOf("ok" to true, "flushed" to sentIds.size, "remaining" to remaining))
+                            } else {
+                                result.success(linkedMapOf("ok" to false, "flushed" to 0, "remaining" to pending.size, "error" to ((m?.get("error") as? String) ?: "engine_offline")))
+                            }
+                        },
+                        "POST",
+                        "/capture",
+                        linkedMapOf("action" to "flush_outbox", "items" to pending, "timeZone" to BeijingClock.ZONE.id),
+                    )
+                }
+            }
             else -> result.notImplemented()
         }
     }

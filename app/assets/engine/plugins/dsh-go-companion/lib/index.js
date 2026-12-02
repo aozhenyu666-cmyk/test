@@ -269,7 +269,7 @@ import {
 import { executeCapability } from './capabilities.js'
 import { matchLorebook } from '../../dsh-go-memory/lib/lorebook.js'
 import {
-  AUDIT_DIR, PENDING_FILE, RULES_COOLDOWN_DAYS, RULES_FILE, WALL_DIR, appendAudit, classifyRules, parseRules, readText as readVaultText, rulesNeedSwitchKeys,
+  AUDIT_DIR, PENDING_FILE, RULES_COOLDOWN_DAYS, RULES_FILE, WALL_DIR, appendAudit, checkPinnedVaultHealth, classifyRules, parseRules, readText as readVaultText, rulesNeedSwitchKeys,
   findObsidianVault, renderPending, renderRules, renderTaskNote, taskNotePath, updatePending, writeText as writeVaultText,
 } from './vault_wall.js'
 import { GEMINI_PACKAGES, computeGeminiGentleAccounting, driftPull, geminiBrief, geminiLines, geminiMode, geminiSteps, inGemini, recapMarkdown, trackGemini } from './gemini.js'
@@ -9312,6 +9312,7 @@ export function apply(ctx) {
           ...v4Hub.todayViewV4(),
           locksOverview: buildLocksOverview(nowToday),
           liveCore: liveCoreSummary(nowToday),
+          vaultHealth: checkPinnedVaultHealth(),
           ...(overdoseToday ? { overdose: overdoseToday } : {}),
           ...(blackoutToday ? { blackout: blackoutToday } : {}),
           ...(chaosToday ? { chaos: chaosToday } : {}),
@@ -9544,12 +9545,14 @@ export function apply(ctx) {
     const um = safe(() => buildUnifiedModeNow(now, tz), null)
     const emCap = Number(info?.emergencyDisarmDailyCap) || 0
     const emUsed = Number(pl?.emergency?.count) || 0
+    const vaultDir = safe(() => vaultKb(), '') || ''
     const facts = {
       now, lastPlanAt,
       lockShadow: config.lockShadow === true,
       hardCapped: Boolean(info?.hardInterventions?.capped),
       emergencyLeft: emCap ? Math.max(0, emCap - emUsed) : null,
-      vault: safe(() => vaultKb(), '') || '',
+      vault: vaultDir,
+      ...(!vaultDir ? { vaultHealth: checkPinnedVaultHealth() } : {}),
       bankCount: safe(() => bankCount(), 0),
       verifyEnabled: vv.enabled !== false, verifyActive: vv.active === true, recovery: vv.recovery === true,
       timelineToday: todays.length,

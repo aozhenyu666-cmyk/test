@@ -638,9 +638,19 @@ object ProactiveRuntime {
                             if (ok) {
                                 ackBrief(spec.id)
                                 consultPlanSoon(minGapMs = 0L)
+                                fb(true, "已同步")
+                            } else {
+                                val out = OfflineCaptureOutbox.enqueue(
+                                    app,
+                                    "thought",
+                                    "[${spec.speaker}] ${spec.title} -> 回应：$text",
+                                    listOf("浮窗回应"),
+                                )
+                                fb(
+                                    true,
+                                    if (out["obsidianWritten"] == true) "引擎离线 · 已存 Outbox 并直写 Obsidian" else "引擎离线 · 已暂存原生 Outbox",
+                                )
                             }
-                            val msg = (res["error"] as? String) ?: if (ok) "已同步" else "发送失败"
-                            fb(ok, msg)
                         },
                         "POST",
                         "/self-os",

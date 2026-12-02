@@ -23,8 +23,19 @@ export function healthItems(f = {}) {
   if (f.hardCapped) out.push(warn('hard-cap', '锁', '今天的硬干预用满了', '余下时间只提醒，不再自动锁 / 接管（深夜锁和到点没过保底的锁照旧）'))
   if (f.emergencyLeft === 0) out.push(warn('emergency', '锁', '今天的紧急解除用完了', '真有急事：电话、短信、支付、导航永远不锁'))
   // ---- 笔记库
-  if (!f.vault) out.push(bad('vault', '笔记库', '没连 Obsidian 笔记库', '公约、模板、回执、体检记录只能存在手机里，电脑那边看不到', 'vault'))
-  else out.push(ok('vault', '笔记库', '笔记库连着', f.vault))
+  if (f.vaultHealth && f.vaultHealth.mounted === false) {
+    out.push(bad(
+      'vault',
+      '笔记库',
+      'Obsidian 主库未挂载（禁止静默回落）',
+      f.vaultHealth.error || '请确认 /sdcard/Documents/obsidian/test/大肥鱼/ 已开启存储权限并挂载',
+      'vault',
+    ))
+  } else if (!f.vault) {
+    out.push(bad('vault', '笔记库', '没连 Obsidian 笔记库', '公约、模板、回执、体检记录只能存在手机里，电脑那边看不到', 'vault'))
+  } else {
+    out.push(ok('vault', '笔记库', '笔记库连着', f.vault))
+  }
   // ---- 验收
   if (!f.bankCount) out.push(bad('bank', '验收', '题库是空的', '默认模板的「一套行测」立不起来（题库类验收点会被拒）', 'bank'))
   else out.push(ok('bank', '验收', '题库 ' + f.bankCount + ' 题'))
