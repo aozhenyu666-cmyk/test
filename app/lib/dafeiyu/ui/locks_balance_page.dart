@@ -848,21 +848,6 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
             verifyOverdue: verifyOverdue,
           ),
 
-          // 板块 0.2 · Mindful Invincible + OpenLock 设备管理 + Blocker-App 延迟解锁护盾
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: InvincibleShieldCard(
-              channel: _channel,
-              status: _invincible,
-              onChanged: () => unawaited(_refresh()),
-              onMessage: (msg) {
-                if (!mounted) return;
-                setState(() => _banner = msg);
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
-              },
-            ),
-          ),
-
           // 板块 0.5 · 验收锁中枢（同步计划模态验收块 & 主管硬指令）
           _buildVerifyCenterCard(
             context,
@@ -1111,6 +1096,21 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
                   );
                 }(),
             ],
+          ),
+
+          // 板块 3.5 · Mindful Invincible + OpenLock 设备管理 + Blocker-App 延迟解锁护盾
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: InvincibleShieldCard(
+              channel: _channel,
+              status: _invincible,
+              onChanged: () => unawaited(_refresh()),
+              onMessage: (msg) {
+                if (!mounted) return;
+                setState(() => _banner = msg);
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+              },
+            ),
           ),
 
           // 板块 4 · 最近系统 & 双鱼设局轨迹（只读）
