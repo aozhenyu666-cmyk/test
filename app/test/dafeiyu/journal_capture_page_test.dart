@@ -88,23 +88,27 @@ void main() {
     expect(find.byKey(const ValueKey('journal-metrics-card')), findsOneWidget);
     expect(find.byKey(const ValueKey('journal-capture-bar')), findsOneWidget);
 
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('journal-ebbinghaus-card')), 250);
+    await tester.ensureVisible(find.byKey(const ValueKey('journal-ebbinghaus-card')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('journal-ebbinghaus-card')), findsOneWidget);
     expect(find.text('依法行政三项制度'), findsWidgets);
 
-    await tester.scrollUntilVisible(find.text('记得'), 200);
+    await tester.ensureVisible(find.text('记得'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('记得'));
     await tester.pumpAndSettle();
     expect(ch.ebbinghausCalls.any((c) => c['action'] == 'review' && c['feedback'] == 'remembered'), isTrue);
 
-    await tester.scrollUntilVisible(find.text('薄弱 (1)'), 250);
+    await tester.ensureVisible(find.text('薄弱 (1)'));
+    await tester.pumpAndSettle();
     expect(find.text('薄弱 (1)'), findsOneWidget);
 
     ch.offlineMode = true;
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('journal-capture-input')), -250);
+    await tester.ensureVisible(find.byKey(const ValueKey('journal-capture-input')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('journal-capture-input')), '离线验证记录');
     await tester.ensureVisible(find.byKey(const ValueKey('journal-capture-submit')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('journal-capture-submit')));
     await tester.pumpAndSettle();
     expect(ch.offlineQueued, 1);

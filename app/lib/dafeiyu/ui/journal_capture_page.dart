@@ -217,9 +217,13 @@ class _JournalCapturePageState extends State<JournalCapturePage> {
         ),
         body: RefreshIndicator(
           onRefresh: () => _refresh(silent: true),
-          child: ListView(
+          child: SingleChildScrollView(
+            key: const ValueKey('journal-capture-scroll'),
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
-            children: [
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
               // 1. Obsidian 主库挂载健康条 + 离线 Outbox
               MengToGlassCard(
                 key: const ValueKey('journal-vault-health-card'),
@@ -577,6 +581,7 @@ class _JournalCapturePageState extends State<JournalCapturePage> {
                 ),
               ),
             ],
+            ),
           ),
         ),
       ),
