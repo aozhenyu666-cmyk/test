@@ -119,12 +119,14 @@ test('C15 fullToolAccess 关闭时主状态一变，手上的工具跟着换（�
   })
 })
 
-test('C16 默认全权限放开：两姐妹在待命与深夜都挂满 41 个全部工具', async () => {
+test('C16 默认全权限放开：两姐妹在待命与深夜都挂满 41 个状态机工具 + 4 个双鱼直调 OS 工具', async () => {
   await withHome(async (home) => {
     const { sis, big } = mountPair(home, {}, 'night')
-    assert.equal(Object.keys(sis.tools).length, ALL_TOOLS.length)
-    assert.equal(Object.keys(big.tools).length, ALL_TOOLS.length)
+    const expectedCount = ALL_TOOLS.length + 4
+    assert.equal(Object.keys(sis.tools).length, expectedCount)
+    assert.equal(Object.keys(big.tools).length, expectedCount)
     assert.ok(sis.tools.open_bout && sis.tools.notes_vault && sis.tools.gemini_live)
+    assert.ok(sis.tools.fish_dag_control && sis.tools.fish_self_os_control && sis.tools.fish_toolkit_run && sis.tools.fish_proactive_brief)
   })
 })
 
