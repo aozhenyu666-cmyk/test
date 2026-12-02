@@ -489,6 +489,19 @@
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_LIVE_STATS_BROADCAST" />
             </intent-filter>
         </receiver>
+        <!-- OpenLock 防卸载/防篡改设备管理器 -->
+        <receiver
+            android:name=".dafeiyu_loop.proactive.DafeiyuDeviceAdminReceiver"
+            android:exported="true"
+            android:label="大肥鱼防绕过护盾"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/dafeiyu_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
         <!-- Chat artifacts: hands one file at a time to the app that opens it (files/FilesPlugin.kt). -->
         <provider
             android:name="androidx.core.content.FileProvider"

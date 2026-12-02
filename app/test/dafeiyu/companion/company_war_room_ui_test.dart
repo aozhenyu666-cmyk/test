@@ -1,6 +1,7 @@
 import 'package:dsh_app/dafeiyu/channels/proactive_state.dart';
 import 'package:dsh_app/dafeiyu/ui/company_war_room_page.dart';
 import 'package:dsh_app/dafeiyu/ui/self_os_cabinet_page.dart';
+import 'package:dsh_app/dafeiyu/ui/widgets/editorial_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,6 +12,79 @@ class _FakeCompanyChannel extends ProactiveChannel {
   final List<Map<String, Object?>> dagCalls = [];
   final List<Map<String, Object?>> selfOsCalls = [];
   final List<Map<String, Object?>> jitCalls = [];
+  final List<String> invincibleCalls = [];
+
+  Map<String, dynamic> _invincibleState = {
+    'ok': true,
+    'invincibleEnabled': false,
+    'delayUnlockMinutes': 15,
+    'challengePhrase': '我确认放弃当前护盾并承担后果',
+    'deviceAdminActive': false,
+    'pendingUnlockId': null,
+    'pendingUnlockTarget': null,
+    'pendingUnlockReason': '',
+    'pendingReady': false,
+    'pendingRemainingSec': 0,
+    'clockSkewPenalties': 0,
+  };
+
+  @override
+  Future<Map<String, dynamic>?> invincibleStatus() async => _invincibleState;
+
+  @override
+  Future<Map<String, dynamic>?> setInvincibleArmed({int delayMinutes = 15}) async {
+    invincibleCalls.add('arm:$delayMinutes');
+    _invincibleState = {
+      ..._invincibleState,
+      'ok': true,
+      'invincibleEnabled': true,
+      'delayUnlockMinutes': delayMinutes,
+      'pendingUnlockId': null,
+    };
+    return _invincibleState;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> requestDelayedUnlock({
+    required String target,
+    required String reason,
+    required String phrase,
+  }) async {
+    invincibleCalls.add('request:$target');
+    if (reason.trim().length < 6) {
+      return {'ok': false, 'message': '请写至少 6 个字的真实理由'};
+    }
+    if (phrase.trim() != _invincibleState['challengePhrase']) {
+      return {'ok': false, 'message': '承诺口令不匹配'};
+    }
+    _invincibleState = {
+      ..._invincibleState,
+      'ok': true,
+      'pendingUnlockId': 'du-1',
+      'pendingUnlockTarget': target,
+      'pendingUnlockReason': reason.trim(),
+      'pendingReady': false,
+      'pendingRemainingSec': (_invincibleState['delayUnlockMinutes'] as int) * 60,
+      'message': '已提交延迟解锁申请',
+    };
+    return _invincibleState;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> cancelDelayedUnlock() async {
+    invincibleCalls.add('cancel');
+    _invincibleState = {
+      ..._invincibleState,
+      'ok': true,
+      'pendingUnlockId': null,
+      'pendingUnlockTarget': null,
+      'pendingUnlockReason': '',
+      'pendingReady': false,
+      'pendingRemainingSec': 0,
+      'message': '已撤销延迟解锁申请',
+    };
+    return _invincibleState;
+  }
 
   @override
   Future<Map<String, dynamic>?> horizonsOp([Map<String, Object?>? body]) async => {
@@ -183,6 +257,36 @@ class _FakeCompanyChannel extends ProactiveChannel {
 }
 
 void main() {
+  testWidgets('CompanyWarRoomPage uses white paper system and supports Invincible Shield + Blocker-App delayed unlock', (tester) async {
+    final ch = _FakeCompanyChannel();
+    await pumpPhone(tester, CompanyWarRoomPage(channel: ch));
+    await settlePhone(tester);
+
+    expect(EditorialTokens.bg, const Color(0xFFF7F6F2));
+    expect(EditorialTokens.bg.computeLuminance(), greaterThan(0.85));
+    expect(find.byKey(const ValueKey('invincible-shield-card')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('invincible-arm-btn')));
+    await settlePhone(tester);
+    expect(ch.invincibleCalls, contains('arm:15'));
+    expect(find.byKey(const ValueKey('invincible-request-unlock-btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('invincible-request-unlock-btn')));
+    await settlePhone(tester);
+    await tester.enterText(find.byKey(const ValueKey('delayed-unlock-reason-field')), '需要出门办理实名制政务材料');
+    await tester.enterText(find.byKey(const ValueKey('delayed-unlock-phrase-field')), '我确认放弃当前护盾并承担后果');
+    await tester.tap(find.byKey(const ValueKey('delayed-unlock-submit-btn')));
+    await settlePhone(tester);
+
+    expect(ch.invincibleCalls, contains('request:invincible_off'));
+    expect(find.byKey(const ValueKey('invincible-cancel-unlock-btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('invincible-cancel-unlock-btn')));
+    await settlePhone(tester);
+    expect(ch.invincibleCalls, contains('cancel'));
+    expect(find.byKey(const ValueKey('invincible-request-unlock-btn')), findsOneWidget);
+  });
+
   testWidgets('CompanyWarRoomPage renders MengTo glass dashboard, DAG rail, Shushi dock, and PiBot Agent Inspector', (tester) async {
     final ch = _FakeCompanyChannel();
     await pumpPhone(tester, CompanyWarRoomPage(channel: ch));

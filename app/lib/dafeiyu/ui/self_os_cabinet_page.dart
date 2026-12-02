@@ -134,8 +134,8 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
                   for (final item in _radarCatalog)
                     CheckboxListTile(
                       value: picked.contains('${item['id'] ?? ''}'),
-                      activeColor: EditorialTokens.gold,
-                      checkColor: EditorialTokens.bg,
+                      activeColor: EditorialTokens.goldBright,
+                      checkColor: Colors.white,
                       contentPadding: EdgeInsets.zero,
                       title: Text('${item['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w600)),
                       subtitle: Text(
@@ -154,8 +154,8 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
                   const SizedBox(height: 12),
                   FilledButton(
                     style: FilledButton.styleFrom(
-                      backgroundColor: EditorialTokens.gold,
-                      foregroundColor: EditorialTokens.bg,
+                      backgroundColor: EditorialTokens.primaryCta,
+                      foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
@@ -182,7 +182,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surfaceRaised,
+        backgroundColor: EditorialTokens.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: const BorderSide(color: EditorialTokens.hairline),
@@ -196,6 +196,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
               style: const TextStyle(color: EditorialTokens.ink),
               decoration: const InputDecoration(labelText: '卡住的问题 *', labelStyle: TextStyle(color: EditorialTokens.inkMuted)),
             ),
+            const SizedBox(height: 8),
             TextField(
               controller: solCtrl,
               style: const TextStyle(color: EditorialTokens.ink),
@@ -206,7 +207,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+            style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('保存'),
           ),
@@ -233,7 +234,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
-          backgroundColor: EditorialTokens.surfaceRaised,
+          backgroundColor: EditorialTokens.surface,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
             side: const BorderSide(color: EditorialTokens.hairline),
@@ -288,7 +289,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+              style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
               onPressed: () => Navigator.of(ctx).pop(true),
               child: const Text('写入'),
             ),
@@ -427,14 +428,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
     final preset = '${wc['preset'] ?? 'cabinet'}';
 
     return Theme(
-      data: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: EditorialTokens.bg,
-        colorScheme: const ColorScheme.dark(
-          primary: EditorialTokens.gold,
-          secondary: EditorialTokens.emerald,
-          surface: EditorialTokens.surface,
-        ),
-      ),
+      data: EditorialTokens.lightTheme(),
       child: Scaffold(
         backgroundColor: EditorialTokens.bg,
         appBar: AppBar(
@@ -447,14 +441,14 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
             children: [
               Text(
                 'SELF OS // CABINET',
-                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.gold, fontSize: 9.5, fontWeight: FontWeight.w700),
+                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.goldBright, fontSize: 9.5, fontWeight: FontWeight.w800),
               ),
-              const Text('个人内阁与拆弹台', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+              const Text('个人内阁与拆弹台', style: TextStyle(color: EditorialTokens.ink, fontSize: 16.5, fontWeight: FontWeight.w800)),
             ],
           ),
           actions: [
             PopupMenuButton<String>(
-              color: EditorialTokens.surfaceRaised,
+              color: EditorialTokens.surface,
               tooltip: '一键做减法预设',
               onSelected: (p) => unawaited(_setPreset(p)),
               itemBuilder: (_) => const [
@@ -466,7 +460,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 child: MonoTag(
                   text: preset == 'minimal' ? '极简 5' : (preset == 'standard' ? '常规 9' : '完整内阁'),
-                  color: EditorialTokens.gold,
+                  color: EditorialTokens.goldBright,
                 ),
               ),
             ),
@@ -488,11 +482,10 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
                 dividerColor: Colors.transparent,
                 indicatorSize: TabBarIndicatorSize.tab,
                 indicator: BoxDecoration(
-                  color: EditorialTokens.gold.withValues(alpha: 0.16),
+                  color: EditorialTokens.primaryCta,
                   borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: EditorialTokens.hairlineGold, width: 0.9),
                 ),
-                labelColor: EditorialTokens.goldBright,
+                labelColor: Colors.white,
                 unselectedLabelColor: EditorialTokens.inkMuted,
                 labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                 tabs: const [
@@ -643,8 +636,8 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
                     else
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
-                          backgroundColor: EditorialTokens.gold,
-                          foregroundColor: EditorialTokens.bg,
+                          backgroundColor: EditorialTokens.primaryCta,
+                          foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
                         onPressed: _busy ? null : () => unawaited(_exportRiskToDag(r)),
@@ -672,7 +665,10 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
           children: [
             Expanded(
               child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(side: const BorderSide(color: EditorialTokens.hairlineGold)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: EditorialTokens.ink,
+                  side: const BorderSide(color: EditorialTokens.hairlineGold),
+                ),
                 onPressed: () => unawaited(_addJournalOrMetric(isMetric: true)),
                 icon: const Icon(Icons.battery_charging_full, size: 16),
                 label: const Text('记录今日电量'),
@@ -681,7 +677,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
             const SizedBox(width: 8),
             Expanded(
               child: FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
                 onPressed: () => unawaited(_addJournalOrMetric(isMetric: false)),
                 icon: const Icon(Icons.edit_note, size: 16),
                 label: const Text('记编年史'),
@@ -771,12 +767,13 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
               final ok = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
-                  backgroundColor: EditorialTokens.surfaceRaised,
+                  backgroundColor: EditorialTokens.surface,
                   title: const Text('添加重要死线节点'),
                   content: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: '节点名称（如：省考报名截止）')),
+                      const SizedBox(height: 8),
                       TextField(controller: dateCtrl, decoration: const InputDecoration(labelText: 'YYYY-MM-DD')),
                     ],
                   ),
@@ -855,12 +852,13 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
               final ok = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
-                  backgroundColor: EditorialTokens.surfaceRaised,
+                  backgroundColor: EditorialTokens.surface,
                   title: const Text('新增习惯（含规则版本）'),
                   content: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TextField(controller: tCtrl, decoration: const InputDecoration(labelText: '习惯名')),
+                      const SizedBox(height: 8),
                       TextField(controller: rCtrl, decoration: const InputDecoration(labelText: '规则口径')),
                     ],
                   ),
@@ -898,7 +896,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
                   ),
                 ),
                 FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                  style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
                   onPressed: () async {
                     await _channel.selfOsOp({'action': 'habit_checkin', 'habitId': h['id']});
                     await _refresh();

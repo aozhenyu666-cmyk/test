@@ -10,10 +10,12 @@ import '../../ui/theme/app_icons.dart';
 import '../../ui/theme/theme.dart';
 import '../channels/loop_channel.dart';
 import '../channels/proactive_state.dart';
+import 'company_war_room_page.dart';
 import 'locks_balance_page.dart';
 import 'plan_modality_page.dart';
 import 'plan_page.dart';
 import 'seal_page.dart';
+import 'self_os_cabinet_page.dart';
 import 'strategy_horizons_page.dart';
 import 'today_cards.dart';
 import 'usage_analytics_page.dart';
@@ -179,6 +181,26 @@ class _PlanHubPageState extends State<PlanHubPage> {
           title: '主力计划入口',
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
           children: [
+            ListPageRow(
+              key: const ValueKey('plan-hub-company-dag'),
+              icon: AppIcons.planMode,
+              iconColor: Theme.of(context).colorScheme.primary,
+              title: '公司经营台（NextTodo 依赖轨道）',
+              subtitle: 'DAG 地铁轨道 · JIT 点对点白名单 · CFO 7天损益 · 硬锁护盾',
+              subtitleMaxLines: 2,
+              chevron: true,
+              onTap: () => unawaited(_go(CompanyWarRoomPage(channel: _channel))),
+            ),
+            ListPageRow(
+              key: const ValueKey('plan-hub-self-os'),
+              icon: AppIcons.allFeatures,
+              iconColor: colors.warning,
+              title: 'SELF OS 个人内阁与第 9 部拆弹台',
+              subtitle: '一键极简/常规/完整做减法 · 现实风控拆弹 · PiBot Skill 版本管理',
+              subtitleMaxLines: 2,
+              chevron: true,
+              onTap: () => unawaited(_go(SelfOsCabinetPage(channel: _channel))),
+            ),
             ListPageRow(
               key: const ValueKey('plan-hub-contract'),
               icon: AppIcons.verified,

@@ -67,7 +67,7 @@ class BotBoardStrip extends StatelessWidget {
                       const SizedBox(width: 5),
                       Text(
                         label,
-                        style: TextStyle(color: color.withValues(alpha: 0.88), fontSize: 10, fontWeight: FontWeight.w600),
+                        style: TextStyle(color: color.withValues(alpha: 0.92), fontSize: 10, fontWeight: FontWeight.w700),
                       ),
                     ],
                   ),
@@ -473,7 +473,7 @@ class ShushiRunDock extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
       child: Row(
         children: [
-          const StatusPulseDot(color: EditorialTokens.gold, active: true),
+          const StatusPulseDot(color: EditorialTokens.goldBright, active: true),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -484,7 +484,7 @@ class ShushiRunDock extends StatelessWidget {
                   '${activeTask!['title'] ?? ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: EditorialTokens.goldBright, fontSize: 13, fontWeight: FontWeight.w800),
+                  style: const TextStyle(color: EditorialTokens.ink, fontSize: 13, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -510,7 +510,7 @@ class ShushiRunDock extends StatelessWidget {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: EditorialTokens.emerald,
-              foregroundColor: EditorialTokens.bg,
+              foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
               textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),

@@ -603,6 +603,37 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                     main.post { result.success(out) }
                 }, "dsh-manual-selfcheck").start()
             }
+            "invincibleStatus" -> result.success(InvincibleGuardStore.statusMap(context))
+            "setInvincibleArmed" -> {
+                val mins = (call.argument<Number>("delayMinutes")?.toInt() ?: 15).coerceIn(5, 1440)
+                val out = InvincibleGuardStore.arm(context, mins)
+                // Invincible 开启时顺手关闭影子测试模式，确保真锁生效
+                if (LockSafety.shadow(context)) {
+                    LockSafety.setShadowUnchecked(context, false)
+                    LockSafety.ensureNotification(context)
+                }
+                result.success(out)
+            }
+            "requestDelayedUnlock" -> {
+                val target = call.argument<String>("target").orEmpty()
+                val reason = call.argument<String>("reason").orEmpty()
+                val phrase = call.argument<String>("phrase").orEmpty()
+                result.success(InvincibleGuardStore.requestDelayedUnlock(context, target, reason, phrase))
+            }
+            "cancelDelayedUnlock" -> result.success(InvincibleGuardStore.cancelDelayedUnlock(context))
+            "consumeDelayedUnlock" -> {
+                val target = call.argument<String>("target").orEmpty()
+                val out = InvincibleGuardStore.consumeDelayedUnlock(context, target)
+                LockSafety.ensureNotification(context)
+                result.success(out)
+            }
+            "requestDeviceAdmin" -> {
+                val launched = runCatching {
+                    context.startActivity(DafeiyuDeviceAdminReceiver.requestActivationIntent(context))
+                    true
+                }.getOrDefault(false)
+                result.success(launched)
+            }
             else -> result.notImplemented()
         }
     }

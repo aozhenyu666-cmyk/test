@@ -23,16 +23,18 @@ import 'app_picker_dialog.dart';
 import 'bank_manager_page.dart';
 import 'bout_voice_page.dart';
 import 'companion_hub_page.dart';
+import 'company_war_room_page.dart';
 import 'gemini_bridge_page.dart';
 import 'horizon_dossier_page.dart';
-import 'live_core_atlas_page.dart';
 import 'locks_balance_page.dart';
 import 'plan_hub_page.dart';
 import 'plan_modality_page.dart';
 import 'records_page.dart';
+import 'self_os_cabinet_page.dart';
 import 'usage_analytics_page.dart';
 import 'v6_command_page.dart';
 import 'wanshiming_page.dart';
+import 'widgets/editorial_theme.dart';
 import 'task_card.dart';
 import 'today_cards.dart';
 import '../../ui/common/dispose_after_route.dart';
@@ -85,7 +87,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   Map<String, dynamic> _bouts = const {};
   Map<String, dynamic> _scheduler = const {};
   Map<String, dynamic> _warRoom = const {};
-  Map<String, dynamic> _liveSignals = const {};
+  Map<String, dynamic> _invincible = const {};
   int _workspaceTab = 0;
   List<Map<String, dynamic>> _clocks = const [];
   Timer? _poller;
@@ -277,8 +279,8 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
           if (mounted && r != null && r['ok'] == true) setState(() => _scheduler = r);
         }).catchError((_) {}));
       }
-      unawaited(_channel.v6LiveSignals().then((sig) {
-        if (mounted && sig != null) setState(() => _liveSignals = sig);
+      unawaited(_channel.invincibleStatus().then((inv) {
+        if (mounted && inv != null) setState(() => _invincible = inv);
       }).catchError((_) {}));
       if (_workspaceTab == 1) {
         unawaited(_loadWarRoomOnly());
@@ -992,181 +994,105 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     }
   }
 
-  Future<void> _toggleAlwaysOnLive(bool nextOn) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final res = await _channel.liveCoreOp({
-        'action': 'set_config',
-        'alwaysOnLive': nextOn,
-        'keeperStrict': true,
-        'textQuotaFromLive': true,
-      });
-      await _refresh(silent: true);
-      if (!mounted) return;
-      setState(() {
-        _banner = res?['ok'] == true
-            ? (nextOn ? '✓ 常态 Gemini Live 强控已开启（Live 3:1 挣文字时间）' : '已暂停常态 Live 强控，保留验收锁护航')
-            : '更新常态 Live 强控失败，请重试';
-      });
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  Widget _buildNewOsFrameOneEntryCard() {
+    final armed = _invincible['invincibleEnabled'] == true;
+    final adminOn = _invincible['deviceAdminActive'] == true;
+    final pendingId = '${_invincible['pendingUnlockId'] ?? ''}';
+    final remSec = EditorialTokens.asInt(_invincible['pendingRemainingSec']);
 
-  Future<void> _connectGeminiLiveNow() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final res = await _channel.liveCoreOp({'action': 'switch_mode', 'mode': 'live'});
-      final payload = res?['payload'] is Map
-          ? Map<String, dynamic>.from(res!['payload'] as Map)
-          : const <String, dynamic>{};
-      final topic = '${payload['topic'] ?? '常态 Gemini Live 监督'}'.trim();
-      final brief = '${payload['brief'] ?? ''}'.trim();
-      final voice = '${payload['voiceLine'] ?? '已进入 Gemini Live，直接开口开始'}'.trim();
-      if (brief.isNotEmpty) {
-        await Clipboard.setData(ClipboardData(text: brief));
-      }
-      await _channel.triggerGeminiAutoLive(
-        topic: topic,
-        brief: brief,
-        voiceLine: voice,
-        autoClickLive: true,
-        requestScreenShare: res?['wantScreenShare'] != false,
-      );
-      if (!mounted) return;
-      setState(() => _banner = '🎙️ 正在直连 Gemini Live…');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _switchLiveTextWithQuota() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final res = await _channel.liveCoreOp({
-        'action': 'switch_mode',
-        'mode': 'text',
-        'useEarnedQuota': true,
-      });
-      await _refresh(silent: true);
-      if (!mounted) return;
-      if (res?['ok'] != true) {
-        setState(() => _banner = '${res?['toast'] ?? '文字对话余额不足（需先连麦 Live 3:1 挣取）'}');
-        return;
-      }
-      final payload = res?['payload'] is Map
-          ? Map<String, dynamic>.from(res!['payload'] as Map)
-          : const <String, dynamic>{};
-      final brief = '${payload['brief'] ?? ''}'.trim();
-      if (brief.isNotEmpty) {
-        await Clipboard.setData(ClipboardData(text: brief));
-      }
-      await _channel.triggerGeminiAutoLive(
-        topic: '${payload['topic'] ?? 'Gemini 文本议事'}',
-        brief: brief,
-        voiceLine: '',
-        autoClickLive: false,
-        requestScreenShare: false,
-      );
-      if (!mounted) return;
-      setState(() => _banner = '${res?['toast'] ?? '💬 已扣减余额进入文本议事'}');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Widget _buildLiveAndVerifyCoreCard(DshColors colors) {
-    final lc = _today['liveCore'] is Map
-        ? Map<String, dynamic>.from(_today['liveCore'] as Map)
-        : const <String, dynamic>{};
-    final unified = _today['unifiedMode'] is Map
-        ? Map<String, dynamic>.from(_today['unifiedMode'] as Map)
-        : const <String, dynamic>{};
-    final locksOv = _today['locksOverview'] is Map
-        ? Map<String, dynamic>.from(_today['locksOverview'] as Map)
-        : const <String, dynamic>{};
-    final activeLock = locksOv['activeLock'] is Map
-        ? Map<String, dynamic>.from(locksOv['activeLock'] as Map)
-        : const <String, dynamic>{};
-    final alwaysOn = lc['alwaysOnLive'] == true || unified['liveRequiredNow'] == true;
-    final liveOnline = _liveSignals['liveOnline'] == true || unified['liveOnline'] == true;
-    final earnedSec = (lc['liveEarnedSecToday'] as num?)?.toInt() ?? 0;
-    final earnedMin = (lc['liveEarnedMinToday'] as num?)?.toInt() ?? (earnedSec ~/ 60);
-    final remTextSec = (lc['liveTextRemainingSec'] as num?)?.toInt() ?? 0;
-    final remTextMin = (lc['liveTextRemainingMin'] as num?)?.toInt() ?? (remTextSec ~/ 60);
-    final ratio = (lc['liveTextRatio'] as num?)?.toInt() ?? 3;
-    final quotaEnabled = lc['textQuotaFromLive'] == true;
-    final canOpenText = !quotaEnabled || remTextSec >= 60;
-    final lockPri = '${activeLock['priority'] ?? locksOv['winnerPriority'] ?? 'P6'}';
-    final lockLabel = '${activeLock['label'] ?? locksOv['winnerLabel'] ?? '验收锁就绪'}';
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: OverviewCard(
-        key: const ValueKey('today-live-core-card'),
-        leading: OverviewGlyph(AppIcons.voice, tint: liveOnline ? 2 : 5),
-        title: const Text('常态 Gemini Live × 验收锁'),
-        subtitle: Text(
-          liveOnline
-              ? 'Live 通话监督在线（$lockPri · $lockLabel）'
-              : (alwaysOn ? '未连麦即强制切回 Live（$lockPri · $lockLabel）' : '按需连麦（$lockPri · $lockLabel）'),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: Switch.adaptive(
-          key: const ValueKey('today-live-always-on-switch'),
-          value: alwaysOn,
-          onChanged: _busy ? null : (v) => unawaited(_toggleAlwaysOnLive(v)),
-        ),
-        onTap: () => unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop)),
-        footer: Padding(
-          padding: const EdgeInsets.only(left: OverviewCard.inset),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return MengToGlassCard(
+      key: const ValueKey('today-new-os-entry-card'),
+      highlighted: true,
+      showCorners: true,
+      accent: armed ? EditorialTokens.crimson : EditorialTokens.goldBright,
+      elevation: MengToElevation.md,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeaderRule(
+            index: 'OS',
+            title: '白色工程指挥台 · NextTodo & SELF OS',
+            trailing: MonoTag(
+              text: armed
+                  ? (pendingId.isNotEmpty ? 'COOLING ${(remSec / 60).ceil()}m' : 'INVINCIBLE ON')
+                  : (adminOn ? 'ADMIN READY' : 'WHITE PAPER'),
+              color: armed ? EditorialTokens.crimson : EditorialTokens.goldBright,
+            ),
+          ),
+          Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: StatusChip(
-                      tone: liveOnline ? StatusTone.ok : (alwaysOn ? StatusTone.warn : StatusTone.idle),
-                      label: liveOnline ? 'Live 在线计分中' : (alwaysOn ? '未在麦 · 切出强拉' : '未开启常驻'),
-                    ),
+              Expanded(
+                child: MengToGlassCard(
+                  key: const ValueKey('today-entry-company-war-room'),
+                  highlighted: true,
+                  leftAccentColor: EditorialTokens.goldBright,
+                  radius: 13,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                  elevation: MengToElevation.sm,
+                  onTap: () => unawaited(CompanyWarRoomPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '01 // WAR ROOM',
+                        style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.goldBright, fontSize: 9.5, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 3),
+                      const Text(
+                        '公司经营与轨道',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        'DAG轨道 · JIT锁 · 硬锁护盾',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 11),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '有效连麦 ${earnedMin}m · 文字余额 ${remTextMin}m（$ratio:1）',
-                      textAlign: TextAlign.end,
-                      style: TextStyle(fontSize: 11.5, color: colors.textTertiary, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  FilledButton.icon(
-                    key: const ValueKey('today-live-connect-btn'),
-                    onPressed: _busy ? null : () => unawaited(_connectGeminiLiveNow()),
-                    icon: const Icon(AppIcons.voice, size: 16),
-                    label: Text(liveOnline ? '保持 Live 监督' : '🎙️ 立即连麦 Live'),
+              const SizedBox(width: 10),
+              Expanded(
+                child: MengToGlassCard(
+                  key: const ValueKey('today-entry-self-os-cabinet'),
+                  leftAccentColor: EditorialTokens.sky,
+                  radius: 13,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                  elevation: MengToElevation.sm,
+                  onTap: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '02 // CABINET',
+                        style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.sky, fontSize: 9.5, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 3),
+                      const Text(
+                        'SELF OS 个人内阁',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        '极简减法 · 拆弹 · PiBot技能',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 11),
+                      ),
+                    ],
                   ),
-                  OutlinedButton.icon(
-                    key: const ValueKey('today-live-text-quota-btn'),
-                    onPressed: (_busy || !canOpenText) ? null : () => unawaited(_switchLiveTextWithQuota()),
-                    icon: const Icon(AppIcons.askAi, size: 16),
-                    label: Text(canOpenText ? '💬 用余额进文字 (${remTextMin}m)' : '💬 余额不足 (${remTextSec}s)'),
-                  ),
-                ],
+                ),
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1363,8 +1289,6 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
               }
             case 'plan_hub':
               unawaited(PlanHubPage.open(context, channel: _channel, loopChannel: _loop));
-            case 'atlas':
-              unawaited(LiveCoreAtlasPage.open(context, channel: _channel, loopChannel: _loop));
           }
         },
         itemBuilder: (ctx) => [
@@ -1372,7 +1296,6 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
           const PopupMenuItem(value: 'handoff', child: Text('跨 AI 交接上下文预览')),
           const PopupMenuItem(value: 'details', child: Text('系统明细（队列 / 协议库 / 时钟核）')),
           const PopupMenuItem(value: 'plan_hub', child: Text('全部计划目录（长线 / 封印 / 排程）')),
-          const PopupMenuItem(value: 'atlas', child: Text('功能图谱与 Live 记录')),
           if (widget.nativePanel != null) const PopupMenuItem(value: 'native', child: Text('插件原生视图')),
         ],
       ),
@@ -1445,6 +1368,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
       else if (_workspaceTab == 2)
         _buildGovernanceArchiveTab(colors)
       else ...[
+        inset(_buildNewOsFrameOneEntryCard(), bottom: 12),
         LockReadinessCard(channel: _channel),
         inset(TaskCardPanel(channel: _channel)),
         inset(_buildSchedulerCockpitCard(colors)),
@@ -1456,7 +1380,6 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
           ledger: timeLedger,
           onTap: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
         ),
-        inset(_buildLiveAndVerifyCoreCard(colors)),
         _buildMainlineCard(colors),
         const SizedBox(height: 16),
       ],

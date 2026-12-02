@@ -543,8 +543,8 @@ class _DagTaskRowCard extends StatelessWidget {
               children: [
                 FilledButton(
                   style: FilledButton.styleFrom(
-                    backgroundColor: isRunning ? EditorialTokens.emerald : EditorialTokens.gold,
-                    foregroundColor: EditorialTokens.bg,
+                    backgroundColor: isRunning ? EditorialTokens.emerald : EditorialTokens.primaryCta,
+                    foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
                     minimumSize: const Size(56, 28),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),

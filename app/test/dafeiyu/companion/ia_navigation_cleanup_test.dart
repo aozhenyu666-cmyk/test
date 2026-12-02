@@ -189,7 +189,8 @@ void main() {
     for (final k in const [
       'today-capsule-plan',
       'today-capsule-locks',
-      'today-capsule-atlas',
+      'today-capsule-company-dag',
+      'today-capsule-self-os',
       'today-capsule-bank',
       'today-capsule-bridge',
       'today-capsule-hub',

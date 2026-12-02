@@ -1358,6 +1358,97 @@ class ProactiveChannel {
       return false;
     }
   }
+
+  /// 查询 Mindful Invincible + OpenLock 设备管理器 + Blocker-App 延迟解锁状态。
+  Future<Map<String, dynamic>?> invincibleStatus() async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('invincibleStatus');
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 开启 Mindful Invincible Mode（不可绕过硬锁，开启后同步关闭影子测试模式）。
+  Future<Map<String, dynamic>?> setInvincibleArmed({int delayMinutes = 15}) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('setInvincibleArmed', {
+        'delayMinutes': delayMinutes,
+      });
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// Blocker-App 延迟解锁申请（需写 ≥6 字理由 + 完整输入承诺口令）。
+  Future<Map<String, dynamic>?> requestDelayedUnlock({
+    required String target,
+    required String reason,
+    required String phrase,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('requestDelayedUnlock', {
+        'target': target,
+        'reason': reason,
+        'phrase': phrase,
+      });
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 撤销待生效的延迟解锁申请，继续保持护盾。
+  Future<Map<String, dynamic>?> cancelDelayedUnlock() async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('cancelDelayedUnlock');
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 在冷却期满且有效窗口内确认消费延迟解锁票据。
+  Future<Map<String, dynamic>?> consumeDelayedUnlock({required String target}) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('consumeDelayedUnlock', {
+        'target': target,
+      });
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 跳转系统设置激活 OpenLock DeviceAdmin 防卸载护盾。
+  Future<bool> requestDeviceAdmin() async {
+    try {
+      return await _methods.invokeMethod<bool>('requestDeviceAdmin') ?? false;
+    } on Exception {
+      return false;
+    }
+  }
 }
 
 /// 大肥鱼与独立守护 App「大肥鱼哨兵」之间的互信绑定状态。

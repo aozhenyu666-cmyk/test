@@ -13,7 +13,6 @@ import '../../ui/theme/app_icons.dart';
 import '../../ui/theme/theme.dart';
 import '../channels/proactive_state.dart';
 import 'bank_manager_page.dart';
-import 'live_core_atlas_page.dart';
 import 'locks_balance_page.dart';
 import 'plan_modality_page.dart';
 import 'strategy_horizons_page.dart';
@@ -24,7 +23,7 @@ enum V6CommandTab { scheduler, poolAndBus, nineGridAndAppeal, framework }
 Map<String, dynamic> _v6AsMap(Object? raw) =>
     raw is Map ? Map<String, dynamic>.from(raw) : const <String, dynamic>{};
 
-/// 可复用的「残局挑刺官」弹窗（V6CommandPage / LiveCoreAtlasPage / Today 工作台共用）。
+/// 可复用的「残局挑刺官」弹窗（V6CommandPage / Today 工作台共用）。
 /// 返回过关后的文案；若取消或拉取失败返回 null。
 Future<String?> showV6FlawSpotDialog(
   BuildContext context,
@@ -1650,12 +1649,8 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
                   child: const Text('② 同级换 1 条知识海素材'),
                 ),
                 OutlinedButton(
-                  onPressed: _busy ? null : () => unawaited(_triggerAppeal('handoff_gemini_live')),
-                  child: const Text('③ 携料转交 Gemini 深潜'),
-                ),
-                OutlinedButton(
                   onPressed: _busy ? null : () => unawaited(_triggerAppeal('physio_rest')),
-                  child: const Text('④ 彻底呆滞·生理停战15m'),
+                  child: const Text('③ 彻底呆滞·生理停战15m'),
                 ),
               ],
             ),
@@ -1884,7 +1879,7 @@ class _V6CommandPageState extends State<V6CommandPage> with SingleTickerProvider
         return;
       case 'open_live':
       case 'live':
-        await LiveCoreAtlasPage.open(context, channel: _channel);
+        setState(() => _banner = 'Gemini Live 已独立拆分至「语锚Live」');
         return;
       case 'open_plan':
       case 'bout':

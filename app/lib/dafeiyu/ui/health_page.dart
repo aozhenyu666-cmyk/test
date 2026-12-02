@@ -13,7 +13,6 @@ import '../channels/proactive_state.dart';
 import 'bank_manager_page.dart';
 import 'covenant_page.dart';
 import 'gemini_bridge_page.dart';
-import 'live_core_atlas_page.dart';
 import 'proactive_page.dart';
 import 'review_page.dart';
 import 'seal_page.dart';
@@ -156,8 +155,6 @@ class _HealthPageState extends State<HealthPage> with WidgetsBindingObserver {
         await _go(CovenantPage(channel: _channel));
       case 'bridge':
         await _go(GeminiBridgePage(channel: _channel));
-      case 'live_core':
-        await _go(LiveCoreAtlasPage(channel: _channel));
     }
   }
 

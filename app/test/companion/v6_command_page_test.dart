@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:dsh_app/dafeiyu/channels/proactive_state.dart';
-import 'package:dsh_app/dafeiyu/ui/live_core_atlas_page.dart';
 import 'package:dsh_app/dafeiyu/ui/v6_command_page.dart';
 import 'package:dsh_app/dafeiyu/ui/wanshiming_page.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -235,32 +234,6 @@ void main() {
 
     expect(actions, contains('declare_activity'));
     expect(declaredTask, '粉笔资料分析基期速算 15 题');
-  });
-
-  testWidgets('LiveCoreAtlasPage merges V6 cadence and 3-signal Live monitor lamps', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildDarkTheme(),
-        home: LiveCoreAtlasPage(channel: ProactiveChannel()),
-      ),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-
-    expect(find.byKey(const ValueKey('atlas-live-lamps-row')), findsOneWidget);
-    expect(find.text('Live 在线（免锁）'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('atlas-v6-cadence-card')),
-      220,
-      scrollable: find.byType(Scrollable).last,
-    );
-    expect(find.byKey(const ValueKey('atlas-v6-cadence-start-btn')), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('atlas-v6-hub-card')),
-      220,
-      scrollable: find.byType(Scrollable).last,
-    );
-    expect(find.byKey(const ValueKey('atlas-v6-hub-card')), findsOneWidget);
   });
 
   testWidgets('V6CommandPage shows desk-moat shield when mode == desk_moat and supports nine-grid roll', (tester) async {

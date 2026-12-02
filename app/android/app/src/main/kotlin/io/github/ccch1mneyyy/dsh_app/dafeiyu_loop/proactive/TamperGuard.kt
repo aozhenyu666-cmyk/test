@@ -32,16 +32,21 @@ object TamperGuard {
     )
 
     /** 页面上出现这些字样，说明他在找关闭管控的入口。 */
-    private val DANGER = listOf("强行停止", "强制停止", "卸载", "停用", "无障碍", "辅助功能")
+    private val DANGER = listOf(
+        "强行停止", "强制停止", "卸载", "停用", "无障碍", "辅助功能",
+        "设备管理器", "设备管理应用", "停用此设备管理", "取消激活",
+        "清除数据", "清除存储", "悬浮窗",
+        "Force stop", "Uninstall", "Deactivate", "Device admin",
+    )
 
-    /** 页面要同时出现 App 自己的名字，才算"冲着 DSH Go / 哨兵来的"。 */
-    private val NAMES = listOf("DSH Go", "DSH", "大肥鱼", "大肥鱼哨兵", "哨兵")
+    /** 页面要同时出现 App 自己的名字，才算"冲着 DSH Go / 哨兵 / 语锚来的"。 */
+    private val NAMES = listOf("DSH Go", "DSH", "大肥鱼", "大肥鱼哨兵", "哨兵", "语锚", "FishLive")
 
     @Volatile private var lastAt = 0L
 
     fun onWindow(service: AccessibilityService, pkg: String?) {
         if (pkg == null || pkg !in SETTINGS) return
-        if (!ProactiveRuntime.controlActive()) return
+        if (!ProactiveRuntime.controlActive() && !InvincibleGuardStore.isInvincibleActive(service)) return
         if (SystemClock.elapsedRealtime() - lastAt < COOLDOWN_MS) return
         val main = Handler(service.mainLooper)
         // 窗口事件到达时页面可能还没绘完；稍等半秒再读节点树。
@@ -52,7 +57,7 @@ object TamperGuard {
     }
 
     private fun inspect(service: AccessibilityService, pkg: String) {
-        if (!ProactiveRuntime.controlActive()) return
+        if (!ProactiveRuntime.controlActive() && !InvincibleGuardStore.isInvincibleActive(service)) return
         val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return
         val texts = ArrayList<String>(32)
         collect(root, texts, 0)

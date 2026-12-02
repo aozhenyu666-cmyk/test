@@ -11,11 +11,9 @@ void main() {
   const proactiveChannel = MethodChannel('dsh/proactive');
   const loopChannel = MethodChannel('dsh/loop');
   Map<String, Object?> todayPayload = <String, Object?>{};
-  final List<Map<Object?, Object?>> liveCoreCalls = <Map<Object?, Object?>>[];
   int warRoomCalls = 0;
 
   setUp(() {
-    liveCoreCalls.clear();
     warRoomCalls = 0;
     todayPayload = <String, Object?>{
       'v': 1,
@@ -67,13 +65,13 @@ void main() {
             return const <Object>[];
           case 'sealsOp':
             return <String, Object?>{'ok': true, 'seals': const <Object>[]};
-          case 'v6LiveSignals':
-            return <String, Object?>{'liveOnline': false};
-          case 'liveCoreOp':
-            if (call.arguments is Map) {
-              liveCoreCalls.add(Map<Object?, Object?>.from(call.arguments as Map));
-            }
-            return <String, Object?>{'ok': true, 'liveTextRemainingSec': 180};
+          case 'invincibleStatus':
+            return <String, Object?>{
+              'ok': true,
+              'invincibleEnabled': true,
+              'deviceAdminActive': true,
+              'delayUnlockMinutes': 15,
+            };
           case 'v6Op':
             if (call.arguments is Map && (call.arguments as Map)['action'] == 'war_room') {
               warRoomCalls += 1;
@@ -226,7 +224,7 @@ void main() {
     expect(find.byKey(const ValueKey('archive-import-btn')), findsOneWidget);
   });
 
-  testWidgets('BoutsWorkspacePage renders Live core card, toggles alwaysOnLive & lazy-loads war_room', (tester) async {
+  testWidgets('BoutsWorkspacePage renders White-Paper OS Frame-1 entry & lazy-loads war_room', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildDarkTheme(),
@@ -236,24 +234,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 首屏 Tab 0 不请求战局沙盘（懒加载减法验证）
+    // 首屏 Tab 0 不请求战局沙盘（懒加载减法验证），且顶部直接呈现白色指挥台与 SELF OS 入口
     expect(warRoomCalls, 0);
-    expect(find.byKey(const ValueKey('today-live-core-card')), findsOneWidget);
-    expect(find.textContaining('有效连麦 9m · 文字余额 3m（3:1）'), findsOneWidget);
-    expect(find.byKey(const ValueKey('today-live-text-quota-btn')), findsOneWidget);
-
-    // 切换常态 Live 开关并验证参数携带 textQuotaFromLive: true
-    final scroller = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('today-live-always-on-switch')), 300, scrollable: scroller);
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('today-live-always-on-switch')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(liveCoreCalls.isNotEmpty, isTrue);
-    expect(liveCoreCalls.last['action'], 'set_config');
-    expect(liveCoreCalls.last['textQuotaFromLive'], true);
+    expect(find.byKey(const ValueKey('today-new-os-entry-card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('today-entry-company-war-room')), findsOneWidget);
+    expect(find.byKey(const ValueKey('today-entry-self-os-cabinet')), findsOneWidget);
+    expect(find.text('INVINCIBLE ON'), findsOneWidget);
+    expect(find.byKey(const ValueKey('today-live-core-card')), findsNothing);
 
     // 切到战局沙盘后才拉取 war_room
+    final scroller = find.byType(Scrollable).first;
     await tester.scrollUntilVisible(find.text('战局沙盘'), -300, scrollable: scroller);
     await tester.pump();
     await tester.tap(find.text('战局沙盘'));

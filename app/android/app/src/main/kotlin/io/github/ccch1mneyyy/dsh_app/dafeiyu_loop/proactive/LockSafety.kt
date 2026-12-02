@@ -149,6 +149,23 @@ object LockSafety {
     }
 
     fun setShadow(ctx: Context, on: Boolean) {
+        if (on && InvincibleGuardStore.isShadowChangeBlocked(ctx)) {
+            Log.w(TAG, "blocked setShadow(true): invincible guard active without matured ticket")
+            main.post {
+                runCatching {
+                    Toast.makeText(
+                        ctx.applicationContext,
+                        "Invincible 硬锁生效中：开启测试模式需先走延迟解锁冷却",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            return
+        }
+        setShadowUnchecked(ctx, on)
+    }
+
+    internal fun setShadowUnchecked(ctx: Context, on: Boolean) {
         if (shadowCache == on) return
         shadowCache = on
         runCatching { prefs(ctx).edit().putBoolean(KEY_SHADOW, on).apply() }
@@ -334,6 +351,12 @@ object LockSafety {
         counted: Boolean = true,
         source: String = if (counted) "notification" else "adb",
     ): DisarmResult {
+        if (counted && InvincibleGuardStore.isInvincibleActive(ctx)) {
+            val blockMsg = "Invincible 不可绕过硬锁生效中：请走大肥鱼延迟解锁通道"
+            main.post { runCatching { Toast.makeText(ctx.applicationContext, blockMsg, Toast.LENGTH_LONG).show() } }
+            Log.i(TAG, "disarm blocked by invincible guard (source=$source)")
+            return DisarmResult.Refused(blockMsg)
+        }
         val why = reason.trim()
         val cap = dailyCap(ctx)
         val day = today()

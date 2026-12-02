@@ -1,33 +1,39 @@
+import 'dart:async';
 import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// MengTo × Obsidian 暗墨玻璃与工程边框设计系统（framed-tech-dark-border-gradient / dark-glass-clean-layout / beautiful-shadows）。
+import '../../channels/proactive_state.dart';
+
+/// MengTo × White-Paper Technical Design System
+/// (`light-mode-paper-technical` / `clean-minimal-beige-light-mode` / `orange-clean-paper-saas` / `framed-grid-layout` / `beautiful-shadows`).
 class EditorialTokens {
   EditorialTokens._();
 
-  static const Color bg = Color(0xFF0B0B0D);
-  static const Color surface = Color(0xFF131215);
-  static const Color surfaceRaised = Color(0xFF1C1A1F);
-  static const Color surfaceInset = Color(0xFF0F0F12);
-  static const Color glassFill = Color(0xB8141318);
-  static const Color glassFillStrong = Color(0xE0141318);
+  static const Color bg = Color(0xFFF7F6F2);
+  static const Color bgElevated = Color(0xFFEFECE6);
+  static const Color surface = Color(0xFFFFFFFF);
+  static const Color surfaceRaised = Color(0xFFFAFAF8);
+  static const Color surfaceInset = Color(0xFFF1EFE8);
+  static const Color glassFill = Color(0xECFFFFFF);
+  static const Color glassFillStrong = Color(0xF8FFFFFF);
 
-  static const Color ink = Color(0xFFF6F2EA);
-  static const Color inkBody = Color(0xFFDED8CC);
-  static const Color inkMuted = Color(0xFF9E978B);
-  static const Color inkSubtle = Color(0xFF6C665C);
+  static const Color ink = Color(0xFF18181B);
+  static const Color inkBody = Color(0xFF27272A);
+  static const Color inkMuted = Color(0xFF52525B);
+  static const Color inkSubtle = Color(0xFF71717A);
 
-  static const Color gold = Color(0xFFE5A962);
-  static const Color goldBright = Color(0xFFFFF1D4);
-  static const Color emerald = Color(0xFF5CC589);
-  static const Color crimson = Color(0xFFE06863);
-  static const Color sky = Color(0xFF72B2E8);
+  static const Color gold = Color(0xFFD97706);
+  static const Color goldBright = Color(0xFFEA580C);
+  static const Color primaryCta = Color(0xFF18181B);
+  static const Color emerald = Color(0xFF059669);
+  static const Color crimson = Color(0xFFDC2626);
+  static const Color sky = Color(0xFF2563EB);
 
-  static const Color hairline = Color(0x22F6F2EA);
-  static const Color hairlineStrong = Color(0x40F6F2EA);
-  static const Color hairlineGold = Color(0x4DE5A962);
+  static const Color hairline = Color(0xFFE5E2DA);
+  static const Color hairlineStrong = Color(0xFFCFCBC0);
+  static const Color hairlineGold = Color(0x5CD97706);
 
   static const TextStyle monoStyle = TextStyle(
     fontFamily: 'monospace',
@@ -35,23 +41,83 @@ class EditorialTokens {
     letterSpacing: 0.4,
   );
 
-  /// Layered neutral shadows translated from `beautiful-shadows`.
+  /// Layered neutral shadows for warm white paper cards (`beautiful-shadows`).
   static const List<BoxShadow> shadowsSm = [
-    BoxShadow(color: Color(0x38000000), blurRadius: 4, offset: Offset(0, 2)),
-    BoxShadow(color: Color(0x24000000), blurRadius: 1, offset: Offset(0, 1)),
+    BoxShadow(color: Color(0x0A18181B), blurRadius: 4, offset: Offset(0, 2)),
+    BoxShadow(color: Color(0x0618181B), blurRadius: 1, offset: Offset(0, 1)),
   ];
 
   static const List<BoxShadow> shadowsMd = [
-    BoxShadow(color: Color(0x2E000000), blurRadius: 3, offset: Offset(0, 1)),
-    BoxShadow(color: Color(0x38000000), blurRadius: 10, offset: Offset(0, 5)),
-    BoxShadow(color: Color(0x44000000), blurRadius: 22, offset: Offset(0, 12)),
+    BoxShadow(color: Color(0x0818181B), blurRadius: 3, offset: Offset(0, 1)),
+    BoxShadow(color: Color(0x0C18181B), blurRadius: 12, offset: Offset(0, 5)),
+    BoxShadow(color: Color(0x08181B18), blurRadius: 24, offset: Offset(0, 10)),
   ];
 
   static const List<BoxShadow> shadowsLg = [
-    BoxShadow(color: Color(0x36000000), blurRadius: 6, offset: Offset(0, 2)),
-    BoxShadow(color: Color(0x4A000000), blurRadius: 20, offset: Offset(0, 10)),
-    BoxShadow(color: Color(0x66000000), blurRadius: 48, offset: Offset(0, 24)),
+    BoxShadow(color: Color(0x0C18181B), blurRadius: 6, offset: Offset(0, 2)),
+    BoxShadow(color: Color(0x1418181B), blurRadius: 20, offset: Offset(0, 10)),
+    BoxShadow(color: Color(0x1018181B), blurRadius: 40, offset: Offset(0, 18)),
   ];
+
+  static ThemeData lightTheme() => ThemeData.light(useMaterial3: true).copyWith(
+        scaffoldBackgroundColor: bg,
+        canvasColor: bg,
+        colorScheme: const ColorScheme.light(
+          primary: goldBright,
+          onPrimary: Colors.white,
+          secondary: emerald,
+          onSecondary: Colors.white,
+          error: crimson,
+          onError: Colors.white,
+          surface: surface,
+          onSurface: ink,
+          outline: hairlineStrong,
+          outlineVariant: hairline,
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: bg,
+          foregroundColor: ink,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          systemOverlayStyle: SystemUiOverlayStyle.dark,
+        ),
+        dividerColor: hairline,
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: surfaceRaised,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: hairlineStrong),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: hairline),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: goldBright, width: 1.4),
+          ),
+        ),
+        chipTheme: const ChipThemeData(
+          backgroundColor: surface,
+          selectedColor: Color(0x22EA580C),
+          side: BorderSide(color: hairline),
+          labelStyle: TextStyle(color: inkBody, fontSize: 11.5, fontWeight: FontWeight.w600),
+        ),
+        segmentedButtonTheme: SegmentedButtonThemeData(
+          style: ButtonStyle(
+            backgroundColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return primaryCta;
+              return surface;
+            }),
+            foregroundColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return Colors.white;
+              return inkBody;
+            }),
+            side: const WidgetStatePropertyAll(BorderSide(color: hairlineStrong)),
+          ),
+        ),
+      );
 
   static Map<String, dynamic> asMap(Object? raw) {
     if (raw is Map<String, dynamic>) return raw;
@@ -77,28 +143,28 @@ class EditorialTokens {
   static double asDouble(Object? raw, [double fallback = 0]) => raw is num ? raw.toDouble() : fallback;
 
   static LinearGradient borderGradient({bool highlighted = false, Color? accent}) {
-    final c = accent ?? gold;
+    final c = accent ?? goldBright;
     if (highlighted) {
       return LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          goldBright.withValues(alpha: 0.42),
-          c.withValues(alpha: 0.56),
-          ink.withValues(alpha: 0.08),
+          c.withValues(alpha: 0.58),
+          gold.withValues(alpha: 0.36),
+          hairlineStrong,
         ],
-        stops: const [0.0, 0.48, 1.0],
+        stops: const [0.0, 0.45, 1.0],
       );
     }
-    return LinearGradient(
+    return const LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: [
-        ink.withValues(alpha: 0.22),
-        ink.withValues(alpha: 0.09),
-        ink.withValues(alpha: 0.03),
+        hairlineStrong,
+        hairline,
+        Color(0xFFDCD8CE),
       ],
-      stops: const [0.0, 0.45, 1.0],
+      stops: [0.0, 0.5, 1.0],
     );
   }
 
@@ -109,13 +175,13 @@ class EditorialTokens {
         boxShadow: highlighted ? shadowsMd : shadowsSm,
       );
 
-  static Widget pillBadge(String text, {Color color = gold, Color? bg}) =>
+  static Widget pillBadge(String text, {Color color = goldBright, Color? bg}) =>
       MonoTag(text: text, color: color, bg: bg);
 }
 
 enum MengToElevation { none, sm, md, lg }
 
-/// 1px 方向性渐变描边暗玻璃卡片 + 顶部高光脊线 + 可选 4px 角标 + 线型左侧状态条。
+/// 1px 方向性边框白纸卡片 + 顶部高光脊线 + 可选 4px 角标 + 线型左侧状态条。
 class MengToGlassCard extends StatelessWidget {
   const MengToGlassCard({
     super.key,
@@ -156,7 +222,7 @@ class MengToGlassCard extends StatelessWidget {
     };
 
     final innerRadius = (radius - borderWidth).clamp(2.0, 999.0);
-    final resolvedFill = fillColor ?? (highlighted ? EditorialTokens.surfaceRaised : EditorialTokens.surface);
+    final resolvedFill = fillColor ?? (highlighted ? EditorialTokens.surface : EditorialTokens.surface);
 
     Widget body = Container(
       decoration: BoxDecoration(
@@ -176,40 +242,38 @@ class MengToGlassCard extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      EditorialTokens.ink.withValues(alpha: highlighted ? 0.045 : 0.025),
-                      Colors.transparent,
+                      Colors.white,
+                      resolvedFill,
                     ],
-                    stops: const [0.0, 0.36],
-                  ),
-                  color: resolvedFill,
-                ),
-              ),
-            ),
-            // Subtle 1px specular top edge highlight
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              height: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Colors.transparent,
-                      (highlighted ? (accent ?? EditorialTokens.goldBright) : EditorialTokens.ink)
-                          .withValues(alpha: highlighted ? 0.24 : 0.12),
-                      Colors.transparent,
-                    ],
+                    stops: const [0.0, 0.45],
                   ),
                 ),
               ),
             ),
+            if (highlighted)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: 1.5,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        Colors.transparent,
+                        (accent ?? EditorialTokens.goldBright).withValues(alpha: 0.42),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             if (leftAccentColor != null)
               Positioned(
                 left: 0,
                 top: 10,
                 bottom: 10,
-                width: 2.5,
+                width: 3,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: leftAccentColor,
@@ -227,7 +291,7 @@ class MengToGlassCard extends StatelessWidget {
     );
 
     if (showCorners) {
-      final cornerColor = highlighted ? EditorialTokens.gold : EditorialTokens.hairlineStrong;
+      final cornerColor = highlighted ? (accent ?? EditorialTokens.goldBright) : EditorialTokens.hairlineStrong;
       body = Stack(
         clipBehavior: Clip.none,
         children: [
@@ -264,16 +328,16 @@ class _CornerSquare extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        width: 4,
-        height: 4,
+        width: 4.5,
+        height: 4.5,
         decoration: BoxDecoration(
           color: color,
-          borderRadius: BorderRadius.circular(0.5),
+          borderRadius: BorderRadius.circular(0.8),
         ),
       );
 }
 
-/// 真实毛玻璃浮层容器（仅用于浮动停靠舱与底部弹层，避免滚动列表帧率下降）。
+/// 真实白玻毛玻璃浮层容器（仅用于浮动停靠舱与底部弹层）。
 class MengToFrostedShell extends StatelessWidget {
   const MengToFrostedShell({
     super.key,
@@ -308,16 +372,16 @@ class MengToFrostedShell extends StatelessWidget {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
           child: DecoratedBox(
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: EditorialTokens.glassFillStrong,
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  EditorialTokens.ink.withValues(alpha: 0.06),
+                  Color(0xFCFFFFFF),
                   EditorialTokens.glassFill,
                 ],
-                stops: const [0.0, 0.35],
+                stops: [0.0, 0.4],
               ),
             ),
             child: Padding(padding: padding, child: child),
@@ -332,7 +396,7 @@ class MengToFrostedShell extends StatelessWidget {
   }
 }
 
-/// 工程容器垂直参考线 + 顶部温琥珀暗场光晕（参考 container-lines 与 editorial-tech）。
+/// 工程容器垂直参考线 + 顶部暖纸径向柔光（遵循 `container-lines` 与 `light-mode-paper-technical`）。
 class ContainerGuideFrame extends StatelessWidget {
   const ContainerGuideFrame({
     super.key,
@@ -345,49 +409,52 @@ class ContainerGuideFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          height: 220,
-          child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(0, -1.1),
-                  radius: 1.15,
-                  colors: [
-                    EditorialTokens.gold.withValues(alpha: 0.10),
-                    Colors.transparent,
-                  ],
+    return ColoredBox(
+      color: EditorialTokens.bg,
+      child: Stack(
+        children: [
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: 220,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0, -1.1),
+                    radius: 1.15,
+                    colors: [
+                      const Color(0xFFFED7AA).withValues(alpha: 0.28),
+                      Colors.transparent,
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        child,
-        Positioned(
-          left: inset,
-          top: 0,
-          bottom: 0,
-          width: 1,
-          child: IgnorePointer(child: ColoredBox(color: EditorialTokens.ink.withValues(alpha: 0.06))),
-        ),
-        Positioned(
-          right: inset,
-          top: 0,
-          bottom: 0,
-          width: 1,
-          child: IgnorePointer(child: ColoredBox(color: EditorialTokens.ink.withValues(alpha: 0.06))),
-        ),
-      ],
+          child,
+          Positioned(
+            left: inset,
+            top: 0,
+            bottom: 0,
+            width: 1,
+            child: const IgnorePointer(child: ColoredBox(color: EditorialTokens.hairline)),
+          ),
+          Positioned(
+            right: inset,
+            top: 0,
+            bottom: 0,
+            width: 1,
+            child: const IgnorePointer(child: ColoredBox(color: EditorialTokens.hairline)),
+          ),
+        ],
+      ),
     );
   }
 }
 
-/// 两位等宽章节编号 `01` + 标题 + 细分割线（遵循 number-details）。
+/// 两位等宽章节编号 `01` + 标题 + 细分割线（遵循 `number-details`）。
 class SectionHeaderRule extends StatelessWidget {
   const SectionHeaderRule({
     super.key,
@@ -409,9 +476,9 @@ class SectionHeaderRule extends StatelessWidget {
           Text(
             index,
             style: EditorialTokens.monoStyle.copyWith(
-              color: EditorialTokens.gold.withValues(alpha: 0.85),
+              color: EditorialTokens.goldBright,
               fontSize: 10.5,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(width: 6),
@@ -451,7 +518,7 @@ class MonoTag extends StatelessWidget {
   const MonoTag({
     super.key,
     required this.text,
-    this.color = EditorialTokens.gold,
+    this.color = EditorialTokens.goldBright,
     this.bg,
   });
 
@@ -464,15 +531,15 @@ class MonoTag extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
       decoration: BoxDecoration(
-        color: bg ?? color.withValues(alpha: 0.12),
+        color: bg ?? color.withValues(alpha: 0.09),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.40), width: 0.8),
+        border: Border.all(color: color.withValues(alpha: 0.34), width: 0.8),
       ),
       child: Text(
         text,
         style: EditorialTokens.monoStyle.copyWith(
           color: color,
-          fontSize: 10.5,
+          fontSize: 10,
           fontWeight: FontWeight.w700,
         ),
       ),
@@ -499,7 +566,7 @@ class StatusPulseDot extends StatelessWidget {
       alignment: Alignment.center,
       decoration: active
           ? BoxDecoration(
-              color: color.withValues(alpha: 0.20),
+              color: color.withValues(alpha: 0.18),
               shape: BoxShape.circle,
             )
           : null,
@@ -539,7 +606,7 @@ class SheetDragHandle extends StatelessWidget {
             height: 4,
             margin: const EdgeInsets.only(bottom: 14),
             decoration: BoxDecoration(
-              color: EditorialTokens.ink.withValues(alpha: 0.22),
+              color: EditorialTokens.ink.withValues(alpha: 0.16),
               borderRadius: BorderRadius.circular(999),
             ),
           ),
@@ -553,7 +620,7 @@ class SheetDragHandle extends StatelessWidget {
                   Text(
                     eyebrow,
                     style: EditorialTokens.monoStyle.copyWith(
-                      color: EditorialTokens.gold,
+                      color: EditorialTokens.goldBright,
                       fontSize: 10,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.9,
@@ -579,7 +646,7 @@ class SheetDragHandle extends StatelessWidget {
   }
 }
 
-/// 自管理 TextEditingController 生命周期的暗墨玻璃输入弹窗（彻底杜绝退场动画期内过早 dispose 报错）。
+/// 自管理 TextEditingController 生命周期的白纸输入弹窗。
 class MengToPromptDialog extends StatefulWidget {
   const MengToPromptDialog({
     super.key,
@@ -647,10 +714,10 @@ class _MengToPromptDialogState extends State<MengToPromptDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: EditorialTokens.surfaceRaised,
+      backgroundColor: EditorialTokens.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: EditorialTokens.hairlineGold),
+        side: const BorderSide(color: EditorialTokens.hairlineStrong),
       ),
       title: Text(
         widget.title,
@@ -704,12 +771,480 @@ class _MengToPromptDialogState extends State<MengToPromptDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(null),
-          child: const Text('取消'),
+          child: const Text('取消', style: TextStyle(color: EditorialTokens.inkMuted)),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+          style: FilledButton.styleFrom(
+            backgroundColor: EditorialTokens.primaryCta,
+            foregroundColor: Colors.white,
+          ),
           onPressed: () => Navigator.of(context).pop(_ctrl.text.trim()),
           child: Text(widget.confirmLabel),
+        ),
+      ],
+    );
+  }
+}
+
+/// Mindful Invincible Mode + OpenLock DeviceAdmin + Blocker-App 延迟解锁三位一体防绕过护盾卡。
+class InvincibleShieldCard extends StatefulWidget {
+  const InvincibleShieldCard({
+    super.key,
+    required this.channel,
+    required this.status,
+    required this.onChanged,
+    this.onMessage,
+  });
+
+  final ProactiveChannel channel;
+  final Map<String, dynamic> status;
+  final VoidCallback onChanged;
+  final ValueChanged<String>? onMessage;
+
+  @override
+  State<InvincibleShieldCard> createState() => _InvincibleShieldCardState();
+}
+
+class _InvincibleShieldCardState extends State<InvincibleShieldCard> {
+  int _selectedDelayMin = 15;
+  bool _busy = false;
+
+  void _emit(String msg) {
+    if (widget.onMessage != null) {
+      widget.onMessage!(msg);
+    } else if (mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _armInvincible() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final res = await widget.channel.setInvincibleArmed(delayMinutes: _selectedDelayMin);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    widget.onChanged();
+    _emit(
+      res?['ok'] == true
+          ? '已启动 Mindful Invincible 硬锁（延迟解锁冷却 ${_selectedDelayMin}m，影子模式已关闭）'
+          : '启动硬锁失败',
+    );
+  }
+
+  Future<void> _openDelayedUnlockDialog(String challengePhrase) async {
+    final res = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _DelayedUnlockRequestDialog(
+        channel: widget.channel,
+        challengePhrase: challengePhrase,
+      ),
+    );
+    if (!mounted || res == null) return;
+    widget.onChanged();
+    _emit('${res['message'] ?? '已提交延迟解锁申请'}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.status;
+    final armed = s['invincibleEnabled'] == true;
+    final adminActive = s['deviceAdminActive'] == true;
+    final delayMin = EditorialTokens.asInt(s['delayUnlockMinutes'], _selectedDelayMin);
+    final challenge = '${s['challengePhrase'] ?? '我确认放弃当前护盾并承担后果'}';
+    final pendingId = '${s['pendingUnlockId'] ?? ''}';
+    final pendingTarget = '${s['pendingUnlockTarget'] ?? ''}';
+    final pendingReason = '${s['pendingUnlockReason'] ?? ''}';
+    final pendingReady = s['pendingReady'] == true;
+    final remSec = EditorialTokens.asInt(s['pendingRemainingSec']);
+    final skewCount = EditorialTokens.asInt(s['clockSkewPenalties']);
+
+    String formatRem(int sec) {
+      if (sec <= 0) return '0s';
+      final m = sec ~/ 60;
+      final r = sec % 60;
+      return m > 0 ? '${m}m ${r.toString().padLeft(2, '0')}s' : '${r}s';
+    }
+
+    return MengToGlassCard(
+      key: const ValueKey('invincible-shield-card'),
+      highlighted: armed,
+      showCorners: true,
+      accent: armed ? EditorialTokens.crimson : EditorialTokens.goldBright,
+      leftAccentColor: armed ? EditorialTokens.crimson : null,
+      elevation: armed ? MengToElevation.md : MengToElevation.sm,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                armed ? Icons.gpp_good_rounded : Icons.shield_outlined,
+                color: armed ? EditorialTokens.crimson : EditorialTokens.goldBright,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      armed
+                          ? 'MINDFUL INVINCIBLE // 硬锁守护中'
+                          : 'ANTI-BYPASS TRIAD // 防绕过护盾',
+                      style: EditorialTokens.monoStyle.copyWith(
+                        color: armed ? EditorialTokens.crimson : EditorialTokens.goldBright,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      armed
+                          ? '不可绕过默认锁已激活（通知栏秒解已封堵 · 改设置需冷静冷却）'
+                          : 'Mindful 硬锁 + OpenLock 防卸载 + Blocker-App 延迟解锁',
+                      style: const TextStyle(
+                        color: EditorialTokens.ink,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              MonoTag(
+                text: armed ? 'INVINCIBLE ON' : 'INVINCIBLE OFF',
+                color: armed ? EditorialTokens.crimson : EditorialTokens.inkMuted,
+              ),
+              MonoTag(
+                text: adminActive ? 'OPENLOCK ADMIN ON' : 'ADMIN OFF',
+                color: adminActive ? EditorialTokens.emerald : EditorialTokens.gold,
+              ),
+              MonoTag(
+                text: 'COOLDOWN ${delayMin}m',
+                color: EditorialTokens.sky,
+              ),
+              if (skewCount > 0)
+                MonoTag(
+                  text: 'TIME-TAMPER x$skewCount',
+                  color: EditorialTokens.crimson,
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (!armed) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '冷静延迟：',
+                  style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 11),
+                ),
+                for (final m in const [10, 15, 30, 60])
+                  ChoiceChip(
+                    label: Text('${m}m', style: EditorialTokens.monoStyle.copyWith(fontSize: 11)),
+                    selected: _selectedDelayMin == m,
+                    onSelected: _busy ? null : (_) => setState(() => _selectedDelayMin = m),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  key: const ValueKey('invincible-arm-btn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: EditorialTokens.primaryCta,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: _busy ? null : () => unawaited(_armInvincible()),
+                  icon: const Icon(Icons.lock_rounded, size: 15),
+                  label: Text('开启硬锁 (${_selectedDelayMin}m 冷却)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+                if (!adminActive)
+                  OutlinedButton.icon(
+                    key: const ValueKey('invincible-device-admin-btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: EditorialTokens.ink,
+                      side: const BorderSide(color: EditorialTokens.hairlineStrong),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            await widget.channel.requestDeviceAdmin();
+                            widget.onChanged();
+                          },
+                    icon: const Icon(Icons.admin_panel_settings_outlined, size: 15),
+                    label: const Text('激活设备管理器防卸载', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  ),
+              ],
+            ),
+          ] else if (pendingId.isNotEmpty) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: (pendingReady ? EditorialTokens.emerald : EditorialTokens.goldBright).withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: (pendingReady ? EditorialTokens.emerald : EditorialTokens.goldBright).withValues(alpha: 0.35),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    pendingReady
+                        ? '冷却期已满 · 解锁窗口已开启（10 分钟内有效）'
+                        : 'Blocker-App 冷静倒计时中 · 剩余 ${formatRem(remSec)}',
+                    style: TextStyle(
+                      color: pendingReady ? EditorialTokens.emerald : EditorialTokens.goldBright,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '目标：$pendingTarget · 理由：$pendingReason',
+                    style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 11.5),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (pendingReady)
+                        FilledButton(
+                          key: const ValueKey('invincible-consume-unlock-btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: EditorialTokens.emerald,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  setState(() => _busy = true);
+                                  final res = await widget.channel.consumeDelayedUnlock(target: pendingTarget);
+                                  if (!mounted) return;
+                                  setState(() => _busy = false);
+                                  widget.onChanged();
+                                  _emit('${res?['message'] ?? '已确认解锁'}');
+                                },
+                          child: const Text('立即确认解锁', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
+                      OutlinedButton(
+                        key: const ValueKey('invincible-cancel-unlock-btn'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: EditorialTokens.ink,
+                          side: const BorderSide(color: EditorialTokens.hairlineStrong),
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                        ),
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                setState(() => _busy = true);
+                                final res = await widget.channel.cancelDelayedUnlock();
+                                if (!mounted) return;
+                                setState(() => _busy = false);
+                                widget.onChanged();
+                                _emit('${res?['message'] ?? '已撤销申请'}');
+                              },
+                        child: const Text('撤销并维持硬锁', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('invincible-request-unlock-btn'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: EditorialTokens.crimson,
+                    side: BorderSide(color: EditorialTokens.crimson.withValues(alpha: 0.4)),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: _busy ? null : () => unawaited(_openDelayedUnlockDialog(challenge)),
+                  icon: const Icon(Icons.timer_outlined, size: 15),
+                  label: Text('申请延迟解锁 (${delayMin}m 冷却 + 口令)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+                if (!adminActive)
+                  OutlinedButton.icon(
+                    key: const ValueKey('invincible-device-admin-btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: EditorialTokens.ink,
+                      side: const BorderSide(color: EditorialTokens.hairlineStrong),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            await widget.channel.requestDeviceAdmin();
+                            widget.onChanged();
+                          },
+                    icon: const Icon(Icons.admin_panel_settings_outlined, size: 15),
+                    label: const Text('激活设备管理器防卸载', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DelayedUnlockRequestDialog extends StatefulWidget {
+  const _DelayedUnlockRequestDialog({
+    required this.channel,
+    required this.challengePhrase,
+  });
+
+  final ProactiveChannel channel;
+  final String challengePhrase;
+
+  @override
+  State<_DelayedUnlockRequestDialog> createState() => _DelayedUnlockRequestDialogState();
+}
+
+class _DelayedUnlockRequestDialogState extends State<_DelayedUnlockRequestDialog> {
+  final _reasonCtrl = TextEditingController();
+  final _phraseCtrl = TextEditingController();
+  String _target = 'invincible_off';
+  String? _error;
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    _phraseCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final res = await widget.channel.requestDelayedUnlock(
+      target: _target,
+      reason: _reasonCtrl.text.trim(),
+      phrase: _phraseCtrl.text.trim(),
+    );
+    if (!mounted) return;
+    if (res?['ok'] == true) {
+      Navigator.of(context).pop(res);
+    } else {
+      setState(() {
+        _submitting = false;
+        _error = '${res?['message'] ?? res?['error'] ?? '校验失败，请检查理由与承诺口令'}';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: EditorialTokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: EditorialTokens.hairlineStrong),
+      ),
+      title: const Text(
+        'Blocker-App 延迟解锁申请',
+        style: TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800),
+      ),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('关闭 Invincible 硬锁', style: TextStyle(fontSize: 11)),
+                    selected: _target == 'invincible_off',
+                    onSelected: (_) => setState(() => _target = 'invincible_off'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('允许切入测试模式', style: TextStyle(fontSize: 11)),
+                    selected: _target == 'shadow_on',
+                    onSelected: (_) => setState(() => _target = 'shadow_on'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('delayed-unlock-reason-field'),
+                controller: _reasonCtrl,
+                maxLines: 2,
+                style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: '客观解锁理由（至少 6 字）*',
+                  hintText: '如：需要外出办理身份证补办与线下社保核验',
+                ),
+              ),
+              const SizedBox(height: 10),
+              SelectableText(
+                '请完整抄写承诺口令：${widget.challengePhrase}',
+                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.goldBright, fontSize: 11),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                key: const ValueKey('delayed-unlock-phrase-field'),
+                controller: _phraseCtrl,
+                style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: '输入上方承诺口令 *',
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: EditorialTokens.crimson, fontSize: 11.5)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('取消', style: TextStyle(color: EditorialTokens.inkMuted)),
+        ),
+        FilledButton(
+          key: const ValueKey('delayed-unlock-submit-btn'),
+          style: FilledButton.styleFrom(
+            backgroundColor: EditorialTokens.crimson,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _submitting ? null : () => unawaited(_submit()),
+          child: const Text('提交进入冷却倒计时'),
         ),
       ],
     );

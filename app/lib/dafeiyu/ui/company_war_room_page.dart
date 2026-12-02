@@ -50,6 +50,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
   Map<String, dynamic> _selfOs = const {};
   Map<String, dynamic> _jitStatus = const {};
   Map<String, dynamic> _horizons = const {};
+  Map<String, dynamic> _invincible = const {};
 
   static const _quickApps = <(String label, String pkg)>[
     ('微信', 'com.tencent.mm'),
@@ -75,6 +76,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
       _channel.selfOsOp({'action': 'snapshot'}).catchError((_) => null),
       _channel.jitLeaseOp({'action': 'status'}).catchError((_) => null),
       _channel.horizonsOp().catchError((_) => null),
+      _channel.invincibleStatus().catchError((_) => null),
     ]);
     if (!mounted) return;
     setState(() {
@@ -87,6 +89,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
         final h = EditorialTokens.asMap(results[4]);
         _horizons = h['horizons'] is Map ? EditorialTokens.asMap(h['horizons']) : h;
       }
+      if (results[5] != null) _invincible = EditorialTokens.asMap(results[5]);
       final pol = EditorialTokens.asMap(_company['policy']);
       final floor = EditorialTokens.asInt(pol['dailyFloorMinutes'], 60);
       _energyGear = floor <= 5 ? 'rescue3m' : (floor >= 90 ? 'full' : 'normal');
@@ -231,7 +234,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                 const SizedBox(height: 14),
                 if (bid == 'life-risk-desk')
                   FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                    style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
                     onPressed: () {
                       Navigator.of(ctx).pop();
                       unawaited(SelfOsCabinetPage.open(context, channel: _channel, initialTab: 1).then((_) => _refresh()));
@@ -244,7 +247,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                     children: [
                       Expanded(
                         child: FilledButton(
-                          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
                           onPressed: () {
                             Navigator.of(ctx).pop();
                             unawaited(SelfOsCabinetPage.open(context, channel: _channel, initialTab: 4).then((_) => _refresh()));
@@ -274,7 +277,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                       ),
                       const SizedBox(height: 10),
                       FilledButton.icon(
-                        style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                        style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
                         onPressed: () {
                           Navigator.of(ctx).pop();
                           unawaited(_refresh());
@@ -289,7 +292,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                     children: [
                       Expanded(
                         child: FilledButton(
-                          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.gold, foregroundColor: EditorialTokens.bg),
+                          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
                           onPressed: () {
                             Navigator.of(ctx).pop();
                             unawaited(_openBoardroomModal());
@@ -405,8 +408,8 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                   const SizedBox(height: 16),
                   FilledButton(
                     style: FilledButton.styleFrom(
-                      backgroundColor: EditorialTokens.gold,
-                      foregroundColor: EditorialTokens.bg,
+                      backgroundColor: EditorialTokens.primaryCta,
+                      foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
@@ -520,7 +523,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                   FilledButton(
                     style: FilledButton.styleFrom(
                       backgroundColor: EditorialTokens.emerald,
-                      foregroundColor: EditorialTokens.bg,
+                      foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
@@ -715,14 +718,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     final todayYmd = '${_dagBoard['today'] ?? DateTime.now().toIso8601String().substring(0, 10)}';
 
     return Theme(
-      data: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: EditorialTokens.bg,
-        colorScheme: const ColorScheme.dark(
-          primary: EditorialTokens.gold,
-          secondary: EditorialTokens.emerald,
-          surface: EditorialTokens.surface,
-        ),
-      ),
+      data: EditorialTokens.lightTheme(),
       child: Scaffold(
         backgroundColor: EditorialTokens.bg,
         appBar: AppBar(
@@ -734,10 +730,10 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'DAFEIYU // OS CONTROL',
-                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.gold, fontSize: 9.5, fontWeight: FontWeight.w700),
+                'DAFEIYU // WHITE-PAPER OS',
+                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.goldBright, fontSize: 9.5, fontWeight: FontWeight.w800),
               ),
-              const Text('公司调度台', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
+              const Text('公司调度台', style: TextStyle(color: EditorialTokens.ink, fontSize: 16.5, fontWeight: FontWeight.w800)),
             ],
           ),
           actions: [
@@ -858,6 +854,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                                             const SizedBox(width: 10),
                                             OutlinedButton(
                                               style: OutlinedButton.styleFrom(
+                                                foregroundColor: EditorialTokens.ink,
                                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                                 minimumSize: const Size(0, 30),
                                                 side: const BorderSide(color: EditorialTokens.hairlineGold),
@@ -888,6 +885,13 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                                   ),
                                 ],
                               ),
+                            ),
+                            const SizedBox(height: 12),
+                            InvincibleShieldCard(
+                              channel: _channel,
+                              status: _invincible,
+                              onChanged: () => unawaited(_refresh()),
+                              onMessage: _toast,
                             ),
                             const SizedBox(height: 16),
                             if (_enabled('bot_board') && bots.isNotEmpty) ...[
