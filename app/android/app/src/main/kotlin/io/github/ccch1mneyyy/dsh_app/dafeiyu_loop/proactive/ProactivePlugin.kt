@@ -473,6 +473,19 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                     ProactiveRuntime.fetchPluginRoute(result, "POST", "/company", body)
                 }
             }
+            "toolkitOp" -> {
+                val args = (call.arguments as? Map<*, *>)?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
+                    ?.toMap()
+                if (args.isNullOrEmpty()) {
+                    ProactiveRuntime.fetchPluginRoute(result, "GET", "/toolkit?timeZone=${BeijingClock.ZONE.id}", null)
+                } else {
+                    val body = LinkedHashMap<String, Any?>()
+                    body["timeZone"] = BeijingClock.ZONE.id
+                    args.forEach { (k, v) -> if (k != "timeZone") body[k] = v }
+                    ProactiveRuntime.fetchPluginRoute(result, "POST", "/toolkit", body)
+                }
+            }
             "jitLeaseOp" -> {
                 val args = (call.arguments as? Map<*, *>)?.entries
                     ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
@@ -566,6 +579,14 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                 val mins = (call.argument<Number>("minutes")?.toInt() ?: 10).coerceIn(3, 30)
                 ProactiveRuntime.suspendStrictForEmergency(mins)
                 result.success(true)
+            }
+            "showUnifiedBrief" -> {
+                val spec = UnifiedInterventionPolicy.parseSpec(call.arguments)
+                if (spec == null) {
+                    result.success(false)
+                } else {
+                    result.success(ProactiveRuntime.presentUnifiedBrief(spec))
+                }
             }
             "launchApp" -> {
                 val pkg = call.argument<String>("packageName")?.trim().orEmpty()

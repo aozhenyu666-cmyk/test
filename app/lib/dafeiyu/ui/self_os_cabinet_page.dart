@@ -177,136 +177,59 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
     if (mounted) setState(() => _busy = false);
   }
 
-  Future<void> _addPracticeProblem(String domainId) async {
-    final titleCtrl = TextEditingController();
-    final solCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: EditorialTokens.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: EditorialTokens.hairline),
-        ),
-        title: const Text('新增推进台「问题 -> 方案」', style: TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtrl,
-              style: const TextStyle(color: EditorialTokens.ink),
-              decoration: const InputDecoration(labelText: '卡住的问题 *', labelStyle: TextStyle(color: EditorialTokens.inkMuted)),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: solCtrl,
-              style: const TextStyle(color: EditorialTokens.ink),
-              decoration: const InputDecoration(labelText: '先试一个解法（可选）', labelStyle: TextStyle(color: EditorialTokens.inkMuted)),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+  Future<void> _addPracticeDomain() async {
+    final name = await MengToPromptDialog.show(
+      context,
+      title: '新增推进台领域',
+      labelText: '领域名称 *',
+      hintText: '如：考公申论 / 秋招面试 / 家庭事务',
+      confirmLabel: '创建领域',
     );
-    if (ok == true && titleCtrl.text.trim().isNotEmpty) {
-      final pRes = await _channel.selfOsOp({'action': 'practice_problem', 'domainId': domainId, 'title': titleCtrl.text.trim()});
-      final pid = '${EditorialTokens.asMap(pRes?['entity'])['id'] ?? ''}';
-      if (pid.isNotEmpty && solCtrl.text.trim().isNotEmpty) {
-        await _channel.selfOsOp({'action': 'practice_solution', 'problemId': pid, 'title': solCtrl.text.trim()});
-      }
-      await _refresh();
+    if (name == null || name.isEmpty || !mounted) return;
+    final res = await _channel.selfOsOp({'action': 'practice_domain', 'name': name});
+    await _refresh();
+    if (!mounted) return;
+    _toast(res?['ok'] == true ? '已新建领域「$name」' : '新建失败：${res?['error'] ?? '引擎未连接'}');
+  }
+
+  Future<void> _addPracticeProblem(String domainId) async {
+    final title = await MengToPromptDialog.show(
+      context,
+      title: '新增推进台「问题」',
+      labelText: '卡住的具体问题 *',
+      hintText: '例：晚上容易无意识滑进电脑不执行既定步骤',
+      confirmLabel: '保存问题',
+    );
+    if (title == null || title.isEmpty || !mounted) return;
+    final pRes = await _channel.selfOsOp({'action': 'practice_problem', 'domainId': domainId, 'title': title});
+    if (pRes?['ok'] != true) {
+      if (mounted) _toast('新增问题失败：${pRes?['error'] ?? '引擎未连接'}');
+      return;
     }
-    titleCtrl.dispose();
-    solCtrl.dispose();
+    await _refresh();
+    if (mounted) _toast('已加入推进台问题「$title」');
   }
 
   Future<void> _addJournalOrMetric({required bool isMetric}) async {
-    final ctrl = TextEditingController();
-    int energy = 3;
-    int focus = 3;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          backgroundColor: EditorialTokens.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: EditorialTokens.hairline),
-          ),
-          title: Text(isMetric ? '记录今日电量与专注度' : '写入编年史 / 事实碎记', style: const TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w700)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (isMetric) ...[
-                Row(
-                  children: [
-                    const Text('体力电量 ', style: TextStyle(color: EditorialTokens.inkBody, fontSize: 13)),
-                    Expanded(
-                      child: Slider(
-                        value: energy.toDouble(),
-                        min: 1,
-                        max: 5,
-                        divisions: 4,
-                        label: '$energy',
-                        onChanged: (v) => setD(() => energy = v.round()),
-                      ),
-                    ),
-                  ],
-                ),
-                Row(
-                  children: [
-                    const Text('精神聚焦 ', style: TextStyle(color: EditorialTokens.inkBody, fontSize: 13)),
-                    Expanded(
-                      child: Slider(
-                        value: focus.toDouble(),
-                        min: 1,
-                        max: 5,
-                        divisions: 4,
-                        label: '$focus',
-                        onChanged: (v) => setD(() => focus = v.round()),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              TextField(
-                controller: ctrl,
-                maxLines: 3,
-                style: const TextStyle(color: EditorialTokens.ink),
-                decoration: InputDecoration(
-                  hintText: isMetric ? '一句话备注（可选）' : '写一条真实事实或阶段总结...',
-                  hintStyle: const TextStyle(color: EditorialTokens.inkSubtle),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('写入'),
-            ),
-          ],
-        ),
-      ),
+    final text = await MengToPromptDialog.show(
+      context,
+      title: isMetric ? '记录今日电量与专注度（默认 E:3 / F:3）' : '写入编年史 / 事实碎记',
+      labelText: isMetric ? '备注（可选，可写真实精力数字如 4/5）' : '真实事实或复盘总结 *',
+      hintText: isMetric ? '如：今天精力中等，上午清脆下午易走神' : '写一条真实事实或阶段总结...',
+      maxLines: 3,
+      confirmLabel: '写入',
     );
-    if (ok == true) {
-      if (isMetric) {
-        await _channel.selfOsOp({'action': 'metrics_set', 'energy': energy, 'focus': focus, 'text': ctrl.text.trim()});
-      } else if (ctrl.text.trim().isNotEmpty) {
-        await _channel.selfOsOp({'action': 'journal_add', 'text': ctrl.text.trim()});
-      }
-      await _refresh();
+    if (text == null || !mounted) return;
+    Map<String, dynamic>? res;
+    if (isMetric) {
+      res = await _channel.selfOsOp({'action': 'metrics_set', 'energy': 3, 'focus': 3, 'text': text});
+    } else if (text.isNotEmpty) {
+      res = await _channel.selfOsOp({'action': 'journal_add', 'text': text});
     }
-    ctrl.dispose();
+    await _refresh();
+    if (mounted && res != null) {
+      _toast(res['ok'] == true ? '已写入 SELF OS 编年史' : '写入失败：${res['error'] ?? '引擎未响应'}');
+    }
   }
 
   Future<void> _openSkillReviseDialog(Map<String, dynamic> sk) async {
@@ -595,10 +518,14 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
             ],
           ),
         ),
-        const SectionHeaderRule(
+        SectionHeaderRule(
           index: '01',
           title: '领域 -> 问题 -> 方案推演树',
-          trailing: MonoTag(text: 'SELF OS', color: EditorialTokens.inkMuted),
+          trailing: TextButton.icon(
+            onPressed: _busy ? null : () => unawaited(_addPracticeDomain()),
+            icon: const Icon(Icons.add, size: 16, color: EditorialTokens.goldBright),
+            label: const Text('+ 新建领域', style: TextStyle(color: EditorialTokens.goldBright, fontSize: 13, fontWeight: FontWeight.w700)),
+          ),
         ),
         const SizedBox(height: 4),
         for (final d in domains) ...[

@@ -29,8 +29,10 @@ import 'horizon_dossier_page.dart';
 import 'locks_balance_page.dart';
 import 'plan_hub_page.dart';
 import 'plan_modality_page.dart';
+import 'proactive_page.dart';
 import 'records_page.dart';
 import 'self_os_cabinet_page.dart';
+import 'thinking_briefing_page.dart';
 import 'usage_analytics_page.dart';
 import 'v6_command_page.dart';
 import 'wanshiming_page.dart';
@@ -91,11 +93,13 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   Map<String, dynamic> _invincible = const {};
   Map<String, dynamic> _dagBoard = const {};
   Map<String, dynamic> _selfOs = const {};
+  Map<String, dynamic> _toolkit = const {};
+  ProactiveAgentSessions? _fishSessions;
   int _workspaceTab = 0;
   List<Map<String, dynamic>> _clocks = const [];
   Timer? _poller;
 
-  // 一句话开干表单状态（默认开启严格锁）
+  // 工作台通用配置（默认开启严格锁）
   String _selectedProtocol = 'execute';
   int _selectedMinutes = 45;
   final Set<String> _selectedAllow = {'md.obsidian', 'com.tencent.mm'};
@@ -108,50 +112,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   bool _allowDirty = false;
   bool _strictMode = true;
   _HorizonTab _horizonTab = _HorizonTab.today;
-  final _goalCtrl = TextEditingController();
   final _horizonCtrl = TextEditingController();
-
-  static const _quickFocusPresets = <({
-    String chip,
-    String goal,
-    String protocolId,
-    int minutes,
-    bool strict,
-    List<String> allow,
-  })>[
-    (
-      chip: '考公刷题 60m',
-      goal: '考公行测/申论专项刷题与错题复盘',
-      protocolId: 'study',
-      minutes: 60,
-      strict: true,
-      allow: ['md.obsidian', 'com.tencent.mm'],
-    ),
-    (
-      chip: '网课提炼 45m',
-      goal: '看网课视频并提炼 1 张因果卡',
-      protocolId: 'study',
-      minutes: 45,
-      strict: true,
-      allow: ['md.obsidian', 'tv.danmaku.bili', 'com.tencent.mm'],
-    ),
-    (
-      chip: '简历投递 45m',
-      goal: '修改简历量化亮点并定向投递',
-      protocolId: 'execute',
-      minutes: 45,
-      strict: true,
-      allow: ['md.obsidian', 'com.tencent.mm'],
-    ),
-    (
-      chip: '合法放风 20m',
-      goal: '合法休息放风 · 到点自动回位',
-      protocolId: 'rest',
-      minutes: 25,
-      strict: false,
-      allow: ['md.obsidian', 'com.tencent.mm'],
-    ),
-  ];
 
   static const _fallbackPromptScripts = <Map<String, String>>[
     {
@@ -217,7 +178,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
 
   void _startPoller() {
     _poller?.cancel();
-    _poller = Timer.periodic(const Duration(seconds: 12), (_) {
+    _poller = Timer.periodic(const Duration(seconds: 25), (_) {
       if (mounted) unawaited(_refresh(silent: true));
     });
   }
@@ -254,7 +215,6 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     WidgetsBinding.instance.removeObserver(this);
     _tick.dispose();
     _poller?.cancel();
-    _goalCtrl.dispose();
     _horizonCtrl.dispose();
     super.dispose();
   }
@@ -293,6 +253,16 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
       unawaited(_channel.selfOsOp({'action': 'snapshot'}).then((sos) {
         if (mounted && sos != null && sos['selfOs'] is Map) {
           setState(() => _selfOs = EditorialTokens.asMap(sos['selfOs']));
+        }
+      }).catchError((_) {}));
+      unawaited(_channel.toolkitOp().then((tk) {
+        if (mounted && tk != null && tk['ok'] == true) {
+          setState(() => _toolkit = tk);
+        }
+      }).catchError((_) {}));
+      unawaited(_channel.agentSessions().then((sess) {
+        if (mounted && sess.ready) {
+          setState(() => _fishSessions = sess);
         }
       }).catchError((_) {}));
       if (_workspaceTab == 1) {
@@ -511,106 +481,280 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     );
   }
 
-  Future<void> _startOneLineFocus() async {
-    final goal = _goalCtrl.text.trim().isEmpty ? '深度专注' : _goalCtrl.text.trim();
-    final allow = _selectedAllow.isEmpty ? const ['md.obsidian', 'com.tencent.mm'] : _selectedAllow.toList();
-    setState(() {
-      _busy = true;
-      _banner = null;
-    });
-    Map<String, dynamic>? res = await _channel.todayStart(
-      goal: goal,
-      minutes: _selectedMinutes,
-      strict: _strictMode,
-      allow: allow,
-      protocolId: _selectedProtocol,
-    );
-    // 兼容旧测试替身或未覆盖 todayStart 的通道实现：回落到 /bouts open
-    res ??= await _channel.boutsCommand({
-      'action': 'open',
-      'protocolId': _selectedProtocol,
-      'title': goal,
-      'minutes': _selectedMinutes,
-      'apps': {'need': allow, 'allow': allow},
-      'strict': _strictMode,
-    });
-    final ok = res != null && res['ok'] != false;
-    if (ok) {
-      unawaited(_channel.tickNow().catchError((_) => false));
+  Future<void> _startNowActionTask(Map<String, dynamic> task, {required bool isDag}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (isDag) {
+        final tid = '${task['id'] ?? ''}';
+        final mins = EditorialTokens.asInt(task['leaseMinutes'], 20);
+        final res = await _channel.dagOp({'action': 'start_step_lease', 'taskId': tid, 'leaseMinutes': mins});
+        await _refresh(silent: true);
+        if (!mounted) return;
+        setState(() {
+          _banner = res != null && res['ok'] == true
+              ? '▶ 已启动单轨白名单推进：「${task['title'] ?? '下一步'}」（${mins}m）'
+              : '启动失败：${res?['error'] ?? '引擎未就绪'}';
+        });
+      } else {
+        await _sendBoutCommand({
+          'action': 'open',
+          if ('${task['id'] ?? ''}'.isNotEmpty) 'id': task['id'],
+          'protocolId': task['protocolId'] ?? 'execute',
+          'title': '${task['title'] ?? '专注推进'}',
+          'strict': true,
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _microBreakTask(String taskId, String title) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.toolkitOp({
+        'action': 'micro_step_breaker',
+        if (taskId.isNotEmpty) 'taskId': taskId,
+        if (title.isNotEmpty) 'title': title,
+      });
+      await _refresh(silent: true);
+      if (!mounted) return;
+      final st = EditorialTokens.asMap(res?['starterTask']);
+      setState(() {
+        _banner = res != null && res['ok'] == true
+            ? '⚡ 已拆成 2 分钟最小物理动作：「${st['title'] ?? '立即起步'}」'
+            : '拆解失败：${res?['error'] ?? '引擎暂未就绪'}';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _generateMorningSchedule() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _channel.toolkitOp({'action': 'morning_boot_brief', 'applyToDag': true});
+      await _refresh(silent: true);
+      if (!mounted) return;
+      setState(() {
+        _banner = res != null && res['ok'] == true
+            ? '☀️ 已生成今日主线前 2 步：${res['headline'] ?? ''}'
+            : '生成排程失败：${res?['error'] ?? '请先检查引擎状态'}';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openHolidaySheetFromToday() async {
+    final hol = EditorialTokens.asMap(_toolkit['holidayStatus']);
+    final active = EditorialTokens.asMap(hol['active']);
+    if (active.isNotEmpty) {
+      await _channel.toolkitOp({'action': 'controlled_holiday_valve', 'subAction': 'end'});
+      await _refresh(silent: true);
+      if (!mounted) return;
+      setState(() => _banner = '已提前收假，恢复正常专心推进锁');
+      return;
+    }
+    final quotas = EditorialTokens.asMap(hol['quotas']);
+    var pickedKind = 'rest_30m';
+    final reasonCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          key: const ValueKey('today-holiday-dialog'),
+          title: const Text('受控「临时放假 / 缓一缓」'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('仍由调度器握总控权：写清至少 6 字真实原因即可合法减压，到点自动恢复硬锁。'),
+                const SizedBox(height: 10),
+                for (final k in const ['rest_30m', 'half_day_4h', 'day_holiday'])
+                  RadioListTile<String>(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: k,
+                    groupValue: pickedKind,
+                    onChanged: (v) => setLocal(() => pickedKind = v ?? 'rest_30m'),
+                    title: Text('${EditorialTokens.asMap(quotas[k])['label'] ?? k}'),
+                    subtitle: Text(
+                      '${EditorialTokens.asMap(quotas[k])['limitLabel'] ?? ''} · 剩 ${EditorialTokens.asInt(EditorialTokens.asMap(quotas[k])['remaining'], 1)} 次',
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const ValueKey('today-holiday-reason-input'),
+                  controller: reasonCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: '真实原因（至少 6 字）',
+                    hintText: '例如：需要陪家人就医或去处理急事，到点自动恢复',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+            FilledButton(
+              key: const ValueKey('today-holiday-confirm-btn'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('批准放假'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final reason = reasonCtrl.text.trim();
+    disposeAfterRoute(reasonCtrl);
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    final res = await _channel.toolkitOp({
+      'action': 'controlled_holiday_valve',
+      'subAction': 'request',
+      'kind': pickedKind,
+      'reason': reason,
+    });
     await _refresh(silent: true);
     if (!mounted) return;
-    if (ok) _goalCtrl.clear();
     setState(() {
       _busy = false;
-      _banner = ok
-          ? '${_strictMode ? '已开启严格专注' : '已开启专注'}「$goal」· $_selectedMinutes 分钟'
-          : '开启失败：${res?['toast'] ?? res?['error'] ?? '引擎暂未就绪'}';
+      _banner = res != null && res['ok'] == true
+          ? '🌿 临时放假已生效：$reason（到期自动恢复锁定）'
+          : '未批准：${res?['error'] ?? '原因不足 6 字或今日额度已用完'}';
     });
   }
 
-  Future<void> _pickIdleAllowApps() async {
-    final recentRaw = _today['recentApps'];
-    final recent = recentRaw is List ? [for (final r in recentRaw) '$r'] : const <String>[];
-    final picked = await showInstalledAppsPicker(
-      context,
-      title: '选择专注期间放行的白名单 App',
-      loop: _loop,
-      presets: _whitelistPresets,
-      presetsLabel: '常用工具 / 沟通应用快捷勾选',
-      initialSelected: _selectedAllow.toList(),
-      recentPackages: recent,
-      allowEmpty: false,
-      emptyError: '严格模式下至少保留一个放行应用，避免误锁全机',
-      confirmLabel: '确认',
+  Future<void> _openToolkitSheet() async {
+    const fallbackCaps = <Map<String, String>>[
+      {'id': 'morning_boot_brief', 'title': '1. 晨间强制开机简报与排程', 'category': '调度', 'desc': '一键生成今日前 2 步并写入推进轨道'},
+      {'id': 'micro_step_breaker', 'title': '2. 卡壳破冰 2 分钟拆解器', 'category': '破冰', 'desc': '把卡住任务自动拆成 2m 最小物理起步'},
+      {'id': 'energy_chronotype_map', 'title': '3. 精力-产出热力与逃逸窗预警', 'category': '节律', 'desc': '查看黄金产出时段与高危电脑沉迷时段'},
+      {'id': 'feynman_micro_drill', 'title': '4. 费曼追问抽查 & FSRS 复习', 'category': '精进', 'desc': '抽考核心错因卡片并按记忆遗忘曲线排程'},
+      {'id': 'anti_drift_redflag_check', 'title': '5. 反漂移与沉没成本红旗快检', 'category': '风控', 'desc': '买课/折腾工具前对主航道跑一票否决安检'},
+      {'id': 'context_checklist_runner', 'title': '6. 四大现实场景核查清单', 'category': '实操', 'desc': '导入家人住院转院/晚间电脑断电/报考核查清单'},
+      {'id': 'habit_streak_shield', 'title': '7. 微习惯与残血保火种连击', 'category': '习惯', 'desc': '在低精力状态用 2 分钟微动作维持不断档'},
+      {'id': 'life_risk_defuser', 'title': '8. 第 9 部门现实风控拆弹台', 'category': '拆弹', 'desc': '前往个人内阁扫描重大现实隐雷并建轨道'},
+      {'id': 'inspiration_triage_inbox', 'title': '9. 杂念中转匣分拣清理台', 'category': '减噪', 'desc': '查看或录入专注中记下的零散想法'},
+      {'id': 'controlled_holiday_valve', 'title': '10. 受控「临时放假/缓一缓」阀', 'category': '韧性', 'desc': '写明原因申请短暂放假，到点自动恢复锁定'},
+      {'id': 'nightly_auto_review', 'title': '11. 晚间自动复盘与明日锚点', 'category': '沉淀', 'desc': '一键归档今日实打实过关成果并预装明早第一步'},
+      {'id': 'deadline_backwards_planner', 'title': '12. 硬死线自动倒推每日配额', 'category': '全局', 'desc': '按考试/重要截止日计算每日最低推进分钟数'},
+    ];
+    final remoteCaps = EditorialTokens.asListOfMaps(_toolkit['capabilities']);
+    final caps = remoteCaps.isNotEmpty ? remoteCaps : fallbackCaps;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: EditorialTokens.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.72,
+        maxChildSize: 0.92,
+        minChildSize: 0.45,
+        expand: false,
+        builder: (ctx, sc) => Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 12, 18, 8),
+              child: SheetDragHandle(eyebrow: '12 CAPABILITIES · 两条鱼直调能力库', title: '每日自我提升与调度工具箱'),
+            ),
+            Expanded(
+              child: ListView.separated(
+                controller: sc,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                itemCount: caps.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (_, i) {
+                  final c = caps[i];
+                  final id = '${c['id'] ?? ''}';
+                  return MengToGlassCard(
+                    padding: const EdgeInsets.all(14),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      unawaited(_runToolkitAction(id));
+                    },
+                    child: Row(
+                      children: [
+                        MonoTag(text: '${c['category'] ?? '工具'}'),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${c['title'] ?? id}', style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: EditorialTokens.ink)),
+                              const SizedBox(height: 3),
+                              Text('${c['desc'] ?? ''}', style: const TextStyle(fontSize: 13.5, color: EditorialTokens.inkMuted)),
+                            ],
+                          ),
+                        ),
+                        const Icon(AppIcons.forward, size: 18, color: EditorialTokens.inkSubtle),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
-    if (picked == null || !mounted) return;
-    final pkgs = picked.map((a) => a.package).toList();
-    setState(() {
-      _busy = true;
-      _allowDirty = true;
-      _selectedAllow
-        ..clear()
-        ..addAll(pkgs);
-      for (final a in picked) {
-        _appLabels[a.package] = a.label;
-      }
-    });
-    final res = await _channel.setDefaultAllow(pkgs);
-    if (!mounted) return;
-    if (res != null && res['ok'] != false) {
-      unawaited(_channel.tickNow().catchError((_) => false));
+  }
+
+  Future<void> _runToolkitAction(String id) async {
+    switch (id) {
+      case 'controlled_holiday_valve':
+        await _openHolidaySheetFromToday();
+      case 'life_risk_defuser':
+      case 'habit_streak_shield':
+        await SelfOsCabinetPage.open(context, channel: _channel, initialTab: id == 'life_risk_defuser' ? 1 : 0);
+        if (mounted) unawaited(_refresh(silent: true));
+      case 'morning_boot_brief':
+        await _generateMorningSchedule();
+      case 'micro_step_breaker':
+        await _microBreakTask('', '卡壳破冰起步');
+      case 'anti_drift_redflag_check':
+        final topic = await MengToPromptDialog.show(
+          context,
+          title: '红旗一票否决快检',
+          hintText: '写你要不要买的课、想折腾的新工具或临时起意…',
+          confirmLabel: '跑安检',
+        );
+        if (topic == null || topic.trim().isEmpty || !mounted) return;
+        final res = await _channel.toolkitOp({'action': 'anti_drift_redflag_check', 'topic': topic.trim(), 'unrelatedToMainline': true});
+        final chk = EditorialTokens.asMap(res?['check']);
+        if (!mounted) return;
+        setState(() => _banner = '红旗结论 [${chk['verdict'] ?? 'GO'}]：${chk['actionAdvice'] ?? res?['error'] ?? ''}');
+      case 'context_checklist_runner':
+        final res = await _channel.toolkitOp({'action': 'context_checklist_runner', 'templateId': 'tpl-medical-triage', 'importToSelfOs': true});
+        if (!mounted) return;
+        setState(() => _banner = res != null && res['ok'] == true ? '✓ 已把「突发核查清单」导入个人内阁，随时勾选' : '导入失败');
+      case 'nightly_auto_review':
+        final refl = await MengToPromptDialog.show(context, title: '晚间 3 分钟自动复盘', hintText: '写一句今天唯一做成或踩坑的地方…', confirmLabel: '归档并锁定明早第一步');
+        if (refl == null || !mounted) return;
+        final res = await _channel.toolkitOp({'action': 'nightly_auto_review', 'reflection': refl.trim()});
+        await _refresh(silent: true);
+        if (!mounted) return;
+        setState(() => _banner = '${res?['journalText'] ?? '晚间复盘已归档'}');
+      case 'inspiration_triage_inbox':
+        await _throwInspirationFromHome('');
+      default:
+        final res = await _channel.toolkitOp({'action': id});
+        if (!mounted) return;
+        final msg = switch (id) {
+          'energy_chronotype_map' => '${EditorialTokens.asMap(res?['chronotype'])['recommendation'] ?? '已分析精力曲线'}',
+          'deadline_backwards_planner' => '${res?['summary'] ?? '已倒推硬死线配额'}',
+          'feynman_micro_drill' => '待复习费曼卡：${EditorialTokens.asMap(res?['card'])['topic'] ?? '暂无到期卡片'}',
+          _ => res?['ok'] == true ? '✓ 已执行 $id' : '${res?['error'] ?? '执行完成'}',
+        };
+        setState(() => _banner = msg);
     }
-    final serverAllowRaw = res?['defaultAllow'] ?? res?['allow'];
-    final serverAllow = serverAllowRaw is List
-        ? [for (final p in serverAllowRaw) if ('$p'.trim().isNotEmpty) '$p'.trim()]
-        : const <String>[];
-    final rejectedRaw = res?['rejectedGames'];
-    final rejected = rejectedRaw is List
-        ? [for (final g in rejectedRaw) if ('$g'.trim().isNotEmpty) _labelOf('$g'.trim())]
-        : const <String>[];
-    final toast = '${res?['toast'] ?? ''}'.trim();
-    setState(() {
-      _busy = false;
-      if (serverAllow.isNotEmpty) {
-        _selectedAllow
-          ..clear()
-          ..addAll(serverAllow);
-      }
-      if (res == null) {
-        _banner = '已更新本局白名单（${pkgs.length} 个应用），但引擎未应答，暂未持久化默认白名单';
-      } else if (res['ok'] == false) {
-        final err = toast.isNotEmpty ? toast : '${res['error'] ?? '引擎暂未接受该白名单'}';
-        _banner = rejected.isNotEmpty
-            ? '白名单未保存：$err（已拦截纯游戏：${rejected.join('、')}）'
-            : '白名单未保存：$err';
-      } else {
-        final baseMsg = toast.isNotEmpty ? toast : '已持久化手机默认专注白名单（${_selectedAllow.length} 个应用）';
-        _banner = rejected.isNotEmpty
-            ? '$baseMsg · 已拦截纯游戏：${rejected.join('、')}'
-            : baseMsg;
-      }
-    });
   }
 
   Future<void> _pickRunningAllowApps(List<String> currentAllow) async {
@@ -1007,118 +1151,6 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     }
   }
 
-  Widget _buildNewOsFrameOneEntryCard() {
-    final armed = _invincible['invincibleEnabled'] == true;
-    final adminOn = _invincible['deviceAdminActive'] == true;
-    final pendingId = '${_invincible['pendingUnlockId'] ?? ''}';
-    final remSec = EditorialTokens.asInt(_invincible['pendingRemainingSec']);
-
-    final dagTasks = EditorialTokens.asListOfMaps(_dagBoard['tasks']);
-    final readyCount = dagTasks.where((t) => '${t['status'] ?? ''}' == 'ready').length;
-    final risks = EditorialTokens.asListOfMaps(EditorialTokens.asMap(_selfOs['lifeRiskDesk'])['risks']);
-    final unresolvedRisks = risks.where((r) => '${r['linkedFolderId'] ?? ''}'.trim().isEmpty).toList();
-
-    return MengToGlassCard(
-      key: const ValueKey('today-new-os-entry-card'),
-      highlighted: true,
-      showCorners: true,
-      accent: armed ? EditorialTokens.crimson : EditorialTokens.goldBright,
-      elevation: MengToElevation.md,
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SectionHeaderRule(
-            index: 'OS',
-            title: '白色工程指挥台 · NextTodo & SELF OS',
-            trailing: MonoTag(
-              text: armed
-                  ? (pendingId.isNotEmpty ? 'COOLING ${(remSec / 60).ceil()}m' : 'INVINCIBLE ON')
-                  : (adminOn ? 'ADMIN READY' : 'WHITE PAPER'),
-              color: armed ? EditorialTokens.crimson : EditorialTokens.goldBright,
-            ),
-          ),
-          Row(
-            children: [
-              Expanded(
-                child: MengToGlassCard(
-                  key: const ValueKey('today-entry-company-war-room'),
-                  highlighted: true,
-                  leftAccentColor: EditorialTokens.goldBright,
-                  radius: 13,
-                  padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-                  elevation: MengToElevation.sm,
-                  onTap: () => unawaited(CompanyWarRoomPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        readyCount > 0 ? '01 // READY $readyCount' : '01 // WAR ROOM',
-                        style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.goldBright, fontSize: 9.5, fontWeight: FontWeight.w800),
-                      ),
-                      const SizedBox(height: 3),
-                      const Text(
-                        '公司经营与轨道',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w800),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        readyCount > 0 ? '待推 $readyCount 步 · JIT · 护盾' : 'DAG轨道 · JIT锁 · 硬锁护盾',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: MengToGlassCard(
-                  key: const ValueKey('today-entry-self-os-cabinet'),
-                  leftAccentColor: unresolvedRisks.isNotEmpty ? EditorialTokens.crimson : EditorialTokens.sky,
-                  radius: 13,
-                  padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-                  elevation: MengToElevation.sm,
-                  onTap: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        unresolvedRisks.isNotEmpty ? '02 // RISK ${unresolvedRisks.length}' : '02 // CABINET',
-                        style: EditorialTokens.monoStyle.copyWith(
-                          color: unresolvedRisks.isNotEmpty ? EditorialTokens.crimson : EditorialTokens.sky,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      const Text(
-                        'SELF OS 个人内阁',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w800),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        unresolvedRisks.isNotEmpty ? '未拆风险 ${unresolvedRisks.length} 项 · 减法 · 技能' : '极简减法 · 拆弹 · PiBot技能',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget? _buildProactiveRiskAlertStrip() {
     final risks = EditorialTokens.asListOfMaps(EditorialTokens.asMap(_selfOs['lifeRiskDesk'])['risks']);
     final unresolved = risks.where((r) => '${r['linkedFolderId'] ?? ''}'.trim().isEmpty).toList();
@@ -1488,22 +1520,14 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
       else if (_workspaceTab == 1)
         _buildWarRoomTab(colors)
       else if (_workspaceTab == 2)
-        _buildGovernanceArchiveTab(colors)
+        _buildGovernanceArchiveTab(colors, timeLedger, verdict)
       else ...[
-        inset(_buildNewOsFrameOneEntryCard(), bottom: riskStrip == null ? 12 : 8),
-        if (riskStrip != null) inset(riskStrip, bottom: 12),
-        LockReadinessCard(channel: _channel),
-        inset(TaskCardPanel(channel: _channel)),
-        inset(_buildSchedulerCockpitCard(colors)),
-        inset(_buildFocusHeroCard(colors), bottom: 16),
+        inset(_buildDualFishControlBar(colors), bottom: 12),
+        if (_runningBout != null) inset(_buildFocusHeroCard(colors), bottom: 12),
         ?_buildActiveContractCard(colors),
-        TodayUsageCard(
-          today: _today,
-          verdict: verdict,
-          ledger: timeLedger,
-          onTap: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
-        ),
-        _buildMainlineCard(colors),
+        inset(_buildNowActionCard(colors), bottom: 12),
+        inset(_buildProactiveHubStrip(colors, riskStrip), bottom: 12),
+        inset(_buildCompactGrid(colors), bottom: 12),
         if (!widget.asTab && shushiDock != null) shushiDock,
         const SizedBox(height: 16),
       ],
@@ -1532,7 +1556,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
                             Text('Today · 今日总揽', style: theme.textTheme.headlineMedium),
                             const SizedBox(height: 2),
                             Text(
-                              '一句话开局 · 使用情况 · 主线',
+                              '极简每日工作台 · 双鱼主控 · 做的多接触少',
                               style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
                             ),
                           ],
@@ -1567,7 +1591,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
 
     return AppPage(
       title: 'Today · 今日总揽',
-      subtitle: const Text('一句话开局 · 使用情况 · 主线'),
+      subtitle: const Text('极简每日工作台 · 双鱼主控 · 做的多接触少'),
       actions: headerActions,
       slivers: [
         SliverToBoxAdapter(

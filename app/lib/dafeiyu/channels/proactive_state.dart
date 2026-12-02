@@ -1280,6 +1280,29 @@ class ProactiveChannel {
     }
   }
 
+  /// 12 项每日调度与自我提升能力工具箱（`GET / POST /toolkit`）。
+  Future<Map<String, dynamic>?> toolkitOp([Map<String, Object?>? body]) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('toolkitOp', body);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 拉起统一白纸大字主动介入浮窗（双鱼汇报 + 下一步必推 + 防敷衍回复 + 语锚Live + 受控放假）。
+  Future<bool> showUnifiedBrief(Map<String, Object?> spec) async {
+    try {
+      return await _methods.invokeMethod<bool>('showUnifiedBrief', spec) ?? false;
+    } on Exception {
+      return false;
+    }
+  }
+
   /// 点对点 JIT 变砖底态开关与双池奖励兑换（`GET / POST /jit-lease`）。
   Future<Map<String, dynamic>?> jitLeaseOp([Map<String, Object?>? body]) async {
     try {
@@ -1586,6 +1609,10 @@ class ProactiveAgentSessions {
     this.timings = const {},
     this.config = const {},
     this.geminiSession,
+    this.strategistSessionId,
+    this.wallSessionId,
+    this.companionSessionName = '🐠 小鱼·鱼丸（陪跑与提醒）',
+    this.strategistSessionName = '🐋 大鱼·鲸澜（总控调度）',
   });
 
   /// The companion's own settings as `/status` reports them (mode, minGapMs, coach*, caps, quiet…).
@@ -1593,6 +1620,10 @@ class ProactiveAgentSessions {
 
   /// The configured target; null means "not chosen yet", and then no proactive turn happens.
   final String? sessionId;
+  final String? strategistSessionId;
+  final String? wallSessionId;
+  final String companionSessionName;
+  final String strategistSessionName;
 
   /// Live root agents: id and status (`idle` / `running`).
   final List<ProactiveAgentRef> agents;
@@ -1656,12 +1687,38 @@ class ProactiveAgentSessions {
         };
       }
     }
+    final cfgMap = raw['config'] is Map ? Map<String, Object?>.from(raw['config'] as Map) : const <String, Object?>{};
+    final stratId = raw['strategistSessionId'] is String
+        ? raw['strategistSessionId'] as String
+        : (cfgMap['strategistSessionId'] is String ? cfgMap['strategistSessionId'] as String : null);
+    final wallId = raw['wallSessionId'] is String
+        ? raw['wallSessionId'] as String
+        : (cfgMap['wallSessionId'] is String ? cfgMap['wallSessionId'] as String : null);
+    final compName = (raw['companionSessionName'] as String?)?.trim().isNotEmpty == true
+        ? '${raw['companionSessionName']}'.trim()
+        : ((cfgMap['companionSessionName'] as String?)?.trim().isNotEmpty == true
+            ? '${cfgMap['companionSessionName']}'.trim()
+            : '🐠 小鱼·鱼丸（陪跑与提醒）');
+    final stratName = (raw['strategistSessionName'] as String?)?.trim().isNotEmpty == true
+        ? '${raw['strategistSessionName']}'.trim()
+        : ((cfgMap['strategistSessionName'] as String?)?.trim().isNotEmpty == true
+            ? '${cfgMap['strategistSessionName']}'.trim()
+            : '🐋 大鱼·鲸澜（总控调度）');
     return ProactiveAgentSessions(
       sessionId: raw['sessionId'] is String ? raw['sessionId'] as String : null,
+      strategistSessionId: stratId,
+      wallSessionId: wallId,
+      companionSessionName: compName,
+      strategistSessionName: stratName,
       agents: [
         for (final a in (agents is List ? agents : const []))
           if (a is Map && a['id'] is String)
-            ProactiveAgentRef(a['id'] as String, a['status'] is String ? a['status'] as String : 'unknown'),
+            ProactiveAgentRef(
+              a['id'] as String,
+              a['status'] is String ? a['status'] as String : 'unknown',
+              title: a['title'] is String ? a['title'] as String : '',
+              boundRole: a['boundRole'] is String ? a['boundRole'] as String : null,
+            ),
       ],
       today: counts,
       lastTopicId: raw['lastTopicId'] is String ? raw['lastTopicId'] as String : null,
@@ -1669,19 +1726,30 @@ class ProactiveAgentSessions {
       judgeProvider: raw['judgeProvider'] is String ? raw['judgeProvider'] as String : null,
       judgeModel: raw['judgeModel'] is String ? raw['judgeModel'] as String : null,
       timings: medians,
-      config: raw['config'] is Map ? Map<String, Object?>.from(raw['config'] as Map) : const {},
+      config: cfgMap,
       geminiSession: geminiSession,
     );
   }
 }
 
 class ProactiveAgentRef {
-  const ProactiveAgentRef(this.id, this.status);
+  const ProactiveAgentRef(
+    this.id,
+    this.status, {
+    this.title = '',
+    this.boundRole,
+  });
 
   final String id;
 
   /// `idle` or `running`; a running agent is refused by the plugin (409 agent-busy).
   final String status;
+
+  /// Human-readable title if reported by the host.
+  final String title;
+
+  /// `companion` | `strategist` | `wall` | null.
+  final String? boundRole;
 
   bool get idle => status == 'idle';
 }

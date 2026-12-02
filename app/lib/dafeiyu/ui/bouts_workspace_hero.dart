@@ -4,7 +4,6 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
   Widget _buildFocusHeroCard(DshColors colors) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
     final cur = _runningBout;
 
     if (cur != null) {
@@ -190,201 +189,375 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
         ),
       );
     }
+    return const SizedBox.shrink();
+  }
 
-    final displayAllow = {
-      for (final p in _BoutsWorkspacePageState._whitelistPresets) p.package: p.label,
-      for (final pkg in _selectedAllow) pkg: _labelOf(pkg),
-    };
-    final wellColor = dark ? Colors.white.withValues(alpha: 0.05) : Colors.white.withValues(alpha: 0.62);
-    final wellBorder = scheme.outlineVariant.withValues(alpha: dark ? 0.25 : 0.45);
+  /// 板块 1：顶部双鱼 + 引擎状态 + 思考汇报台 + 受控临时放假中枢条
+  Widget _buildDualFishControlBar(DshColors colors) {
+    final hol = EditorialTokens.asMap(_toolkit['holidayStatus']);
+    final holActive = EditorialTokens.asMap(hol['active']);
+    final remMin = EditorialTokens.asInt(hol['remainingMinutes'], 0);
+    final fishSessions = _fishSessions;
+    final compBound = fishSessions?.sessionId != null;
+    final stratBound = fishSessions?.strategistSessionId != null;
+    final armed = _invincible['invincibleEnabled'] == true;
 
-    return GlassSurface(
-      tier: GlassTier.card,
-      borderRadius: AppShape.radiusLg,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                AnimatedStatusDot(tone: _strictMode ? StatusTone.error : StatusTone.ok, size: 8),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text('此刻焦距 · 一句话开干', style: theme.textTheme.titleMedium),
+    return MengToGlassCard(
+      key: const ValueKey('today-dual-fish-bar'),
+      highlighted: holActive.isNotEmpty || armed,
+      accent: holActive.isNotEmpty ? EditorialTokens.emerald : (armed ? EditorialTokens.crimson : EditorialTokens.goldBright),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              StatusPulseDot(
+                color: (compBound || stratBound) ? EditorialTokens.emerald : EditorialTokens.goldBright,
+                active: compBound || stratBound,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  holActive.isNotEmpty
+                      ? '🌿 临时放假进行中（剩 ${remMin}m · 自动回锁）'
+                      : '🐋 大鱼 × 🐠 小鱼双通道已隔离',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: EditorialTokens.ink),
                 ),
-                StatusChip(
-                  tone: _strictMode ? StatusTone.error : StatusTone.idle,
-                  label: _strictMode ? '默认严格锁' : '温和',
-                  onTap: () => _mutate(() => _strictMode = !_strictMode),
+              ),
+              MonoTag(
+                text: armed ? 'INVINCIBLE ON' : (stratBound ? 'DUAL READY' : 'SETUP FISH'),
+                color: armed ? EditorialTokens.crimson : EditorialTokens.goldBright,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '小鱼：${compBound ? '已绑独立会话' : '待点右侧新建专属对话'} · 大鱼：${stratBound ? '已绑独立会话' : '待新建专属对话'}',
+            style: const TextStyle(fontSize: 13.5, color: EditorialTokens.inkMuted),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                key: const ValueKey('today-open-thinking-btn'),
+                onPressed: () => unawaited(ThinkingBriefingPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                icon: const Icon(Icons.forum_outlined, size: 17),
+                label: const Text('思考汇报台', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('today-open-fish-setup-btn'),
+                onPressed: () => unawaited(
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ProactivePage(channel: _channel))).then((_) => _refresh(silent: true)),
                 ),
-              ],
+                icon: const Icon(AppIcons.chat, size: 17),
+                label: Text(compBound && stratBound ? '双鱼对话' : '一键建双鱼对话', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('today-holiday-valve-btn'),
+                onPressed: _busy ? null : () => unawaited(_openHolidaySheetFromToday()),
+                icon: const Icon(Icons.spa_outlined, size: 17),
+                label: Text(holActive.isNotEmpty ? '提前收假' : '临时放假', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 板块 2：唯一当下行动卡（不再填旧表单，只给最大字号的下一步动作与 2 分钟破冰）
+  Widget _buildNowActionCard(DshColors colors) {
+    final tasks = EditorialTokens.asListOfMaps(_dagBoard['tasks']);
+    final runState = EditorialTokens.asMap(_dagBoard['runState']);
+    final activeId = '${runState['activeTaskId'] ?? ''}';
+    Map<String, dynamic>? topTask;
+    var isDag = true;
+    if (activeId.isNotEmpty) {
+      for (final t in tasks) {
+        if ('${t['id'] ?? ''}' == activeId) {
+          topTask = t;
+          break;
+        }
+      }
+    }
+    topTask ??= tasks.where((t) => '${t['status'] ?? ''}' == 'ready').firstOrNull;
+    if (topTask == null && _todayTasks.isNotEmpty) {
+      topTask = _todayTasks.first;
+      isDag = false;
+    }
+
+    return MengToGlassCard(
+      key: const ValueKey('today-now-action-card'),
+      highlighted: true,
+      leftAccentColor: EditorialTokens.goldBright,
+      elevation: MengToElevation.md,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionHeaderRule(
+            index: 'NOW',
+            title: topTask == null ? '今日推进队列待装填' : (activeId.isNotEmpty ? '正在推进唯一一步' : '当下唯一必推一步'),
+            trailing: topTask != null
+                ? MonoTag(text: '${topTask['leaseMinutes'] ?? topTask['budget'] ?? topTask['minutes'] ?? 20}m')
+                : null,
+          ),
+          if (topTask == null) ...[
+            const Text(
+              '你不用自己从头想计划，点一下让大鱼结合风险与死线自动排出今天前 2 步。',
+              style: TextStyle(fontSize: 15.5, height: 1.5, color: EditorialTokens.inkBody),
             ),
             const SizedBox(height: 12),
-            DecoratedBox(
-              decoration: ShapeDecoration(
-                color: wellColor,
-                shape: AppShape.outlined(wellBorder, radius: AppShape.md, width: 0.8),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                child: TextField(
-                  key: const ValueKey('today-goal-input'),
-                  controller: _goalCtrl,
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    fillColor: Colors.transparent,
-                    filled: false,
-                    labelText: '一句话定这一局要交付什么',
-                    hintText: '例如：写完架构评审 / 过完 30 道题',
-                    isDense: true,
-                  ),
-                  onSubmitted: (_) => _busy ? null : unawaited(_startOneLineFocus()),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final p in _BoutsWorkspacePageState._quickFocusPresets) ...[
-                    CapsuleChoiceChip(
-                      icon: AppIcons.play,
-                      label: p.chip,
-                      selected: _goalCtrl.text.trim() == p.goal,
-                      onSelected: () => _mutate(() {
-                        _goalCtrl.text = p.goal;
-                        _selectedProtocol = p.protocolId;
-                        _selectedMinutes = p.minutes;
-                        _strictMode = p.strict;
-                        _allowDirty = true;
-                        _selectedAllow
-                          ..clear()
-                          ..addAll(p.allow);
-                        _banner = '已载入预设「${p.chip}」，直接点下方开启即可';
-                      }),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final (id, name, _) in _resolvedProtocols) ...[
-                    CapsuleChoiceChip(
-                      label: name,
-                      selected: _selectedProtocol == id,
-                      onSelected: () => _mutate(() => _selectedProtocol = id),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              key: const ValueKey('today-duration-capsules'),
-              spacing: 8,
-              runSpacing: 6,
+            Row(
               children: [
-                for (final m in const [25, 45, 90])
-                  CapsuleChoiceChip(
-                    key: ValueKey('today-duration-${m}m'),
-                    label: '${m}m',
-                    selected: _selectedMinutes == m,
-                    onSelected: () => _mutate(() => _selectedMinutes = m),
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const ValueKey('today-morning-boot-btn'),
+                    onPressed: _busy ? null : () => unawaited(_generateMorningSchedule()),
+                    icon: const Icon(Icons.auto_fix_high, size: 18),
+                    label: const Text('一键排好今日前 2 步', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                   ),
-                CapsuleChoiceChip(
-                  key: const ValueKey('today-duration-custom'),
-                  icon: AppIcons.queued,
-                  label: const [25, 45, 90].contains(_selectedMinutes) ? '自定义' : '自定义 ${_selectedMinutes}m',
-                  selected: !const [25, 45, 90].contains(_selectedMinutes),
-                  onSelected: () async {
-                    final custom = await _pickCustomMinutesDialog(
-                      title: '自定义专注时长',
-                      initialMinutes: _selectedMinutes,
-                    );
-                    if (custom != null && mounted) {
-                      _mutate(() => _selectedMinutes = custom);
-                    }
-                  },
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _busy ? null : () => unawaited(_addQuickTask()),
+                  child: const Text('手加 1 项', style: TextStyle(fontSize: 14)),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+          ] else ...[
+            Text(
+              '${topTask['title'] ?? '专注推进'}',
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: EditorialTokens.ink),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              isDag
+                  ? '${topTask['description'] ?? topTask['thinkPrompt'] ?? '先打开白名单应用推进这段，过关即可累计奖励。'}'
+                  : '今日主线队列第 1 项 · 点「开始推进」立即锁定专心做完',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 14.5, height: 1.45, color: EditorialTokens.inkMuted),
+            ),
+            const SizedBox(height: 14),
             Wrap(
               spacing: 8,
-              runSpacing: 6,
+              runSpacing: 8,
               children: [
-                for (final e in displayAllow.entries)
-                  CapsuleChoiceChip(
-                    label: e.value,
-                    selected: _selectedAllow.contains(e.key),
-                    onSelected: () => _mutate(() {
-                      _allowDirty = true;
-                      if (_selectedAllow.contains(e.key)) {
-                        _selectedAllow.remove(e.key);
-                      } else {
-                        _selectedAllow.add(e.key);
-                      }
-                    }),
-                  ),
-                CapsuleChoiceChip(
-                  key: const ValueKey('today-pick-allow-btn'),
-                  icon: AppIcons.add,
-                  label: '选更多白名单',
-                  selected: false,
-                  onSelected: _busy ? () {} : () => unawaited(_pickIdleAllowApps()),
+                FilledButton.icon(
+                  key: const ValueKey('today-now-start-btn'),
+                  onPressed: _busy ? null : () => unawaited(_startNowActionTask(topTask!, isDag: isDag)),
+                  icon: const Icon(AppIcons.play, size: 18),
+                  label: Text(activeId.isNotEmpty ? '继续当前一棒' : '开始推进', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                ),
+                FilledButton.tonalIcon(
+                  key: const ValueKey('today-now-break-btn'),
+                  onPressed: _busy ? null : () => unawaited(_microBreakTask('${topTask!['id'] ?? ''}', '${topTask['title'] ?? ''}')),
+                  icon: const Icon(Icons.bolt, size: 18),
+                  label: const Text('2 分钟破冰', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => unawaited(CompanyWarRoomPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                  icon: const Icon(AppIcons.verified, size: 17),
+                  label: const Text('去验收', style: TextStyle(fontSize: 14.5)),
                 ),
               ],
-            ),
-            const SizedBox(height: 10),
-            Divider(height: 0.5, thickness: 0.5, color: scheme.outlineVariant.withValues(alpha: 0.4)),
-            Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                borderRadius: AppShape.radiusSm,
-                onTap: () => _mutate(() => _strictMode = !_strictMode),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '严格锁机（非白名单直接拦截，禁止半途放松）',
-                          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Switch.adaptive(
-                        value: _strictMode,
-                        onChanged: (v) => _mutate(() => _strictMode = v),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            FilledButton.icon(
-              key: const ValueKey('today-start-btn'),
-              style: FilledButton.styleFrom(
-                shape: AppShape.card,
-                minimumSize: const Size.fromHeight(44),
-              ),
-              onPressed: _busy ? null : () => unawaited(_startOneLineFocus()),
-              icon: const Icon(AppIcons.play, size: 18),
-              label: Text(_strictMode ? '立即开启严格专注' : '开启温和专注'),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// 板块 3：主动汇报条 + 第 9 部门风险条 + 调度核与语锚 Live + 时间轴简行
+  Widget _buildProactiveHubStrip(DshColors colors, Widget? riskStrip) {
+    final queue = EditorialTokens.asListOfMaps(_toolkit['proactiveQueue']);
+    final latestBrief = queue.isNotEmpty ? queue.last : null;
+
+    return Column(
+      key: const ValueKey('today-proactive-hub-strip'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (latestBrief != null) ...[
+          MengToGlassCard(
+            highlighted: true,
+            accent: EditorialTokens.goldBright,
+            onTap: () => unawaited(
+              ThinkingBriefingPage.open(context, channel: _channel, initialBrief: latestBrief).then((_) => _refresh(silent: true)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    MonoTag(text: '${latestBrief['speaker'] ?? '🐋 大鱼主动汇报'}'),
+                    const Spacer(),
+                    const Text('点此进思考台回应 →', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: EditorialTokens.goldBright)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${latestBrief['headline'] ?? ''}',
+                  style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: EditorialTokens.ink),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${latestBrief['body'] ?? ''}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14.5, color: EditorialTokens.inkBody),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (riskStrip != null) ...[
+          riskStrip,
+          const SizedBox(height: 10),
+        ],
+        _buildSchedulerCockpitCard(colors),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const ValueKey('today-yuma-live-btn'),
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(
+                            _channel.triggerGeminiAutoLive(
+                              topic: '今日主线推进陪跑',
+                              brief: '接入语锚 Gemini Live 进行实时监督与破冰',
+                              voiceLine: '正在为你拉起语锚 Live 实时陪伴',
+                            ),
+                          ),
+                  icon: const Icon(Icons.mic, size: 18),
+                  label: const Text('🎙️ 一键接通语锚 Live', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => unawaited(_throwInspirationFromHome('')),
+                icon: const Icon(Icons.lightbulb_outline, size: 18),
+                label: const Text('记个杂念', style: TextStyle(fontSize: 14)),
+              ),
+            ],
+          ),
         ),
+        _timelineRow(colors),
+      ],
+    );
+  }
+
+  /// 板块 4：精简 4 宫格大字入口（含 12 项内阁工具箱总抽屉）
+  Widget _buildCompactGrid(DshColors colors) {
+    final dagTasks = EditorialTokens.asListOfMaps(_dagBoard['tasks']);
+    final readyCount = dagTasks.where((t) => '${t['status'] ?? ''}' == 'ready').length;
+    final risks = EditorialTokens.asListOfMaps(EditorialTokens.asMap(_selfOs['lifeRiskDesk'])['risks']);
+    final unresolvedRisks = risks.where((r) => '${r['linkedFolderId'] ?? ''}'.trim().isEmpty).toList();
+
+    Widget gridTile({
+      required Key key,
+      required String tag,
+      required String title,
+      required String subtitle,
+      required Color accent,
+      required VoidCallback onTap,
+    }) =>
+        MengToGlassCard(
+          key: key,
+          leftAccentColor: accent,
+          radius: 14,
+          padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+          elevation: MengToElevation.sm,
+          onTap: onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(tag, style: EditorialTokens.monoStyle.copyWith(color: accent, fontSize: 11, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 3),
+              Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 12.5)),
+            ],
+          ),
+        );
+
+    return MengToGlassCard(
+      key: const ValueKey('today-new-os-entry-card'),
+      highlighted: true,
+      showCorners: true,
+      accent: EditorialTokens.goldBright,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        key: const ValueKey('today-compact-grid'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionHeaderRule(
+            index: 'OS',
+            title: '核心控制台（4 个入口管全部）',
+            trailing: TextButton(
+              onPressed: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
+              child: const Text('锁与防绕过', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: gridTile(
+                  key: const ValueKey('today-entry-company-war-room'),
+                  tag: readyCount > 0 ? '01 // READY $readyCount' : '01 // TRACK',
+                  title: '推进轨道与公司',
+                  subtitle: readyCount > 0 ? '待推 $readyCount 步 · 验收领奖' : 'DAG 单轨 · P&L · 护盾',
+                  accent: EditorialTokens.goldBright,
+                  onTap: () => unawaited(CompanyWarRoomPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: gridTile(
+                  key: const ValueKey('today-entry-self-os-cabinet'),
+                  tag: unresolvedRisks.isNotEmpty ? '02 // RISK ${unresolvedRisks.length}' : '02 // CABINET',
+                  title: '个人内阁与推进台',
+                  subtitle: unresolvedRisks.isNotEmpty ? '高危风控 ${unresolvedRisks.length} 项未拆' : '推进问题树 · 微习惯 · 技能',
+                  accent: unresolvedRisks.isNotEmpty ? EditorialTokens.crimson : EditorialTokens.sky,
+                  onTap: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: gridTile(
+                  key: const ValueKey('today-tile-plan'),
+                  tag: '03 // PLAN MODAL',
+                  title: '今日计划模态',
+                  subtitle: '精力分档 · 晨间对齐 · Live',
+                  accent: EditorialTokens.emerald,
+                  onTap: () => unawaited(PlanModalityPage.open(context, channel: _channel, loopChannel: _loop).then((_) => _refresh(silent: true))),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: gridTile(
+                  key: const ValueKey('today-tile-toolkit'),
+                  tag: '04 // 12 SKILLS',
+                  title: '12 项内阁工具箱',
+                  subtitle: '双鱼可直调 · 12 种实战模块',
+                  accent: EditorialTokens.ink,
+                  onTap: () => unawaited(_openToolkitSheet()),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

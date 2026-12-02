@@ -23,6 +23,26 @@ object PerformancePolicy {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val light = PerformanceRules.lightweight(p.tier, prefs.getString(MODE, null), hot(context))
         env.putAll(PerformanceRules.engineEnvironment(p, light, env, PerformanceRules.manifestEnvironment(argv, launchEnv)))
+        // Android 12+ lmkd / PhantomProcessKiller stability cap: keep Node V8 heap <= 768 MiB and
+        // compact semi-space so background companion engine never sits above Android memory kill thresholds.
+        if (!env.containsKey("NODE_OPTIONS_RAW")) {
+            val baseOpts = env["NODE_OPTIONS"].orEmpty()
+            val cappedOpts = mobileStabilityNodeOptions(baseOpts, p.totalMemoryBytes)
+            if (cappedOpts != baseOpts) env["NODE_OPTIONS"] = cappedOpts
+        }
+    }
+
+    internal fun mobileStabilityNodeOptions(baseOpts: String, totalMemoryBytes: Long?): String {
+        val capMib = if (totalMemoryBytes != null && totalMemoryBytes in 1 until PerformanceRules.LOW_MEMORY_BYTES) 512 else 768
+        val replaced = Regex("--max-old-space-size=\\d+").replace(baseOpts) { mr ->
+            val parsed = mr.value.substringAfter('=').toIntOrNull() ?: capMib
+            "--max-old-space-size=${minOf(parsed, capMib)}"
+        }
+        val extra = buildList {
+            if (!replaced.contains("--max-semi-space-size")) add("--max-semi-space-size=16")
+            if (!replaced.contains("--optimize-for-size")) add("--optimize-for-size")
+        }
+        return (listOf(replaced.trim()) + extra).filter { it.isNotEmpty() }.joinToString(" ")
     }
 
     private fun hot(context: Context): Boolean = ThermalRuntime.lightweight ?: if (Build.VERSION.SDK_INT < 29) false else runCatching {

@@ -483,6 +483,7 @@ object ProactiveOverlay {
     private var liveWakeQuiz: WakeQuizCard? = null
     private var liveStubbornCard: StubbornDeclareCard? = null
     private var liveDropGuard: LiveDropGuardCard? = null
+    private var liveUnifiedBrief: UnifiedBriefCard? = null
 
     fun install(context: Context) {
         app = context.applicationContext
@@ -497,6 +498,8 @@ object ProactiveOverlay {
     fun isStubbornDeclareShowing(): Boolean = liveStubbornCard != null
 
     fun isLiveDropGuardShowing(): Boolean = liveDropGuard != null
+
+    fun isUnifiedBriefShowing(): Boolean = liveUnifiedBrief != null
 
     /** Adds the window; false means "no host" and the caller should fall back to the Activity. */
     fun show(
@@ -2362,6 +2365,45 @@ object ProactiveOverlay {
         liveDropGuard = null
     }
 
+    /** 统一白纸大字主动介入中枢浮窗：双鱼汇报 + 唯一必推下一步 + 防敷衍回复 + 语锚 Live + 受控放假。 */
+    fun showUnifiedBrief(
+        spec: UnifiedBriefSpec,
+        onStepDone: () -> Unit,
+        onReplySubmit: (replyText: String, feedback: (Boolean, String) -> Unit) -> Unit,
+        onLaunchLive: () -> Unit,
+        onHolidayStart: (kind: String, reason: String, feedback: (Boolean, String) -> Unit) -> Unit,
+        onDismiss: () -> Unit = {},
+    ): Boolean {
+        val context = app ?: return false
+        dismissUnifiedBrief()
+        val host = host(context) ?: return false
+        val card = UnifiedBriefCard(
+            app = context,
+            context = host.first,
+            type = host.second,
+            spec = spec,
+            onStepDone = onStepDone,
+            onReplySubmit = onReplySubmit,
+            onLaunchLive = onLaunchLive,
+            onHolidayStart = onHolidayStart,
+            onDismiss = onDismiss,
+        )
+        return try {
+            card.attach()
+            liveUnifiedBrief = card
+            true
+        } catch (e: Exception) {
+            android.util.Log.i(TAG, "unified brief overlay add failed: ${e.javaClass.simpleName}")
+            card.destroy()
+            false
+        }
+    }
+
+    fun dismissUnifiedBrief() {
+        liveUnifiedBrief?.destroy()
+        liveUnifiedBrief = null
+    }
+
     private class WakeQuizCard(
         private val context: Context,
         private val windowType: Int,
@@ -2891,6 +2933,359 @@ object ProactiveOverlay {
             root = null
             runCatching { wm?.removeView(v) }
             if (liveDropGuard === this) liveDropGuard = null
+        }
+    }
+
+    private class UnifiedBriefCard(
+        private val app: Context,
+        private val context: Context,
+        private val type: Int,
+        private val spec: UnifiedBriefSpec,
+        private val onStepDone: () -> Unit,
+        private val onReplySubmit: (replyText: String, feedback: (Boolean, String) -> Unit) -> Unit,
+        private val onLaunchLive: () -> Unit,
+        private val onHolidayStart: (kind: String, reason: String, feedback: (Boolean, String) -> Unit) -> Unit,
+        private val onDismiss: () -> Unit,
+    ) {
+        private val wm = context.getSystemService(WindowManager::class.java)
+        private var root: View? = null
+        private var statusView: TextView? = null
+        private var replyInput: EditText? = null
+        private var holidayReasonInput: EditText? = null
+        private var holidayPanel: LinearLayout? = null
+        private var repliedOk = false
+        private var stepConfirmed = false
+        private var holidayActive = false
+
+        fun attach() {
+            val view = buildView()
+            val p = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                type,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.CENTER
+                title = "大肥鱼统一主动介入"
+                if (Build.VERSION.SDK_INT >= 28) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            root = view
+            wm?.addView(view, p)
+            ProactiveHaptics.vibrateSuperSpark(app)
+        }
+
+        private fun setStatus(msg: String, isError: Boolean) {
+            val tv = statusView ?: return
+            tv.visibility = View.VISIBLE
+            tv.setTextColor(Color.parseColor(if (isError) "#DC2626" else "#059669"))
+            tv.text = msg
+        }
+
+        private fun tryClose() {
+            if (!UnifiedInterventionPolicy.canDismissDirectly(spec, repliedOk, stepConfirmed, holidayActive)) {
+                setStatus("当前是强制推进节点：请点完成推进、回复真实进展或申请受控临时放假，不能直接划走", isError = true)
+                return
+            }
+            destroy()
+            onDismiss()
+        }
+
+        private fun buildView(): View {
+            val paperBg = Color.parseColor("#FFFFFFFF")
+            val insetBg = Color.parseColor("#FFF7F6F2")
+            val ink = Color.parseColor("#FF18181B")
+            val inkBody = Color.parseColor("#FF27272A")
+            val inkMuted = Color.parseColor("#FF52525B")
+            val hairline = Color.parseColor("#FFE5E2DA")
+            val orange = Color.parseColor("#FFEA580C")
+            val sky = Color.parseColor("#FF2563EB")
+
+            val scrim = object : FrameLayout(context) {
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                        if (event.action == KeyEvent.ACTION_UP) tryClose()
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+            }.apply {
+                setBackgroundColor(Color.argb(150, 24, 24, 27))
+                isClickable = true
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setOnClickListener { tryClose() }
+            }
+
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                val pad = context.dp(18f)
+                setPadding(pad, context.dp(18f), pad, context.dp(16f))
+                isClickable = true
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(20f).toFloat()
+                    setColor(paperBg)
+                    setStroke(context.dp(1.2f).coerceAtLeast(1), hairline)
+                }
+            }
+
+            // Role badge + optional close
+            val topRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val speakerBadge = if (spec.speaker == "companion") "🐠 小鱼·鱼丸（陪跑与提醒）" else "🐋 大鱼·鲸澜（总控调度）"
+            topRow.addView(TextView(context).apply {
+                text = if (spec.mandatory) "$speakerBadge · 必推节点" else speakerBadge
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(orange)
+                setPadding(context.dp(10f), context.dp(4f), context.dp(10f), context.dp(4f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(999f).toFloat()
+                    setColor(Color.parseColor("#18EA580C"))
+                    setStroke(1, Color.parseColor("#55EA580C"))
+                }
+            })
+            topRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            if (!spec.mandatory) {
+                topRow.addView(TextView(context).apply {
+                    text = "收起"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setTextColor(inkMuted)
+                    setPadding(context.dp(8f), context.dp(4f), context.dp(4f), context.dp(4f))
+                    isClickable = true
+                    setOnClickListener { tryClose() }
+                })
+            }
+            card.addView(topRow)
+
+            // Large white-paper headline + body
+            card.addView(TextView(context).apply {
+                text = spec.title
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(ink)
+                setPadding(0, context.dp(12f), 0, context.dp(6f))
+            })
+            val bodyScroll = ScrollView(context).apply {
+                isVerticalScrollBarEnabled = true
+            }
+            bodyScroll.addView(TextView(context).apply {
+                text = spec.body
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setLineSpacing(context.dp(4f).toFloat(), 1.05f)
+                setTextColor(inkBody)
+            })
+            card.addView(
+                bodyScroll,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = context.dp(14f)
+                },
+            )
+
+            // Status line
+            statusView = TextView(context).apply {
+                visibility = View.GONE
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, 0, 0, context.dp(8f))
+            }
+            card.addView(statusView)
+
+            // Primary Next Step CTA
+            card.addView(TextView(context).apply {
+                text = "▶ ${spec.nextStepLabel}"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(context.dp(14f), context.dp(13f), context.dp(14f), context.dp(13f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(12f).toFloat()
+                    setColor(ink)
+                }
+                isClickable = true
+                setOnClickListener {
+                    stepConfirmed = true
+                    onStepDone()
+                    destroy()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = context.dp(10f)
+            })
+
+            // Optional inline reply box with ReplyGatePolicy anti-perfunctory guard
+            if (spec.requireReply) {
+                val replyBox = EditText(context).apply {
+                    hint = "写一句真实推进情况或卡点（拒绝嗯啊/还行）…"
+                    setHintTextColor(inkMuted)
+                    setTextColor(ink)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    minLines = 2
+                    maxLines = 4
+                    setPadding(context.dp(12f), context.dp(10f), context.dp(12f), context.dp(10f))
+                    background = GradientDrawable().apply {
+                        cornerRadius = context.dp(12f).toFloat()
+                        setColor(insetBg)
+                        setStroke(1, hairline)
+                    }
+                }
+                replyInput = replyBox
+                card.addView(replyBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = context.dp(8f)
+                })
+                card.addView(TextView(context).apply {
+                    text = "💬 提交真实回复并同步双鱼"
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(ink)
+                    setPadding(context.dp(12f), context.dp(10f), context.dp(12f), context.dp(10f))
+                    background = GradientDrawable().apply {
+                        cornerRadius = context.dp(10f).toFloat()
+                        setColor(insetBg)
+                        setStroke(1, hairline)
+                    }
+                    isClickable = true
+                    setOnClickListener {
+                        val txt = replyBox.text?.toString()?.trim().orEmpty()
+                        val verdict = ReplyGatePolicy.check(txt, strict = spec.mandatory, prompt = spec.body)
+                        if (!verdict.ok) {
+                            setStatus("${verdict.reason}（${verdict.hint}）", isError = true)
+                            return@setOnClickListener
+                        }
+                        repliedOk = true
+                        setStatus("正在提交回复…", isError = false)
+                        onReplySubmit(txt) { ok, msg ->
+                            main.post {
+                                if (ok) {
+                                    destroy()
+                                } else {
+                                    repliedOk = false
+                                    setStatus(msg.ifBlank { "发送失败，请重试" }, isError = true)
+                                }
+                            }
+                        }
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = context.dp(10f)
+                })
+            }
+
+            // Secondary row: Yuma Live + Controlled Holiday Valve
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            if (spec.allowLiveRelay) {
+                row.addView(TextView(context).apply {
+                    text = "🎙️ 语锚 Live 陪伴"
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(sky)
+                    setPadding(context.dp(10f), context.dp(10f), context.dp(10f), context.dp(10f))
+                    background = GradientDrawable().apply {
+                        cornerRadius = context.dp(10f).toFloat()
+                        setColor(Color.parseColor("#142563EB"))
+                        setStroke(1, Color.parseColor("#442563EB"))
+                    }
+                    isClickable = true
+                    setOnClickListener {
+                        stepConfirmed = true
+                        onLaunchLive()
+                        destroy()
+                    }
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = context.dp(8f)
+                })
+            }
+            row.addView(TextView(context).apply {
+                text = "🌿 临时放假 / 缓一缓"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextColor(inkMuted)
+                setPadding(context.dp(10f), context.dp(10f), context.dp(10f), context.dp(10f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(10f).toFloat()
+                    setColor(insetBg)
+                    setStroke(1, hairline)
+                }
+                isClickable = true
+                setOnClickListener {
+                    holidayPanel?.visibility = if (holidayPanel?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f))
+            card.addView(row)
+
+            // Expandable Controlled Holiday sub-panel
+            val hPanel = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                setPadding(0, context.dp(10f), 0, 0)
+            }
+            val hInput = EditText(context).apply {
+                hint = "填至少 6 字真实原因（如：陪家人就医需接电话，到点自动恢复）"
+                setHintTextColor(inkMuted)
+                setTextColor(ink)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                minLines = 2
+                setPadding(context.dp(10f), context.dp(8f), context.dp(10f), context.dp(8f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(10f).toFloat()
+                    setColor(insetBg)
+                    setStroke(1, hairline)
+                }
+            }
+            holidayReasonInput = hInput
+            hPanel.addView(hInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = context.dp(8f)
+            })
+            hPanel.addView(TextView(context).apply {
+                text = "确认开启「缓一缓 30 分钟」（到期自动回锁）"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(orange)
+                setPadding(context.dp(10f), context.dp(10f), context.dp(10f), context.dp(10f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(10f).toFloat()
+                    setColor(Color.parseColor("#18EA580C"))
+                    setStroke(1, Color.parseColor("#55EA580C"))
+                }
+                isClickable = true
+                setOnClickListener {
+                    val v = UnifiedInterventionPolicy.validateHolidayReason(hInput.text?.toString())
+                    if (!v.ok) {
+                        setStatus(v.error, isError = true)
+                        return@setOnClickListener
+                    }
+                    setStatus("正在申请受控临时放假…", isError = false)
+                    onHolidayStart("rest_30m", v.reason) { ok, msg ->
+                        main.post {
+                            if (ok) {
+                                holidayActive = true
+                                destroy()
+                            } else {
+                                setStatus(msg.ifBlank { "临时放假未批准（额度可能已满）" }, isError = true)
+                            }
+                        }
+                    }
+                }
+            })
+            holidayPanel = hPanel
+            card.addView(hPanel)
+
+            val maxW = minOf((context.resources.displayMetrics.widthPixels * 0.94f).toInt(), context.dp(430f))
+            scrim.addView(card, FrameLayout.LayoutParams(maxW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            return scrim
+        }
+
+        fun destroy() {
+            val v = root ?: return
+            root = null
+            runCatching { wm?.removeViewImmediate(v) }
+            if (liveUnifiedBrief === this) liveUnifiedBrief = null
         }
     }
 }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../diagnostics/diagnostics_export.dart';
 import '../../l10n/l10n.dart';
+import '../../state/sessions_state.dart' show currentSessionProvider, sessionsProvider;
 import '../channels/proactive_state.dart';
 import '../../ui/common/app_sheet.dart';
 import '../../ui/common/brief_notice.dart';
@@ -43,24 +44,46 @@ class ProactivePage extends StatefulWidget {
   State<ProactivePage> createState() => _ProactivePageState();
 }
 
-class _ProactivePageState extends State<ProactivePage> {
+class _ProactivePageState extends State<ProactivePage> with WidgetsBindingObserver {
   late final ProactiveChannel _channel = widget.channel ?? ProactiveChannel();
   ProactiveStatus? _status;
   List<ProactiveReceipt> _receipts = const [];
   ProactiveAgentSessions _sessions = const ProactiveAgentSessions();
   Timer? _poll;
+  bool _refreshInFlight = false;
   bool _exporting = false;
   bool _foregroundDebug = false;
   bool _foregroundBusy = false;
+  bool _sessionOpBusy = false;
   /// B5 试听：念一句要等 TTS 引擎绑好，这期间按钮别连点。
   bool _voiceBusy = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_refresh());
     unawaited(_loadForegroundDebug());
-    _poll = Timer.periodic(const Duration(seconds: 4), (_) => unawaited(_refresh()));
+    _startPoller();
+  }
+
+  void _startPoller() {
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(seconds: 12), (_) => unawaited(_refresh()));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startPoller();
+      if (mounted) unawaited(_refresh());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _poll?.cancel();
+      _poll = null;
+    }
   }
 
   Future<void> _loadForegroundDebug() async {
@@ -81,20 +104,27 @@ class _ProactivePageState extends State<ProactivePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     super.dispose();
   }
 
   Future<void> _refresh() async {
-    final status = await _channel.status();
-    final receipts = await _channel.receipts(limit: 50);
-    final sessions = await _channel.agentSessions();
-    if (!mounted) return;
-    setState(() {
-      _status = status;
-      _receipts = receipts;
-      _sessions = sessions;
-    });
+    if (_refreshInFlight) return;
+    _refreshInFlight = true;
+    try {
+      final status = await _channel.status();
+      final receipts = await _channel.receipts(limit: 50);
+      final sessions = await _channel.agentSessions();
+      if (!mounted) return;
+      setState(() {
+        _status = status;
+        _receipts = receipts;
+        _sessions = sessions;
+      });
+    } finally {
+      _refreshInFlight = false;
+    }
   }
 
   /// D1: one zip in Downloads with what a bug report needs (engine exits, the interaction ledger,
@@ -198,17 +228,77 @@ class _ProactivePageState extends State<ProactivePage> {
 
   Future<void> _setEnabled(bool on) async {
     final config = _status?.config ?? const ProactiveConfig();
-    // 开启时如果还没选会话，自动取第一个空闲的活会话：否则插件会 409 no-session，
-    // 用户看到的就是“开了但从来不说话”。
     if (on && _sessions.sessionId == null) {
-      final sessions = await _channel.agentSessions();
-      final pick = sessions.agents.where((a) => a.idle).firstOrNull ?? sessions.agents.firstOrNull;
-      if (pick != null) {
-        await _channel.setAgentSession(pick.id);
-        await _refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('已开启开关；小鱼尚未绑定专属对话（绝不随机占用普通聊天），请点「一键新建专属对话」'),
+            duration: Duration(seconds: 4),
+          ),
+        );
       }
     }
     await _save(config.copyWith(enabled: on));
+  }
+
+  String _shortSessionTag(String? id) {
+    final s = (id ?? '').trim();
+    if (s.isEmpty) return '未绑定';
+    return s.length <= 10 ? s : '${s.substring(0, 6)}…${s.substring(s.length - 4)}';
+  }
+
+  Future<void> _createDedicatedFishSession(String role) async {
+    if (_sessionOpBusy) return;
+    setState(() => _sessionOpBusy = true);
+    try {
+      final container = ProviderScope.containerOf(context, listen: false);
+      final newId = await container.read(sessionsProvider.notifier).create(autoApprove: false);
+      final isStrat = role == 'strategist';
+      final presetName = isStrat ? '🐋 大鱼·鲸澜（总控调度）' : '🐠 小鱼·鱼丸（陪跑与提醒）';
+      if (isStrat) {
+        await _channel.setCompanionConfig({
+          'strategistSessionId': newId,
+          'strategistSessionName': presetName,
+        });
+      } else {
+        await _channel.setAgentSession(newId);
+        await _channel.setCompanionConfig({'companionSessionName': presetName});
+      }
+      await _refresh();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('已重建并绑定${isStrat ? '大鱼·鲸澜' : '小鱼·鱼丸'}专属对话'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('请认准这个对话名称：$presetName', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              const SizedBox(height: 8),
+              Text('物理编号：${_shortSessionTag(newId)}（已与其它对话彻底隔离，不再串人设）', style: const TextStyle(fontSize: 13.5)),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('知道了')),
+            FilledButton(
+              onPressed: () {
+                container.read(currentSessionProvider.notifier).select(newId);
+                Navigator.of(ctx).pop();
+                Navigator.of(context).popUntil((r) => r.isFirst);
+              },
+              child: const Text('立即进入该对话'),
+            ),
+          ],
+        ),
+      );
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('新建专属对话失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _sessionOpBusy = false);
+    }
   }
 
   /// 「现在试一次」：跳过间隔/安静/日上限，但仍受 pending 与 agent busy 约束。
@@ -560,22 +650,43 @@ class _ProactivePageState extends State<ProactivePage> {
             ),
             ListPageRow(
               icon: AppIcons.chat,
-              title: DafeiyuStrings.fromL10n(l10n).proactiveSession,
-              subtitle: sessionsSubtitle(l10n, _sessions),
+              title: '小鱼·鱼丸专属对话（${_sessions.companionSessionName}）',
+              subtitle: _sessions.sessionId == null
+                  ? '尚未绑定专属对话；点此选择已有对话，或点击下方一键重建'
+                  : '已隔离绑定 · ${_shortSessionTag(_sessions.sessionId)} · 只有在此对话才注入鱼丸人设',
               subtitleMaxLines: 2,
-              value: _sessions.sessionId == null && _sessions.ready ? DafeiyuStrings.fromL10n(l10n).proactiveSessionNone : null,
+              value: _sessions.sessionId == null && _sessions.ready ? DafeiyuStrings.fromL10n(l10n).proactiveSessionNone : '已绑',
               onTap: () => unawaited(_pickSession()),
             ),
+            ListPageRow(
+              icon: AppIcons.add,
+              iconColor: colors.info,
+              title: '一键新建「小鱼·鱼丸」专属对话',
+              subtitle: '自动开新会话并隔离绑定，再明确告诉你它的名字',
+              subtitleMaxLines: 2,
+              onTap: _sessionOpBusy ? null : () => unawaited(_createDedicatedFishSession('companion')),
+            ),
             // 姐妹双人格：上面那个会话是妹妹（陪伴，主动找你的是她），这里选姐姐（谋士，正事找她）。
-            if (pluginOnline && _sessions.config['dual'] != false)
+            if (pluginOnline && _sessions.config['dual'] != false) ...[
               ListPageRow(
                 icon: AppIcons.chat,
-                title: '谋士会话（${_sessions.config['strategistName'] ?? '大肥鱼'}）',
-                subtitle: '正事找姐姐：规划、找工作、考试这些她来推演。上面那个会话是妹妹${_sessions.config['companionName'] ?? '小肥鱼'}，陪你玩、主动找你',
+                title: '大鱼·鲸澜专属对话（${_sessions.strategistSessionName}）',
+                subtitle: _sessions.strategistSessionId == null
+                    ? '正事找大鱼（排程/拆解/调度器）；点此选择或点下方一键重建'
+                    : '已隔离绑定 · ${_shortSessionTag(_sessions.strategistSessionId)} · 与小鱼完全分离',
                 subtitleMaxLines: 3,
-                value: _sessions.config['strategistSessionId'] is String ? '已选' : '未选',
+                value: _sessions.strategistSessionId != null ? '已绑' : '未选',
                 onTap: () => unawaited(_pickStrategist()),
               ),
+              ListPageRow(
+                icon: AppIcons.add,
+                iconColor: colors.info,
+                title: '一键新建「大鱼·鲸澜」专属对话',
+                subtitle: '独立新会话绑定给总控鲸澜，绝不与鱼丸或日常闲聊串台',
+                subtitleMaxLines: 2,
+                onTap: _sessionOpBusy ? null : () => unawaited(_createDedicatedFishSession('strategist')),
+              ),
+            ],
             if (pluginOnline)
               ListPageRow(
                 icon: AppIcons.lock,
@@ -888,11 +999,44 @@ class _PathDialogState extends State<_PathDialog> {
   }
 }
 
-/// The live sessions, plus an explicit "no target" row.
+/// The live sessions, plus an explicit "no target" row, showing human-readable titles & bound fish roles.
 class _SessionList extends StatelessWidget {
   const _SessionList({required this.sessions});
 
   final ProactiveAgentSessions sessions;
+
+  String _resolveTitle(BuildContext context, ProactiveAgentRef a) {
+    String? providerTitle;
+    try {
+      final list = ProviderScope.containerOf(context, listen: false).read(sessionsProvider).value;
+      if (list != null) {
+        for (final s in list) {
+          if (s.sessionId == a.id) {
+            final t = s.title?.trim() ?? '';
+            if (t.isNotEmpty) providerTitle = t;
+            break;
+          }
+        }
+      }
+    } catch (_) {}
+    final raw = (providerTitle ?? a.title).trim();
+    final shortId = a.id.length <= 10 ? a.id : '${a.id.substring(0, 6)}…${a.id.substring(a.id.length - 4)}';
+    final rolePrefix = switch (a.boundRole ?? _inferRole(a.id)) {
+      'strategist' => '【🐋 大鱼·鲸澜】',
+      'companion' => '【🐠 小鱼·鱼丸】',
+      'wall' => '【🛡️ 主管墙】',
+      _ => '',
+    };
+    if (raw.isEmpty) return '$rolePrefix未命名对话 ($shortId)';
+    return '$rolePrefix$raw';
+  }
+
+  String? _inferRole(String id) {
+    if (id == sessions.strategistSessionId) return 'strategist';
+    if (id == sessions.sessionId) return 'companion';
+    if (id == sessions.wallSessionId) return 'wall';
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -917,8 +1061,12 @@ class _SessionList extends StatelessWidget {
               for (final a in sessions.agents)
                 ListTile(
                   leading: Icon(a.idle ? AppIcons.chat : AppIcons.queued),
-                  title: Text(a.id),
-                  subtitle: Text(a.idle ? DafeiyuStrings.fromL10n(l10n).proactiveSessionIdle : DafeiyuStrings.fromL10n(l10n).proactiveSessionRunning),
+                  title: Text(_resolveTitle(context, a), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(
+                    '${a.idle ? DafeiyuStrings.fromL10n(l10n).proactiveSessionIdle : DafeiyuStrings.fromL10n(l10n).proactiveSessionRunning} · ${a.id}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   trailing: a.id == sessions.sessionId ? const Icon(AppIcons.selected) : null,
                   // A running agent is still selectable: the plugin answers 409 while it is busy
                   // and the page then shows that honestly, rather than hiding the row.

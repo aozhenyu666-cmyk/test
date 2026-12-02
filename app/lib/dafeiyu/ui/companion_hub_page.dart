@@ -141,9 +141,16 @@ class _CompanionHubPageState extends ConsumerState<CompanionHubPage> {
     try {
       final prep = await _channel.rotateOp({'action': 'prepare', 'role': role});
       if (prep?['ok'] != true) throw StateError('交接没写成');
-      final id = await ref.read(sessionsProvider.notifier).create();
+      final id = await ref.read(sessionsProvider.notifier).create(autoApprove: false);
       final bound = await _channel.rotateOp({'action': 'bound', 'role': role, 'sessionId': id});
-      message = bound?['ok'] == true ? '换好了：新对话已绑定，交接会在头几天自动带上' : '新对话建好了，但没绑上：${bound?['error'] ?? '插件没回应'}';
+      final presetName = role == 'strategist' ? '🐋 大鱼·鲸澜（总控调度）' : '🐠 小鱼·鱼丸（陪跑与提醒）';
+      await _channel.setCompanionConfig({
+        role == 'strategist' ? 'strategistSessionName' : 'companionSessionName': presetName,
+      });
+      final shortId = id.length <= 10 ? id : '${id.substring(0, 6)}…${id.substring(id.length - 4)}';
+      message = bound?['ok'] == true
+          ? '已重建并绑定「$presetName」（$shortId），交接已自动带上'
+          : '新对话建好了，但没绑上：${bound?['error'] ?? '插件没回应'}';
     } on Object catch (e) {
       message = '没换成：$e';
     }
@@ -162,10 +169,10 @@ class _CompanionHubPageState extends ConsumerState<CompanionHubPage> {
     final bound = '${m['sessionId'] ?? ''}'.isNotEmpty;
     return ListTile(
       title: Text('$name 的对话'),
-      subtitle: Text(bound ? '已聊 $turns 轮 · $days 天${due ? ' · 该换班了（${m['why'] ?? ''}）' : ''}' : '还没绑定对话'),
+      subtitle: Text(bound ? '已聊 $turns 轮 · $days 天${due ? ' · 该换班了（${m['why'] ?? ''}）' : ''}' : '还没绑定专属对话（点击右侧一键新建并绑定）'),
       trailing: TextButton(
         onPressed: _actionBusy ? null : () => unawaited(_rotateSession(role)),
-        child: Text(due ? '现在换' : '换新对话'),
+        child: Text(bound ? (due ? '现在换' : '重建新对话') : '一键新建'),
       ),
     );
   }

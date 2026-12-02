@@ -1160,9 +1160,9 @@ export function apply(ctx) {
           }
           return
         }
-        lastBall = { role: speakerOf(r.sessionId), at: Date.now() }
-        try {
-          const sp = speakerOf(r.sessionId)
+      lastBall = { role: speakerOf(r.sessionId) || 'companion', at: Date.now() }
+      try {
+        const sp = speakerOf(r.sessionId) || 'companion'
           v4Hub?.recordStoryline?.({
             kind: 'proactive_ball',
             actor: sp,
@@ -1222,6 +1222,9 @@ export function apply(ctx) {
     }
     // [Boss-Wall Path B] 主管墙独立会话物理隔离：不进入双鱼的静音/模式/拒绝/做题/判球/故事线链路
     if (handleWallBossSessionEvent(session, event)) return
+    // [Fish-Session Physical Isolation] 严格只处理显式绑定给小鱼（鱼丸）或大鱼（鲸澜）的会话；
+    // 任何普通聊天或其它会话绝不串入人设、不记人话、不触发模式开关/拒绝锁/话题花园。
+    if (!isFishSession(session?.id)) return
     try {
       if (event?.type === 'user/message') {
         const text = messageText(event.data)
@@ -1920,6 +1923,15 @@ export function apply(ctx) {
         until: Number(ext.emergencyPass.until) || 0,
         reason: String(ext.emergencyPass.reason || '紧急放行中'),
         source: 'emergency-pass',
+      }
+    }
+    const holiday = companyRoutes?.activeHolidayView?.(now, tz)
+    if (holiday && holiday.active && Number(holiday.untilAt) > now) {
+      return {
+        active: true,
+        until: Number(holiday.untilAt) || 0,
+        reason: `临时放假：${holiday.reason || '受控减压中'}`,
+        source: 'controlled-holiday',
       }
     }
     return null
@@ -7392,7 +7404,15 @@ export function apply(ctx) {
   const strategistBallReason = new Map()
   /** 最近一球是谁说的：浮层里回话默认回给她（30 分钟内）。 */
   let lastBall = { role: 'companion', at: 0 }
-  const speakerOf = (sid) => (config.dual !== false && sid && sid === config.strategistSessionId ? 'strategist' : 'companion')
+  const isCompanionSession = (sid) => Boolean(sid && config.sessionId && String(sid) === String(config.sessionId))
+  const isStrategistSession = (sid) =>
+    Boolean(config.dual !== false && sid && config.strategistSessionId && String(sid) === String(config.strategistSessionId))
+  const isFishSession = (sid) => isCompanionSession(sid) || isStrategistSession(sid)
+  const speakerOf = (sid) => {
+    if (isStrategistSession(sid)) return 'strategist'
+    if (isCompanionSession(sid)) return 'companion'
+    return null
+  }
 
   /** 单人格时代的说法（dual 关掉时用）。 */
   function singlePersonaText(mode) {
@@ -7768,7 +7788,11 @@ export function apply(ctx) {
       ...(companyRoutes ? (() => {
         try {
           const txt = companyRoutes.buildCompanyPromptDigest(nowMs, zoneOr(config.timeZone))
-          return txt ? [{ id: 'company-os-digest', layer: 'content', priority: 62, text: txt }] : []
+          const extra = [
+            txt,
+            '【直调执行权限·必用工具】你已绑定 `fish_dag_control`、`fish_self_os_control`、`fish_toolkit_run`（12项每日工具含晨间排程/卡壳2分钟拆解/精力热力/费曼抽查/红旗快检/场景清单/受控临时放假/晚间复盘/死线倒推）、`fish_proactive_brief`（向手机统一主动汇报弹窗推消息）。用户口头交代排程、卡住拆步、加问题或申请临时放假时，直接调用工具落地。',
+          ].filter(Boolean).join('\n')
+          return extra ? [{ id: 'company-os-digest', layer: 'content', priority: 62, text: extra }] : []
         } catch {
           return []
         }
@@ -8148,6 +8172,9 @@ export function apply(ctx) {
     } catch {
       // ignore
     }
+    if (!sid || !agent) {
+      toolBag.delete(role)
+    }
     personaMounts.set(role, next)
     // 传话工具按会话注册：这样工具知道是谁递给谁。
     if (agent?.ctx?.tools && typeof agent.ctx.tools.register === 'function') {
@@ -8173,6 +8200,7 @@ export function apply(ctx) {
         mountProposeTool(role), mountParkTool(role), mountCloseTool(role),
         fishIndexTool(), presetTool(role), brainTool(role), composeBoutTool(role),
         openBoutTool(role), planBoutsTool(role),
+        ...(companyRoutes.fishConversationTools ? companyRoutes.fishConversationTools() : []),
       ].filter(Boolean)
       const list = fullOpen ? all : all.filter((tool) => sub.has(tool.name))
       toolBag.set(role, { sid, all, state, restricted: !fullOpen })
@@ -8311,8 +8339,12 @@ export function apply(ctx) {
   }
 
   const sweeper = setInterval(() => {
-    desk.sweep()
-    wallBossDesk.sweep()
+    try {
+      desk.sweep()
+      wallBossDesk.sweep()
+    } catch {
+      // sweep must not throw
+    }
     const now = Date.now()
     try {
       const ckRes = clockKernel.tick(now)
@@ -8337,22 +8369,26 @@ export function apply(ctx) {
     } catch {
       // clock tick must not break sweeper
     }
-    for (const [sid, pending] of [...pendingReply]) {
-      if (now - pending.at < REPLY_WINDOW_MS) continue
-      record({ requestId: pending.requestId, sessionId: sid, topicId: pending.topicId, state: 'none', at: now })
-      if (pending.drill) {
-        const b = loadBrain()
-        onSilent(b, { requestId: pending.requestId })
-        revise(b, now)
-        saveBrain(b)
+    try {
+      for (const [sid, pending] of [...pendingReply]) {
+        if (now - pending.at < REPLY_WINDOW_MS) continue
+        record({ requestId: pending.requestId, sessionId: sid, topicId: pending.topicId, state: 'none', at: now })
+        if (pending.drill) {
+          const b = loadBrain()
+          onSilent(b, { requestId: pending.requestId })
+          revise(b, now)
+          saveBrain(b)
+        }
+        if (pending.topicId) {
+          applyNoReply(garden, pending.topicId, now)
+          persistGarden()
+        }
+        for (const x of sessionIds(sid)) pendingReply.delete(x)
       }
-      if (pending.topicId) {
-        applyNoReply(garden, pending.topicId, now)
-        persistGarden()
-      }
-      for (const x of sessionIds(sid)) pendingReply.delete(x)
+    } catch {
+      // pendingReply sweep must not crash engine
     }
-  }, 15_000)
+  }, 20_000)
   sweeper.unref?.()
   ctx.effect?.(() => () => clearInterval(sweeper))
 
@@ -8748,7 +8784,7 @@ export function apply(ctx) {
     const url = new URL(req.url, 'http://local')
     const path = url.pathname.slice(PREFIX.length)
     try {
-      if (req.method === 'POST' && (path === '/request' || path === '/cancel' || path === '/config' || path === '/intensity' || path === '/plan' || path === '/outcome' || path === '/say' || path === '/event' || path === '/session' || path === '/wall' || path === '/wall/appeal' || path === '/wall/boss-brief' || path === '/wall/boss-chat' || path === '/sisters' || path === '/deposit' || path === '/mount' || path === '/drill-op' || path === '/workflows' || path === '/gemini/due' || path === '/bouts' || path === '/presets' || path === '/plan/day' || path === '/brain' || path === '/emergency-pass' || path === '/lease' || path === '/elastic-check' || path === '/protocols/compose' || path === '/departments' || path === '/clock' || path === '/dice/roll' || path === '/dice/thought' || path === '/memory/import' || path === '/handoff' || path === '/today/start' || path === '/today/task' || path === '/horizons' || path === '/bank' || path === '/plan-contract' || path === '/plan-modality' || path === '/super-spark' || path === '/live-core' || path === '/v6' || path === '/dag' || path === '/self-os' || path === '/company' || path === '/jit-lease' || path === '/deeptutor-receipt' || path === '/pc-patina' || path === '/skills/audit' || path === '/analytics' || path === '/storyline' || path === '/rotate' || path === '/card' || path === '/tiers' || path === '/seals' || path === '/covenant' || path === '/gemini-bridge' || path === '/health' || path === '/review')) {
+      if (req.method === 'POST' && (path === '/request' || path === '/cancel' || path === '/config' || path === '/intensity' || path === '/plan' || path === '/outcome' || path === '/say' || path === '/event' || path === '/session' || path === '/wall' || path === '/wall/appeal' || path === '/wall/boss-brief' || path === '/wall/boss-chat' || path === '/sisters' || path === '/deposit' || path === '/mount' || path === '/drill-op' || path === '/workflows' || path === '/gemini/due' || path === '/bouts' || path === '/presets' || path === '/plan/day' || path === '/brain' || path === '/emergency-pass' || path === '/lease' || path === '/elastic-check' || path === '/protocols/compose' || path === '/departments' || path === '/clock' || path === '/dice/roll' || path === '/dice/thought' || path === '/memory/import' || path === '/handoff' || path === '/today/start' || path === '/today/task' || path === '/horizons' || path === '/bank' || path === '/plan-contract' || path === '/plan-modality' || path === '/super-spark' || path === '/live-core' || path === '/v6' || path === '/dag' || path === '/self-os' || path === '/company' || path === '/jit-lease' || path === '/toolkit' || path === '/deeptutor-receipt' || path === '/pc-patina' || path === '/skills/audit' || path === '/analytics' || path === '/storyline' || path === '/rotate' || path === '/card' || path === '/tiers' || path === '/seals' || path === '/covenant' || path === '/gemini-bridge' || path === '/health' || path === '/review')) {
         const body = await readJson(req)
         if (body.error) {
           return send(res, body.error, {
@@ -8848,6 +8884,7 @@ export function apply(ctx) {
         if (path === '/self-os') return send(res, 200, companyRoutes.selfOsRoute(body.value || {}))
         if (path === '/company') return send(res, 200, companyRoutes.companyRoute(body.value || {}))
         if (path === '/jit-lease') return send(res, 200, companyRoutes.jitLeaseRoute(body.value || {}))
+        if (path === '/toolkit') return send(res, 200, companyRoutes.toolkitRoute(body.value || {}))
         if (path === '/deeptutor-receipt') return send(res, 200, companyRoutes.deepTutorReceiptRoute(body.value || {}))
         if (path === '/pc-patina') return send(res, 200, companyRoutes.pcPatinaRoute(body.value || {}))
         if (path === '/skills/audit') return send(res, 200, v4Hub.skillsAuditRoute(body.value || {}))
@@ -9178,9 +9215,10 @@ export function apply(ctx) {
             outText = filterWithdrawalOutput(outText, { names: roleNames(config) })
           }
           const n = roleNames(config)
-          // 双人格：话前面标上是谁说的（〔鱼丸〕/〔鲸澜〕），浮层据此显示名字。
-          const prefix = config.dual !== false ? '〔' + (sp === 'strategist' ? n.strategist : n.companion) + '〕' : ''
-          r.body = { ...r.body, ...(config.dual !== false ? { speaker: sp } : {}), text: prefix + outText }
+          // 双人格：话前面标上是谁说的（〔鱼丸〕/〔鲸澜〕），浮层据此显示名字；未知会话绝不擅贴双鱼标签。
+          const prefix = config.dual !== false && sp ? '〔' + (sp === 'strategist' ? n.strategist : n.companion) + '〕' : ''
+          const speakerTag = sp || (config.dual !== false ? 'companion' : undefined)
+          r.body = { ...r.body, ...(speakerTag ? { speaker: speakerTag } : {}), text: prefix + outText }
         }
         return send(res, r.status, r.body)
       }
@@ -9257,6 +9295,7 @@ export function apply(ctx) {
       if (req.method === 'GET' && path === '/self-os') return send(res, 200, companyRoutes.selfOsRoute(Object.fromEntries(url.searchParams.entries())))
       if (req.method === 'GET' && path === '/company') return send(res, 200, companyRoutes.companyRoute(Object.fromEntries(url.searchParams.entries())))
       if (req.method === 'GET' && path === '/jit-lease') return send(res, 200, companyRoutes.jitLeaseRoute(Object.fromEntries(url.searchParams.entries())))
+      if (req.method === 'GET' && path === '/toolkit') return send(res, 200, companyRoutes.toolkitRoute(Object.fromEntries(url.searchParams.entries())))
       if (req.method === 'GET' && path === '/autonomy') return send(res, 200, { v: 1, ok: true, autonomy: v4Hub.computeAutonomy() })
       if (req.method === 'GET' && path === '/analytics') {
         return send(res, 200, v4Hub.analyticsRoute({
@@ -9358,6 +9397,8 @@ export function apply(ctx) {
       wallSessionId: config.wallSessionId ?? null,
       companionName: roleNames(config).companion,
       strategistName: roleNames(config).strategist,
+      companionSessionName: config.companionSessionName || `🐠 小鱼·${roleNames(config).companion}（陪跑与提醒）`,
+      strategistSessionName: config.strategistSessionName || `🐋 大鱼·${roleNames(config).strategist}（总控调度）`,
       companionCard: config.companionCard || '',
       strategistCard: config.strategistCard || '',
       // 大脑现在对他的判断（会随证据改）和脾气的底色。
@@ -15867,6 +15908,8 @@ export function apply(ctx) {
       degradedEscape: escapeRes.degraded ? { active: true, reason: escapeRes.reason, distinctApps: escapeRes.distinctApps, dwellSeconds: escapeRes.dwellSeconds } : null,
       lease: leaseNow,
       emergencyPass: emergencyActive ? { active: true, until: epUntil, reason: activeEmergency.reason } : null,
+      controlledHoliday: companyRoutes?.activeHolidayView?.(now, tz) || null,
+      unifiedBrief: companyRoutes?.peekPendingBrief?.(now) || null,
       ...(pullBackRes.pullBack ? { emergencyPullBack: { triggered: true, reason: pullBackRes.reason, expiredAt: pullBackRes.expiredAt } } : {}),
       ...(elasticRes ? { elasticBuffer: { ...elasticRes, ...(schedulingFloor ? { schedulingFloor } : {}) } } : {}),
       trust: { score: trust.score, band: trust.band },
@@ -15929,7 +15972,15 @@ export function apply(ctx) {
 
   function statusBody() {
     const agents = ctx.get?.('agents')
-    const live = (agents?.roots?.() ?? agents?.list?.() ?? []).map((a) => ({ id: a.id, status: a.status }))
+    const live = (agents?.roots?.() ?? agents?.list?.() ?? []).map((a) => ({
+      id: a.id,
+      status: a.status,
+      title: String(a.title || a.name || a.session?.title || '').trim(),
+      boundRole: isStrategistSession(a.id)
+        ? 'strategist'
+        : (isCompanionSession(a.id) ? 'companion' : (config.wallSessionId && a.id === config.wallSessionId ? 'wall' : null)),
+    }))
+    const namesNow = roleNames(config)
     const now = Date.now()
     const entries = readLedger(home(), 400)
     const today = summarize(entries, startOfDay(now, config.timeZone))
@@ -15957,6 +16008,12 @@ export function apply(ctx) {
       breakglassPenalty: Number(config.breakglassPenalty) || 0,
       timings: readTimings(),
       sessionId: config.sessionId ?? null,
+      strategistSessionId: config.strategistSessionId ?? null,
+      wallSessionId: config.wallSessionId ?? null,
+      companionSessionName: config.companionSessionName || `🐠 小鱼·${namesNow.companion}（陪跑与提醒）`,
+      strategistSessionName: config.strategistSessionName || `🐋 大鱼·${namesNow.strategist}（总控调度）`,
+      controlledHoliday: companyRoutes?.activeHolidayView?.(now, tz) || null,
+      unifiedBrief: companyRoutes?.peekPendingBrief?.(now) || null,
       agents: live,
       counters: desk.counters,
       today: today.counts,

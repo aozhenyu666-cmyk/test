@@ -55,6 +55,23 @@ import { lintBatch, lintCard } from './card_lint.js'
 import { evaluateDualPoolUnlock, validateStepSubmission } from './unified_arbiter.js'
 import { readLedger } from './ledger.js'
 import { dayString } from './daily.js'
+import {
+  BUILTIN_CHECKLIST_TEMPLATES,
+  TOOLKIT_CAPABILITIES,
+  buildMorningBriefAndSchedule,
+  cleanToolkitState,
+  computeDeadlineBackwardsPlan,
+  computeEnergyChronotype,
+  defaultToolkitState,
+  endControlledHoliday,
+  evaluateHolidayStatus,
+  gradeFeynmanDrill,
+  pickNextFeynmanDrill,
+  requestControlledHoliday,
+  runAntiDriftRedflagCheck,
+  runMicroStepBreaker,
+  runNightlyAutoReview,
+} from './daily_os_toolkit.js'
 
 const clip = (v, max = 160) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max)
 
@@ -142,7 +159,7 @@ export function createCompanyRoutes({
       return { v: 1, ok: true, board, jitLease: activeJitLeaseView(now), rewardPool: loadRewardState(now, tz) }
     }
     if (action === 'upsert_folder') {
-      if (!b.id) {
+      if (!b.id && b.forceOverride !== true) {
         const wip = checkCfoWipGate({
           horizons: loadHorizons?.() || {},
           dagBoard: evaluateDagBoard(st, { now, tz }),
@@ -157,7 +174,19 @@ export function createCompanyRoutes({
       return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }) }
     }
     if (action === 'upsert_task') {
-      const res = upsertDagTask(st, b, now)
+      let folderId = clip(b.folderId, 60)
+      if (!folderId) {
+        folderId = st.folders.find((f) => !f.archived)?.id || ''
+        if (!folderId) {
+          const defFolder = upsertDagFolder(st, { name: '今日主线推进', track: 'primary' }, now)
+          if (defFolder.ok) {
+            st = defFolder.state
+            saveDag(st)
+            folderId = defFolder.folder.id
+          }
+        }
+      }
+      const res = upsertDagTask(st, { ...b, folderId }, now)
       if (res.ok) saveDag(res.state)
       return { v: 1, ...res, board: evaluateDagBoard(res.state, { now, tz }) }
     }
@@ -327,7 +356,9 @@ export function createCompanyRoutes({
       return { v: 1, ...res, selfOs: res.state }
     }
     if (action.startsWith('practice_')) {
-      const kind = action.replace('practice_', '')
+      const kind = action === 'practice_upsert'
+        ? String(b.entityType || b.kind || 'domain')
+        : action.replace('practice_', '')
       const res = upsertPracticeEntity(st, kind, b, now)
       if (res.ok) saveSelfOs(res.state)
       return { v: 1, ...res, selfOs: res.state }
@@ -670,6 +701,209 @@ export function createCompanyRoutes({
     return { v: 1, ok: true, entry }
   }
 
+  const loadToolkit = (now = Date.now()) => cleanToolkitState(readState(stateFile('toolkit-state.json'), null), now)
+  const saveToolkit = (st) => writeJson(stateFile('toolkit-state.json'), st)
+
+  function toolkitRoute(body = {}) {
+    const b = body && typeof body === 'object' ? body : {}
+    const now = Number(b.now) || Date.now()
+    const tz = zoneOr(b.timeZone || config?.timeZone)
+    const action = String(b.action || 'catalog').trim()
+    let tk = loadToolkit(now)
+
+    if (action === 'catalog' || action === 'overview' || action === 'status') {
+      const dag = evaluateDagBoard(loadDag(now), { now, tz })
+      const selfOs = loadSelfOs(now)
+      const ledger = readLedger?.(home(), 300) || []
+      return {
+        v: 1,
+        ok: true,
+        capabilities: TOOLKIT_CAPABILITIES,
+        checklistTemplates: BUILTIN_CHECKLIST_TEMPLATES,
+        holidayStatus: evaluateHolidayStatus(tk, { now, tz }),
+        chronotype: computeEnergyChronotype({ ledgerEntries: ledger, selfOs, tz, now }),
+        deadlinePlan: computeDeadlineBackwardsPlan({ dagBoard: dag, selfOs, now, tz }),
+        nextFeynman: pickNextFeynmanDrill(tk, { now }),
+        proactiveQueue: tk.proactiveQueue.filter((q) => !q.ackAt).slice(-8),
+        recentRedflags: tk.redflagChecks.slice(-5).reverse(),
+        lastBriefing: tk.briefings.at(-1) || null,
+      }
+    }
+    if (action === 'morning_boot_brief') {
+      const ledger = readLedger?.(home(), 300) || []
+      const res = buildMorningBriefAndSchedule({
+        dagRaw: loadDag(now),
+        selfOsRaw: loadSelfOs(now),
+        toolkitRaw: tk,
+        ledgerEntries: ledger,
+        applyToDag: b.applyToDag === true,
+        now,
+        tz,
+      })
+      if (b.applyToDag === true) {
+        saveDag(res.dagState)
+        saveSelfOs(res.selfOsState)
+      }
+      saveToolkit(res.toolkitState)
+      return { v: 1, ...res, dagState: undefined, selfOsState: undefined, toolkitState: undefined }
+    }
+    if (action === 'micro_step_breaker') {
+      const res = runMicroStepBreaker(loadDag(now), {
+        taskId: b.taskId,
+        title: b.title,
+        folderId: b.folderId,
+        allowApps: b.allowApps,
+        now,
+        tz,
+      })
+      if (res.ok) saveDag(res.state)
+      return { v: 1, ...res, state: undefined }
+    }
+    if (action === 'energy_chronotype_map') {
+      const ledger = readLedger?.(home(), 400) || []
+      const chronotype = computeEnergyChronotype({ ledgerEntries: ledger, selfOs: loadSelfOs(now), tz, now })
+      return { v: 1, ok: true, chronotype }
+    }
+    if (action === 'feynman_micro_drill') {
+      if (b.answer) {
+        const res = gradeFeynmanDrill(tk, { cardId: b.cardId, answer: b.answer, grade: b.grade, now })
+        if (!res.ok) return { v: 1, ...res, state: undefined }
+        saveToolkit(res.state)
+        const rw = loadRewardState(now, tz)
+        rw.balanceMinutes += res.rewardEarned || 0
+        saveRewardState(rw)
+        record?.({ state: 'feynman-drill-pass', at: now, cardId: res.card.id, rewardEarned: res.rewardEarned })
+        return { v: 1, ...res, rewardPool: rw, state: undefined }
+      }
+      return { v: 1, ...pickNextFeynmanDrill(tk, { now }) }
+    }
+    if (action === 'anti_drift_redflag_check') {
+      const res = runAntiDriftRedflagCheck(tk, {
+        topic: b.topic || b.title,
+        estimatedHours: b.estimatedHours,
+        estimatedCostYuan: b.estimatedCostYuan,
+        prepaidPrivateChat: b.prepaidPrivateChat === true,
+        unrelatedToMainline: b.unrelatedToMainline === true,
+        dagBoard: evaluateDagBoard(loadDag(now), { now, tz }),
+        now,
+      })
+      if (res.ok) saveToolkit(res.state)
+      return { v: 1, ...res, state: undefined }
+    }
+    if (action === 'context_checklist_runner') {
+      const tpl = BUILTIN_CHECKLIST_TEMPLATES.find((t) => t.id === b.templateId) || BUILTIN_CHECKLIST_TEMPLATES[0]
+      if (b.importToSelfOs === true) {
+        const s = loadSelfOs(now)
+        const exist = s.prepChecklists.some((c) => c.id === tpl.id)
+        if (!exist) {
+          const next = {
+            ...s,
+            prepChecklists: [
+              ...s.prepChecklists,
+              {
+                id: tpl.id,
+                title: tpl.title,
+                items: tpl.items.map((lbl, idx) => ({ id: `${tpl.id}-${idx + 1}`, label: lbl, done: false })),
+              },
+            ],
+            updatedAt: now,
+          }
+          saveSelfOs(next)
+        }
+        return { v: 1, ok: true, template: tpl, imported: !exist, selfOs: loadSelfOs(now) }
+      }
+      return { v: 1, ok: true, templates: BUILTIN_CHECKLIST_TEMPLATES, template: tpl }
+    }
+    if (action === 'habit_streak_shield') {
+      if (b.habitId) {
+        return selfOsRoute({ action: 'habit_checkin', habitId: b.habitId, value: b.value ?? true, day: b.day, now })
+      }
+      if (b.title) {
+        return selfOsRoute({ ...b, action: 'habit_upsert', now })
+      }
+      return { v: 1, ok: true, habits: loadSelfOs(now).habits }
+    }
+    if (action === 'life_risk_defuser') {
+      if (b.riskId) return selfOsRoute({ action: 'risk_export_dag', riskId: b.riskId, title: b.title, now })
+      if (Array.isArray(b.pickedIds)) return selfOsRoute({ action: 'risk_radar_scan', pickedIds: b.pickedIds, now })
+      return { v: 1, ok: true, lifeRiskDesk: loadSelfOs(now).lifeRiskDesk, radarCatalog: BIWEEKLY_RADAR_ITEMS }
+    }
+    if (action === 'inspiration_triage_inbox') {
+      if (b.deployId) return dagRoute({ action: 'inspirations_deploy', id: b.deployId, folderId: b.folderId, now })
+      if (b.discardId) return dagRoute({ action: 'inspirations_discard', id: b.discardId, now })
+      if (b.text) return dagRoute({ action: 'inspirations_add', text: b.text, now })
+      return { v: 1, ok: true, inspirations: loadDag(now).inspirations || [] }
+    }
+    if (action === 'controlled_holiday_valve' || action === 'holiday_request') {
+      if (b.subAction === 'end' || b.end === true) {
+        const res = endControlledHoliday(tk, { now, tz })
+        saveToolkit(res.state)
+        record?.({ state: 'holiday-end', at: now })
+        return { v: 1, ...res, state: undefined }
+      }
+      if (b.kind && (b.reason || b.subAction === 'request')) {
+        const res = requestControlledHoliday(tk, { kind: b.kind, reason: b.reason, now, tz })
+        if (!res.ok) return { v: 1, ...res, state: undefined }
+        saveToolkit(res.state)
+        record?.({ state: 'holiday-start', at: now, kind: b.kind, untilAt: res.active?.untilAt, reason: clip(b.reason, 120) })
+        return { v: 1, ...res, state: undefined }
+      }
+      return { v: 1, ok: true, ...evaluateHolidayStatus(tk, { now, tz }) }
+    }
+    if (action === 'nightly_auto_review') {
+      const ledger = readLedger?.(home(), 400) || []
+      const res = runNightlyAutoReview({
+        dagRaw: loadDag(now),
+        selfOsRaw: loadSelfOs(now),
+        ledgerEntries: ledger,
+        reflection: b.reflection || b.text || '',
+        now,
+        tz,
+      })
+      saveDag(res.dagState)
+      saveSelfOs(res.selfOsState)
+      return { v: 1, ...res, dagState: undefined, selfOsState: undefined }
+    }
+    if (action === 'deadline_backwards_planner') {
+      const dag = evaluateDagBoard(loadDag(now), { now, tz })
+      const selfOs = loadSelfOs(now)
+      return { v: 1, ok: true, ...computeDeadlineBackwardsPlan({ dagBoard: dag, selfOs, now, tz }) }
+    }
+    if (action === 'proactive_brief_push') {
+      const item = {
+        id: `pb-${now.toString(36).slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`,
+        speaker: clip(b.speaker || '🐋 大鱼·鲸澜', 40),
+        headline: clip(b.headline || '主动调度汇报', 80),
+        body: clip(b.body || b.text || '', 360),
+        nextStepTitle: clip(b.nextStepTitle || '', 90),
+        nextStepTaskId: clip(b.nextStepTaskId || '', 64),
+        mandatory: b.mandatory === true,
+        suggestLive: b.suggestLive === true,
+        liveTopic: clip(b.liveTopic || b.nextStepTitle || b.headline || '主线破冰讨论', 80),
+        createdAt: now,
+        ackAt: 0,
+      }
+      if (!item.body && !item.headline) return { v: 1, ok: false, error: '汇报内容不能为空' }
+      tk = cleanToolkitState({ ...tk, proactiveQueue: [...tk.proactiveQueue, item].slice(-40), updatedAt: now }, now)
+      saveToolkit(tk)
+      return { v: 1, ok: true, brief: item, proactiveQueue: tk.proactiveQueue.filter((q) => !q.ackAt).slice(-8) }
+    }
+    if (action === 'proactive_brief_ack' || action === 'ack_proactive_brief') {
+      const bid = clip(b.id, 64)
+      const nextQueue = tk.proactiveQueue.map((q) => (q.id === bid || !bid ? { ...q, ackAt: now } : q))
+      tk = cleanToolkitState({ ...tk, proactiveQueue: nextQueue, updatedAt: now }, now)
+      saveToolkit(tk)
+      return { v: 1, ok: true, proactiveQueue: tk.proactiveQueue.filter((q) => !q.ackAt).slice(-8) }
+    }
+    return { v: 1, ok: false, error: `unknown toolkit action: ${action}` }
+  }
+
+  function peekPendingBrief(now = Date.now()) {
+    const tk = loadToolkit(now)
+    const pending = tk.proactiveQueue.filter((q) => q && !q.ackAt && now - (Number(q.createdAt) || 0) < 12 * 3_600_000)
+    return pending.length ? pending[pending.length - 1] : null
+  }
+
   function globalTools(toolOutput) {
     return [
       {
@@ -783,6 +1017,132 @@ export function createCompanyRoutes({
     return clip(parts.join(' | '), 360)
   }
 
+  function fishConversationTools() {
+    const wrap = (fn) => async (args) => {
+      try {
+        return fn(args || {})
+      } catch (e) {
+        return { ok: false, error: String(e?.message ?? e) }
+      }
+    }
+    return [
+      {
+        name: 'fish_dag_control',
+        description: '大鱼/小鱼直接管理用户的推进轨道(NextTodo DAG)与杂念中转匣：支持查看轨道(list)、新建轨道(upsert_folder)、新增步骤(upsert_task)、加前置依赖(add_edge)、开单步JIT白名单租约(start_step_lease)、交货验收(complete_verified)、或丢杂念(inspirations_add)。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['list', 'upsert_folder', 'upsert_task', 'add_edge', 'start_step_lease', 'complete_verified', 'inspirations_add', 'inspirations_deploy'] },
+            name: { type: 'string' },
+            folderId: { type: 'string' },
+            taskId: { type: 'string' },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            thinkPrompt: { type: 'string' },
+            beforeId: { type: 'string' },
+            afterId: { type: 'string' },
+            allowApps: { type: 'array', items: { type: 'string' } },
+            leaseMinutes: { type: 'integer' },
+            evidenceSummary: { type: 'string' },
+            text: { type: 'string' },
+            forceOverride: { type: 'boolean' },
+          },
+          required: ['action'],
+        },
+        output: { schema: { type: 'object', additionalProperties: true } },
+        execute: wrap((args) => dagRoute(args)),
+      },
+      {
+        name: 'fish_self_os_control',
+        description: '大鱼/小鱼直接操作推进台（新建领域 practice_domain / 问题 practice_problem / 方案 practice_solution）、微习惯打卡(habit_checkin)、重要死线(important_day_upsert)、第9部门风险拆弹(risk_radar_scan / risk_export_dag)、编年史与精力记录(journal_add / metrics_set)。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['snapshot', 'practice_domain', 'practice_problem', 'practice_solution', 'habit_upsert', 'habit_checkin', 'important_day_upsert', 'risk_radar_scan', 'risk_export_dag', 'journal_add', 'metrics_set', 'workspace_config'] },
+            domainId: { type: 'string' },
+            problemId: { type: 'string' },
+            name: { type: 'string' },
+            title: { type: 'string' },
+            date: { type: 'string' },
+            riskId: { type: 'string' },
+            habitId: { type: 'string' },
+            energy: { type: 'integer' },
+            focus: { type: 'integer' },
+            text: { type: 'string' },
+            preset: { type: 'string', enum: ['minimal', 'standard', 'cabinet'] },
+          },
+          required: ['action'],
+        },
+        output: { schema: { type: 'object', additionalProperties: true } },
+        execute: wrap((args) => selfOsRoute(args)),
+      },
+      {
+        name: 'fish_toolkit_run',
+        description: '大鱼/小鱼直接调用 12 项每日自我提升与调度工具：晨间简报自动排程(morning_boot_brief)、卡壳2分钟拆解(micro_step_breaker)、精力热力图(energy_chronotype_map)、费曼抽查与FSRS复习(feynman_micro_drill)、红旗快检(anti_drift_redflag_check)、场景清单(context_checklist_runner)、受控临时放假(controlled_holiday_valve)、晚间自动复盘(nightly_auto_review)、死线倒推(deadline_backwards_planner)。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: [
+                'catalog',
+                'morning_boot_brief',
+                'micro_step_breaker',
+                'energy_chronotype_map',
+                'feynman_micro_drill',
+                'anti_drift_redflag_check',
+                'context_checklist_runner',
+                'habit_streak_shield',
+                'life_risk_defuser',
+                'inspiration_triage_inbox',
+                'controlled_holiday_valve',
+                'nightly_auto_review',
+                'deadline_backwards_planner',
+              ],
+            },
+            applyToDag: { type: 'boolean' },
+            taskId: { type: 'string' },
+            title: { type: 'string' },
+            topic: { type: 'string' },
+            answer: { type: 'string' },
+            cardId: { type: 'string' },
+            grade: { type: 'integer' },
+            kind: { type: 'string' },
+            reason: { type: 'string' },
+            templateId: { type: 'string' },
+            importToSelfOs: { type: 'boolean' },
+            prepaidPrivateChat: { type: 'boolean' },
+            unrelatedToMainline: { type: 'boolean' },
+            estimatedCostYuan: { type: 'number' },
+            reflection: { type: 'string' },
+          },
+          required: ['action'],
+        },
+        output: { schema: { type: 'object', additionalProperties: true } },
+        execute: wrap((args) => toolkitRoute(args)),
+      },
+      {
+        name: 'fish_proactive_brief',
+        description: '大鱼/小鱼直接向用户手机「统一主动汇报弹窗」和「思考界面」推送一条强汇报卡，可指定当下必推唯一动作(nextStepTitle)及是否建议一键进入语锚Gemini Live(suggestLive)。',
+        parameters: {
+          type: 'object',
+          properties: {
+            headline: { type: 'string' },
+            body: { type: 'string' },
+            nextStepTitle: { type: 'string' },
+            nextStepTaskId: { type: 'string' },
+            mandatory: { type: 'boolean' },
+            suggestLive: { type: 'boolean' },
+            liveTopic: { type: 'string' },
+          },
+          required: ['headline', 'body'],
+        },
+        output: { schema: { type: 'object', additionalProperties: true } },
+        execute: wrap((args) => toolkitRoute({ ...args, action: 'proactive_brief_push' })),
+      },
+    ]
+  }
+
   return {
     dagRoute,
     selfOsRoute,
@@ -790,9 +1150,16 @@ export function createCompanyRoutes({
     jitLeaseRoute,
     deepTutorReceiptRoute,
     pcPatinaRoute,
+    toolkitRoute,
+    peekPendingBrief,
+    activeHolidayView: (now = Date.now(), tz = zoneOr(config?.timeZone)) => {
+      const a = evaluateHolidayStatus(loadToolkit(now), { now, tz }).active
+      return a ? { active: true, ...a } : null
+    },
     activeJitLeaseView,
     activeBrickView,
     buildCompanyPromptDigest,
     globalTools,
+    fishConversationTools,
   }
 }

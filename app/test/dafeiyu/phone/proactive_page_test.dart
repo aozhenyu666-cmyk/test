@@ -268,17 +268,17 @@ void main() {
       // Nothing chosen yet: the row says so instead of showing a fake target.
       expect(find.text('不指定'), findsWidgets);
 
-      await tester.tap(find.text('目标会话'));
-      await tester.pumpAndSettle();
-      expect(find.text('session-a'), findsOneWidget);
-      expect(find.text('session-b'), findsOneWidget);
-      expect(find.text('空闲，可以发'), findsOneWidget);
+      await tester.tap(find.textContaining('小鱼·鱼丸专属对话'));
+      await settlePhone(tester);
+      expect(find.textContaining('session-a'), findsOneWidget);
+      expect(find.textContaining('session-b'), findsOneWidget);
+      expect(find.textContaining('空闲，可以发'), findsOneWidget);
       expect(find.textContaining('正在忙'), findsOneWidget);
 
-      await tester.tap(find.text('session-a'));
-      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('session-a'));
+      await settlePhone(tester);
       expect(native.argsOf('agentSessionSet').last, {'sessionId': 'session-a'});
-      expect(find.textContaining('发到 session-a'), findsOneWidget);
+      expect(find.textContaining('已隔离绑定'), findsWidgets);
     });
 
     testWidgets('the target can be cleared again', (tester) async {
@@ -286,12 +286,12 @@ void main() {
         ..sessionId = 'session-a'
         ..install();
       await pumpPhone(tester, const ProactivePage());
-      expect(find.textContaining('发到 session-a'), findsOneWidget);
+      expect(find.textContaining('已隔离绑定'), findsWidgets);
 
-      await tester.tap(find.text('目标会话'));
-      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('小鱼·鱼丸专属对话'));
+      await settlePhone(tester);
       await tester.tap(find.text('不指定').last);
-      await tester.pumpAndSettle();
+      await settlePhone(tester);
       expect(native.argsOf('agentSessionSet').last, {'sessionId': null});
     });
 
@@ -309,8 +309,8 @@ void main() {
         ..agents = []
         ..install();
       await pumpPhone(tester, const ProactivePage());
-      await tester.tap(find.text('目标会话'));
-      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('小鱼·鱼丸专属对话'));
+      await settlePhone(tester);
       expect(find.textContaining('没有活着的会话'), findsOneWidget);
     });
 

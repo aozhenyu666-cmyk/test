@@ -611,6 +611,103 @@ object ProactiveRuntime {
         )
     }
 
+    /** 统一主动介入中枢浮窗：双鱼汇报 + 唯一必推动作 + 语锚 Live + 受控临时放假。 */
+    fun presentUnifiedBrief(spec: UnifiedBriefSpec): Boolean {
+        if (!::app.isInitialized) return false
+        fun ackBrief(id: String) {
+            fetchPluginRoute(
+                ignoreResult,
+                "POST",
+                "/toolkit",
+                linkedMapOf("action" to "ack_proactive_brief", "id" to id, "timeZone" to BeijingClock.ZONE.id),
+            )
+        }
+        val showBlock = {
+            ProactiveOverlay.showUnifiedBrief(
+                spec = spec,
+                onStepDone = {
+                    ackBrief(spec.id)
+                    consultPlanSoon(minGapMs = 0L)
+                },
+                onReplySubmit = { text, fb ->
+                    fetchPluginRoute(
+                        routeCallback { res ->
+                            val ok = res["ok"] != false
+                            if (ok) {
+                                ackBrief(spec.id)
+                                consultPlanSoon(minGapMs = 0L)
+                            }
+                            val msg = (res["error"] as? String) ?: if (ok) "已同步" else "发送失败"
+                            fb(ok, msg)
+                        },
+                        "POST",
+                        "/self-os",
+                        linkedMapOf(
+                            "action" to "journal_add",
+                            "text" to "[${spec.speaker}] ${spec.title} -> 回应：$text",
+                            "timeZone" to BeijingClock.ZONE.id,
+                        ),
+                    )
+                    fetchPluginRoute(
+                        ignoreResult,
+                        "POST",
+                        "/say",
+                        linkedMapOf("text" to text, "timeZone" to BeijingClock.ZONE.id),
+                    )
+                },
+                onLaunchLive = {
+                    ackBrief(spec.id)
+                    markLiveConnecting(20_000L)
+                    if (!FishLiveRelay.forwardBrief(app, spec.liveTopic, spec.liveBrief, directLive = true)) {
+                        launchGeminiLiveNow(topic = spec.liveTopic)
+                    }
+                },
+                onHolidayStart = { kind, reason, fb ->
+                    fetchPluginRoute(
+                        routeCallback { res ->
+                            val ok = res["ok"] == true
+                            if (ok) {
+                                ackBrief(spec.id)
+                                consultPlanSoon(minGapMs = 0L)
+                            }
+                            val err = (res["error"] as? String) ?: "申请未通过"
+                            fb(ok, if (ok) "临时放假已生效" else err)
+                        },
+                        "POST",
+                        "/toolkit",
+                        linkedMapOf(
+                            "action" to "controlled_holiday_valve",
+                            "subAction" to "request",
+                            "kind" to kind,
+                            "reason" to reason,
+                            "timeZone" to BeijingClock.ZONE.id,
+                        ),
+                    )
+                },
+                onDismiss = {
+                    ackBrief(spec.id)
+                },
+            )
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            val shown = runCatching { showBlock() }.getOrDefault(false)
+            if (shown) {
+                lastUnifiedBriefId = spec.id
+                lastUnifiedBriefAt = System.currentTimeMillis()
+                if (spec.speakTts) {
+                    val spoken = VoicePlan.brief("${spec.title}。${spec.body}")
+                        ?: spec.title.take(VoicePlan.MAX_CHARS)
+                    if (spoken.isNotEmpty()) {
+                        runCatching { VoiceOut.speak(VoicePlan(spoken, VoicePlan.DEFAULT_RATE, VoicePlan.DEFAULT_PITCH)) {} }
+                    }
+                }
+            }
+            return shown
+        }
+        main.post { presentUnifiedBrief(spec) }
+        return true
+    }
+
     fun launchGeminiLiveNow(
         requestScreenShare: Boolean = false,
         requestCamera: Boolean = false,
@@ -1920,6 +2017,8 @@ object ProactiveRuntime {
     @Volatile private var unifiedPlanTitle: String = ""
     @Volatile private var lastLiveTextAutoPullAt: Long = 0L
     @Volatile private var lastLiveDropGuardAt: Long = 0L
+    @Volatile private var lastUnifiedBriefId: String = ""
+    @Volatile private var lastUnifiedBriefAt: Long = 0L
     @Volatile private var latestLiveSignals: LiveSignalSnapshot = LiveSignalSnapshot()
     private val shownSparkIds = LinkedHashSet<String>()
     private const val AUTO_PULL_COOLDOWN_MS = 5 * 60_000L
@@ -2783,6 +2882,22 @@ object ProactiveRuntime {
         val ep = map["emergencyPass"] as? Map<*, *>
         val epUntil = if (ep?.get("active") == true) (ep["until"] as? Number)?.toLong() ?: 0L else 0L
         applyEmergencyPassState(epUntil, ep?.get("reason") as? String)
+        // 统一主动介入中枢：双鱼通过 /toolkit proactiveQueue 推来的未 ack 强汇报卡片。
+        val holidayMap = map["controlledHoliday"] as? Map<*, *>
+        val holidayActiveNow = holidayMap?.get("active") == true
+        val briefSpec = UnifiedInterventionPolicy.parseSpec(map["unifiedBrief"])
+        if (!autoPulledNow && !ProactiveOverlay.isPlanModalShowing() && UnifiedInterventionPolicy.shouldPresent(
+                spec = briefSpec,
+                lastShownId = lastUnifiedBriefId,
+                lastShownAtMs = lastUnifiedBriefAt,
+                nowMs = stamp,
+                holidayActive = holidayActiveNow,
+                interceptHeld = interceptHeld,
+                alreadyShowing = ProactiveOverlay.isUnifiedBriefShowing(),
+            )
+        ) {
+            main.post { presentUnifiedBrief(briefSpec!!) }
+        }
         // 同步伴侣插件下发的内核时钟任务（Cron / 循环计时 / 循环闹钟）
         val stubbornSpec = StubbornGatePolicy.parseSpec(v6Map?.get("stubbornGate"))
         if (StubbornGatePolicy.shouldShow(

@@ -665,7 +665,11 @@ extension _BoutsWorkspaceWarRoom on _BoutsWorkspacePageState {
     );
   }
 
-  Widget _buildGovernanceArchiveTab(DshColors colors) {
+  Widget _buildGovernanceArchiveTab(
+    DshColors colors,
+    TimeLedgerView timeLedger,
+    DailyVerdictView verdict,
+  ) {
     final theme = Theme.of(context);
     Widget inset(Widget child, {double bottom = 12}) =>
         Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, bottom), child: child);
@@ -838,6 +842,16 @@ extension _BoutsWorkspaceWarRoom on _BoutsWorkspacePageState {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        LockReadinessCard(channel: _channel),
+        inset(TaskCardPanel(channel: _channel)),
+        TodayUsageCard(
+          today: _today,
+          verdict: verdict,
+          ledger: timeLedger,
+          onTap: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
+        ),
+        _buildMainlineCard(colors),
       ],
     );
   }

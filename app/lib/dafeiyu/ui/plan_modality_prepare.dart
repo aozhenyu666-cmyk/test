@@ -67,6 +67,29 @@ extension _PlanModalityPrepare on _PlanModalityPageState {
                   icon: const Icon(AppIcons.verified, size: 16),
                   label: const Text('一键确认草案激活验收锁'),
                 ),
+                OutlinedButton.icon(
+                  key: const ValueKey('plan-sync-morning-brief-btn'),
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          final res = await _channel.toolkitOp({'action': 'morning_boot_brief', 'applyToDag': true});
+                          if (!mounted) return;
+                          await _refresh(silent: true);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  res != null && res['ok'] == true
+                                      ? '✓ 已同步双鱼晨间简报到今日主线：${res['headline'] ?? ''}'
+                                      : '同步失败：${res?['error'] ?? '引擎未就绪'}',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.auto_fix_high, size: 16),
+                  label: const Text('同步双鱼晨间简报并排入主线', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                ),
               ],
             ),
             const SizedBox(height: 12),

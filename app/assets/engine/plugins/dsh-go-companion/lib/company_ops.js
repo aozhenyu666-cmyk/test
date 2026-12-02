@@ -42,13 +42,13 @@ export function checkCfoWipGate({ horizons = {}, dagBoard = {}, lifeRiskDesk = {
       message: `CFO 编制锁拦截：当前已有 ${longActive}/${CFO_WIP_CAPS.maxActivePrimary} 条活跃长期主航道。请先将一条【结项入万世铭】或【签字停损归档】再开新坑。`,
     }
   }
-  if (kind === 'cycle' && track === 'primary' && Math.max(medActive, dagPrimaryActive) >= CFO_WIP_CAPS.maxActiveCycles) {
+  if (kind === 'cycle' && track === 'primary' && dagPrimaryActive >= CFO_WIP_CAPS.maxActiveCycles) {
     return {
       ok: false,
       code: 'ERR_CFO_WIP_CYCLE_CAP',
-      active: Math.max(medActive, dagPrimaryActive),
+      active: dagPrimaryActive,
       cap: CFO_WIP_CAPS.maxActiveCycles,
-      message: `CFO 编制锁拦截：活跃 14 天主战役已满（${Math.max(medActive, dagPrimaryActive)}/${CFO_WIP_CAPS.maxActiveCycles}）。禁止贪多烂尾，请先结项立碑或熔断一条旧战役。`,
+      message: `CFO 编制锁拦截：活跃主线轨道已满（${dagPrimaryActive}/${CFO_WIP_CAPS.maxActiveCycles}）。请先归档一条旧轨道或勾选「强制新开」。`,
     }
   }
   if (track === 'risk_desk' && riskActive > CFO_WIP_CAPS.maxActiveRiskDesk) {

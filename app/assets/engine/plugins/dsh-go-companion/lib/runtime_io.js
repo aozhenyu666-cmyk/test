@@ -58,6 +58,8 @@ export const DEFAULTS = Object.freeze({
   wallSessionId: undefined,
   companionName: '鱼丸',
   strategistName: '鲸澜',
+  companionSessionName: '🐠 小鱼·鱼丸（陪跑与提醒）',
+  strategistSessionName: '🐋 大鱼·鲸澜（总控调度）',
   // 他给了高权限：主动找他的那一轮也能动手（设提醒、退出 App、调手机）。DSH 自己的审批照常生效。
   proactiveTools: true,
   // 念出来（B5）：默认关。关着浮层照常，只是不出声——不联网的系统 TTS 也得他自己点头。
@@ -484,6 +486,7 @@ export function mergeConfig(current, body) {
       }
     }
     for (const k of ['companionName', 'strategistName']) if (typeof body[k] === 'string' && body[k].trim()) next[k] = body[k].trim().slice(0, 20)
+    for (const k of ['companionSessionName', 'strategistSessionName']) if (typeof body[k] === 'string' && body[k].trim()) next[k] = body[k].trim().slice(0, 60)
     for (const k of ['companionCard', 'strategistCard']) if (typeof body[k] === 'string') next[k] = body[k].slice(0, 4000)
     if (typeof body.owner === 'string' && body.owner.trim()) next.owner = body.owner.trim().slice(0, 40)
     if (typeof body.self === 'string' && body.self.trim()) next.self = body.self.trim().slice(0, 40)

@@ -50,7 +50,7 @@ class PlanModalityPage extends StatefulWidget {
   State<PlanModalityPage> createState() => _PlanModalityPageState();
 }
 
-class _PlanModalityPageState extends State<PlanModalityPage> {
+class _PlanModalityPageState extends State<PlanModalityPage> with WidgetsBindingObserver {
   late final ProactiveChannel _channel = widget.channel ?? ProactiveChannel();
   late final LoopChannel _loop = widget.loopChannel ?? LoopChannel();
 
@@ -63,6 +63,7 @@ class _PlanModalityPageState extends State<PlanModalityPage> {
 
   bool _loading = true;
   bool _busy = false;
+  bool _refreshInFlight = false;
   _PlanTab _tab = _PlanTab.prepare;
   int _minutes = 45;
   String _verifyMode = 'video_extract';
@@ -148,14 +149,35 @@ class _PlanModalityPageState extends State<PlanModalityPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _dayBlocks = _defaultBlocksForEnergy(_energyLevel);
     unawaited(_refresh());
     unawaited(_loadApps());
-    _poll = Timer.periodic(const Duration(seconds: 5), (_) => unawaited(_refresh(silent: true)));
+    _startPoller();
+  }
+
+  void _startPoller() {
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) => unawaited(_refresh(silent: true)));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startPoller();
+      if (mounted) unawaited(_refresh(silent: true));
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _poll?.cancel();
+      _poll = null;
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _titleCtrl.dispose();
     _scenarioCtrl.dispose();
@@ -184,6 +206,9 @@ class _PlanModalityPageState extends State<PlanModalityPage> {
       : const [];
 
   Future<void> _refresh({bool silent = false}) async {
+    if (_refreshInFlight) return;
+    _refreshInFlight = true;
+    try {
     unawaited(_channel.todayStatus().then((t) {
       if (!mounted || t == null) return;
       setState(() => _today = t);
@@ -268,6 +293,9 @@ class _PlanModalityPageState extends State<PlanModalityPage> {
         _dayBlocks = _defaultBlocksForEnergy(_energyLevel);
       }
     });
+    } finally {
+      _refreshInFlight = false;
+    }
   }
 
   int _asInt(Object? raw, int fallback) => raw is num ? raw.round() : fallback;

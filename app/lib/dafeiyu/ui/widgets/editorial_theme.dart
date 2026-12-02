@@ -62,6 +62,18 @@ class EditorialTokens {
   static ThemeData lightTheme() => ThemeData.light(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: bg,
         canvasColor: bg,
+        textTheme: const TextTheme(
+          headlineMedium: TextStyle(color: ink, fontSize: 23, fontWeight: FontWeight.w800, height: 1.25),
+          titleLarge: TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.w800, height: 1.3),
+          titleMedium: TextStyle(color: ink, fontSize: 17.5, fontWeight: FontWeight.w700, height: 1.35),
+          titleSmall: TextStyle(color: ink, fontSize: 15.5, fontWeight: FontWeight.w700, height: 1.35),
+          bodyLarge: TextStyle(color: inkBody, fontSize: 16, height: 1.5),
+          bodyMedium: TextStyle(color: inkBody, fontSize: 15, height: 1.5),
+          bodySmall: TextStyle(color: inkMuted, fontSize: 13.5, height: 1.45),
+          labelLarge: TextStyle(color: ink, fontSize: 14.5, fontWeight: FontWeight.w700),
+          labelMedium: TextStyle(color: inkMuted, fontSize: 13, fontWeight: FontWeight.w600),
+          labelSmall: TextStyle(color: inkSubtle, fontSize: 12, fontWeight: FontWeight.w600),
+        ),
         colorScheme: const ColorScheme.light(
           primary: goldBright,
           onPrimary: Colors.white,
@@ -102,7 +114,7 @@ class EditorialTokens {
           backgroundColor: surface,
           selectedColor: Color(0x22EA580C),
           side: BorderSide(color: hairline),
-          labelStyle: TextStyle(color: inkBody, fontSize: 11.5, fontWeight: FontWeight.w600),
+          labelStyle: TextStyle(color: inkBody, fontSize: 13, fontWeight: FontWeight.w600),
         ),
         segmentedButtonTheme: SegmentedButtonThemeData(
           style: ButtonStyle(
@@ -477,14 +489,14 @@ class SectionHeaderRule extends StatelessWidget {
             index,
             style: EditorialTokens.monoStyle.copyWith(
               color: EditorialTokens.goldBright,
-              fontSize: 10.5,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
             ),
           ),
           const SizedBox(width: 6),
           Text(
             '//',
-            style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkSubtle, fontSize: 10),
+            style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkSubtle, fontSize: 11.5),
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -497,7 +509,7 @@ class SectionHeaderRule extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: EditorialTokens.ink,
-                      fontSize: 13.5,
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.2,
                     ),
@@ -539,7 +551,7 @@ class MonoTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
       decoration: BoxDecoration(
         color: bg ?? color.withValues(alpha: 0.09),
         borderRadius: BorderRadius.circular(999),
@@ -549,7 +561,7 @@ class MonoTag extends StatelessWidget {
         text,
         style: EditorialTokens.monoStyle.copyWith(
           color: color,
-          fontSize: 10,
+          fontSize: 11.5,
           fontWeight: FontWeight.w700,
         ),
       ),
