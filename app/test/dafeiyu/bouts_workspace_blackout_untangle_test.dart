@@ -72,6 +72,44 @@ void main() {
               'deviceAdminActive': true,
               'delayUnlockMinutes': 15,
             };
+          case 'dagOp':
+            return <String, Object?>{
+              'ok': true,
+              'board': {
+                'today': '2026-12-02',
+                'tasks': [
+                  {
+                    'id': 't-run',
+                    'title': '母亲社保缴费年限核查',
+                    'status': 'ready',
+                    'allowApps': ['com.tencent.mm'],
+                    'leaseMinutes': 15,
+                    'rewardMinutes': 15,
+                  },
+                ],
+                'runState': {
+                  'activeTaskId': 't-run',
+                  'allowApps': ['com.tencent.mm'],
+                  'leaseUntilMs': DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch,
+                },
+              },
+            };
+          case 'selfOsOp':
+            return <String, Object?>{
+              'ok': true,
+              'selfOs': {
+                'lifeRiskDesk': {
+                  'risks': [
+                    {
+                      'id': 'r-soc',
+                      'title': '母亲社保断缴核查',
+                      'estimatedLossYuan': 30000,
+                      'linkedFolderId': '',
+                    },
+                  ],
+                },
+              },
+            };
           case 'v6Op':
             if (call.arguments is Map && (call.arguments as Map)['action'] == 'war_room') {
               warRoomCalls += 1;
@@ -224,21 +262,25 @@ void main() {
     expect(find.byKey(const ValueKey('archive-import-btn')), findsOneWidget);
   });
 
-  testWidgets('BoutsWorkspacePage renders White-Paper OS Frame-1 entry & lazy-loads war_room', (tester) async {
+  testWidgets('BoutsWorkspacePage renders White-Paper OS Frame-1 entry, risk alert, Shushi dock & lazy-loads war_room', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildDarkTheme(),
-        home: const BoutsWorkspacePage(),
+        theme: buildLightTheme(),
+        home: const BoutsWorkspacePage(asTab: true),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 首屏 Tab 0 不请求战局沙盘（懒加载减法验证），且顶部直接呈现白色指挥台与 SELF OS 入口
+    // 首屏 Tab 0 不请求战局沙盘（懒加载减法验证），且顶部直接呈现白色指挥台、主动拆弹条与舒时推进坞
     expect(warRoomCalls, 0);
     expect(find.byKey(const ValueKey('today-new-os-entry-card')), findsOneWidget);
     expect(find.byKey(const ValueKey('today-entry-company-war-room')), findsOneWidget);
     expect(find.byKey(const ValueKey('today-entry-self-os-cabinet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('today-risk-alert-strip')), findsOneWidget);
+    expect(find.textContaining('母亲社保断缴核查'), findsOneWidget);
+    expect(find.byKey(const ValueKey('today-shushi-run-dock')), findsOneWidget);
+    expect(find.text('交货验收'), findsOneWidget);
     expect(find.text('INVINCIBLE ON'), findsOneWidget);
     expect(find.byKey(const ValueKey('today-live-core-card')), findsNothing);
 

@@ -271,6 +271,14 @@ void main() {
     expect(ch.invincibleCalls, contains('arm:15'));
     expect(find.byKey(const ValueKey('invincible-request-unlock-btn')), findsOneWidget);
 
+    // 验证 Mindful Invincible 硬锁已与近变砖底态开关互锁：禁止绕过直关变砖底态
+    await tester.tap(find.byType(Switch).first);
+    await settlePhone(tester);
+    expect(
+      ch.jitCalls.any((c) => c['action'] == 'toggle_brick' && c['enabled'] == false),
+      isFalse,
+    );
+
     await tester.tap(find.byKey(const ValueKey('invincible-request-unlock-btn')));
     await settlePhone(tester);
     await tester.enterText(find.byKey(const ValueKey('delayed-unlock-reason-field')), '需要出门办理实名制政务材料');
@@ -305,6 +313,33 @@ void main() {
     await settlePhone(tester);
     expect(find.text('PIBOT // AGENT INSPECTOR'), findsOneWidget);
     expect(find.text('PiBot 技能 & 审计'), findsOneWidget);
+    Navigator.of(tester.element(find.text('PIBOT // AGENT INSPECTOR'))).pop();
+    await settlePhone(tester);
+
+    // 验证 Gemini 拆解词一键复制、+ 单步入轨、顶栏一键做减法预设
+    await tester.ensureVisible(find.byKey(const ValueKey('warroom-copy-gemini-prompt-btn')));
+    await tester.tap(find.byKey(const ValueKey('warroom-copy-gemini-prompt-btn')));
+    await settlePhone(tester);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('warroom-quick-add-step-btn')));
+    await tester.tap(find.byKey(const ValueKey('warroom-quick-add-step-btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('quick-add-task-title-field')), '给社区社保窗口打核对电话');
+    await tester.tap(find.byKey(const ValueKey('quick-add-task-submit-btn')));
+    await tester.pumpAndSettle();
+    expect(
+      ch.dagCalls.any((c) => c['action'] == 'upsert_task' && c['title'] == '给社区社保窗口打核对电话'),
+      isTrue,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('warroom-preset-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('极简执行态'));
+    await tester.pumpAndSettle();
+    expect(
+      ch.selfOsCalls.any((c) => c['action'] == 'workspace_config' && c['preset'] == 'minimal'),
+      isTrue,
+    );
   });
 
   testWidgets('SelfOsCabinetPage exposes Policy Safety Envelope and PiBot Skill revise/rollback lifecycle actions', (tester) async {

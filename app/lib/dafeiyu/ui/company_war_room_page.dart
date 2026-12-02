@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../channels/proactive_state.dart';
 import 'horizon_dossier_page.dart';
@@ -63,6 +64,17 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     ('小红书', 'com.xingin.xhs'),
   ];
 
+  static const _geminiPlaybookPromptTemplate = '''
+请把这件事拆成可直接导入大肥鱼 NextTodo 轨道的分步剧本（严格按此格式，不要写多余说教）：
+【大肥鱼分析剧本】<任务总标题>
+Step 1 | 目标：<最小物理动作> | 需调用：<所需App 如 微信/浏览器/电话> 15m | 奖励：+15m
+揭示材料：<这一步需要的清单、话术或避坑要点>
+思考验收：<做完后必须回答的具体数字/事实>
+Step 2 | 目标：<下一步> | 需调用：<所需App> 20m | 奖励：+20m
+揭示材料：<第2步关键细节>
+思考验收：<第2步客观验收点>
+''';
+
   @override
   void initState() {
     super.initState();
@@ -111,6 +123,10 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
 
   Future<void> _toggleBrick(bool next) async {
     if (_busy) return;
+    if (!next && _invincible['invincibleEnabled'] == true && _invincible['pendingReady'] != true) {
+      _toast('Mindful Invincible 硬锁运行中：关闭近变砖底态请先在下方护盾卡走延迟解锁冷却');
+      return;
+    }
     setState(() => _busy = true);
     final res = await _channel.jitLeaseOp({
       'action': 'toggle_brick',
@@ -125,6 +141,50 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     } else {
       _toast(next ? '已启用默认近变砖底态：未申请节点或余额前仅留 5 生存通道' : '已调整底态');
     }
+  }
+
+  Future<void> _onShieldChanged() async {
+    await _refresh();
+    final brickMap = EditorialTokens.asMap(_jitStatus['brick']);
+    if (_invincible['invincibleEnabled'] == true && brickMap['invincibleBrick'] != true) {
+      await _channel.jitLeaseOp({
+        'action': 'toggle_brick',
+        'enabled': true,
+        'reason': 'Mindful 硬锁联动开启近变砖底态',
+      });
+      await _refresh();
+    }
+  }
+
+  Future<void> _copyGeminiPlaybookPrompt() async {
+    await Clipboard.setData(const ClipboardData(text: _geminiPlaybookPromptTemplate));
+    _toast('已复制【大肥鱼分析剧本】拆解指令，直接粘贴发给 Gemini 即可');
+  }
+
+  Future<void> _openQuickAddTaskDialog() async {
+    final res = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _QuickAddDagTaskDialog(
+        channel: _channel,
+        folderId: _selectedFolderId,
+        quickApps: _quickApps,
+      ),
+    );
+    if (res != null && res['ok'] == true) {
+      await _refresh();
+      _toast('已添加单步「${EditorialTokens.asMap(res['task'])['title'] ?? ''}」到依赖轨道');
+    }
+  }
+
+  Future<void> _setWorkspacePreset(String preset) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final res = await _channel.selfOsOp({'action': 'workspace_config', 'preset': preset});
+    await _refresh();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final label = preset == 'minimal' ? '极简 5 项' : (preset == 'standard' ? '常规 9 项' : '完整内阁');
+    _toast(res?['ok'] == true ? '已切为「$label」（做减法不删数据）' : '切换未成功');
   }
 
   Future<void> _setEnergyGear(String gear) async {
@@ -713,8 +773,11 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
     final importantDays = EditorialTokens.asListOfMaps(_selfOs['importantDays']);
     final brickMap = EditorialTokens.asMap(_jitStatus['brick']);
     final rewardPool = EditorialTokens.asMap(_jitStatus['rewardPool']);
+    final wc = EditorialTokens.asMap(_selfOs['workspaceConfig']);
+    final preset = '${wc['preset'] ?? 'cabinet'}';
     final brickOn = brickMap['invincibleBrick'] == true;
     final balMin = EditorialTokens.asInt(rewardPool['balanceMinutes']);
+    final mainlineVerifiedToday = rewardPool['mainlineVerifiedToday'] == true || brickMap['mainlineVerifiedToday'] == true;
     final todayYmd = '${_dagBoard['today'] ?? DateTime.now().toIso8601String().substring(0, 10)}';
 
     return Theme(
@@ -737,6 +800,24 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
             ],
           ),
           actions: [
+            PopupMenuButton<String>(
+              key: const ValueKey('warroom-preset-menu'),
+              color: EditorialTokens.surface,
+              tooltip: '一键做减法预设',
+              onSelected: (p) => unawaited(_setWorkspacePreset(p)),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'minimal', child: Text('极简执行态（5 项核心 · 做减法）')),
+                PopupMenuItem(value: 'standard', child: Text('常规推进态（9 项）')),
+                PopupMenuItem(value: 'cabinet', child: Text('完整内阁全开（全量）')),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                child: MonoTag(
+                  text: preset == 'minimal' ? '极简 5' : (preset == 'standard' ? '常规 9' : '完整内阁'),
+                  color: EditorialTokens.goldBright,
+                ),
+              ),
+            ),
             IconButton(
               tooltip: 'SELF OS 个人内阁与拆弹',
               onPressed: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel).then((_) => _refresh())),
@@ -849,6 +930,15 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                                                     ),
                                                   ],
                                                 ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  mainlineVerifiedToday ? '主线已推 · 自由池全额可用' : '主线未推 · 杂题限 10m 短租',
+                                                  style: EditorialTokens.monoStyle.copyWith(
+                                                    color: mainlineVerifiedToday ? EditorialTokens.emerald : EditorialTokens.crimson,
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
                                               ],
                                             ),
                                             const SizedBox(width: 10),
@@ -890,7 +980,7 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                             InvincibleShieldCard(
                               channel: _channel,
                               status: _invincible,
-                              onChanged: () => unawaited(_refresh()),
+                              onChanged: () => unawaited(_onShieldChanged()),
                               onMessage: _toast,
                             ),
                             const SizedBox(height: 16),
@@ -948,6 +1038,27 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
                                     label: '董事会',
                                     color: EditorialTokens.inkMuted,
                                     onTap: () => unawaited(_openBoardroomModal()),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  ActionChip(
+                                    key: const ValueKey('warroom-copy-gemini-prompt-btn'),
+                                    avatar: const Icon(Icons.copy_all_rounded, size: 14, color: EditorialTokens.goldBright),
+                                    label: const Text('复制 Gemini 拆解词', style: TextStyle(fontSize: 11)),
+                                    onPressed: _busy ? null : () => unawaited(_copyGeminiPlaybookPrompt()),
+                                  ),
+                                  ActionChip(
+                                    key: const ValueKey('warroom-quick-add-step-btn'),
+                                    avatar: const Icon(Icons.add_task_rounded, size: 14, color: EditorialTokens.sky),
+                                    label: const Text('+ 单步入轨', style: TextStyle(fontSize: 11)),
+                                    onPressed: _busy ? null : () => unawaited(_openQuickAddTaskDialog()),
                                   ),
                                 ],
                               ),
@@ -1099,6 +1210,174 @@ class _GhostActionPill extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _QuickAddDagTaskDialog extends StatefulWidget {
+  const _QuickAddDagTaskDialog({
+    required this.channel,
+    required this.folderId,
+    required this.quickApps,
+  });
+
+  final ProactiveChannel channel;
+  final String folderId;
+  final List<(String label, String pkg)> quickApps;
+
+  @override
+  State<_QuickAddDagTaskDialog> createState() => _QuickAddDagTaskDialogState();
+}
+
+class _QuickAddDagTaskDialogState extends State<_QuickAddDagTaskDialog> {
+  final _titleCtrl = TextEditingController();
+  final _appsCtrl = TextEditingController();
+  final Set<String> _pickedApps = {};
+  int _leaseMin = 20;
+  int _rewardMin = 15;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _appsCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final title = _titleCtrl.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = '请填写这一步要做的最小物理动作');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final extra = _appsCtrl.text.split(RegExp(r'[,，\s]+')).map((e) => e.trim()).where((e) => e.isNotEmpty);
+    final allow = {..._pickedApps, ...extra}.toList();
+    final res = await widget.channel.dagOp({
+      'action': 'upsert_task',
+      'title': title,
+      if (widget.folderId.isNotEmpty) 'folderId': widget.folderId,
+      'allowApps': allow,
+      'leaseMinutes': _leaseMin,
+      'rewardMinutes': _rewardMin,
+      'hillPhase': 'uphill',
+    });
+    if (!mounted) return;
+    if (res?['ok'] == true) {
+      Navigator.of(context).pop(res);
+    } else {
+      setState(() {
+        _submitting = false;
+        _error = '${res?['error'] ?? '添加失败，请重试'}';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: EditorialTokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: EditorialTokens.hairlineStrong),
+      ),
+      title: const Text(
+        '新增单步任务入轨',
+        style: TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800),
+      ),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                key: const ValueKey('quick-add-task-title-field'),
+                controller: _titleCtrl,
+                autofocus: true,
+                style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
+                decoration: const InputDecoration(
+                  labelText: '步骤标题（最小可验收动作）*',
+                  hintText: '如：核对资料分析错题 10 道',
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '点对点白名单 App（可不选，则仅留生存通道）',
+                style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 10.5),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final app in widget.quickApps.take(6))
+                    FilterChip(
+                      label: Text(app.$1, style: const TextStyle(fontSize: 11)),
+                      selected: _pickedApps.contains(app.$2),
+                      onSelected: (v) => setState(() {
+                        if (v) {
+                          _pickedApps.add(app.$2);
+                        } else {
+                          _pickedApps.remove(app.$2);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _appsCtrl,
+                style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5),
+                decoration: const InputDecoration(labelText: '额外包名（逗号分隔，可选）'),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('租约:', style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 11)),
+                  for (final m in const [15, 20, 30, 45])
+                    ChoiceChip(
+                      label: Text('${m}m', style: EditorialTokens.monoStyle.copyWith(fontSize: 11)),
+                      selected: _leaseMin == m,
+                      onSelected: (_) => setState(() {
+                        _leaseMin = m;
+                        _rewardMin = m >= 30 ? 20 : 15;
+                      }),
+                    ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: EditorialTokens.crimson, fontSize: 11.5)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('取消', style: TextStyle(color: EditorialTokens.inkMuted)),
+        ),
+        FilledButton(
+          key: const ValueKey('quick-add-task-submit-btn'),
+          style: FilledButton.styleFrom(
+            backgroundColor: EditorialTokens.primaryCta,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _submitting ? null : () => unawaited(_submit()),
+          child: const Text('入轨'),
+        ),
+      ],
     );
   }
 }

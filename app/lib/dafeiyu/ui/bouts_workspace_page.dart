@@ -34,6 +34,7 @@ import 'self_os_cabinet_page.dart';
 import 'usage_analytics_page.dart';
 import 'v6_command_page.dart';
 import 'wanshiming_page.dart';
+import 'widgets/company_charts.dart';
 import 'widgets/editorial_theme.dart';
 import 'task_card.dart';
 import 'today_cards.dart';
@@ -88,6 +89,8 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   Map<String, dynamic> _scheduler = const {};
   Map<String, dynamic> _warRoom = const {};
   Map<String, dynamic> _invincible = const {};
+  Map<String, dynamic> _dagBoard = const {};
+  Map<String, dynamic> _selfOs = const {};
   int _workspaceTab = 0;
   List<Map<String, dynamic>> _clocks = const [];
   Timer? _poller;
@@ -281,6 +284,16 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
       }
       unawaited(_channel.invincibleStatus().then((inv) {
         if (mounted && inv != null) setState(() => _invincible = inv);
+      }).catchError((_) {}));
+      unawaited(_channel.dagOp({'action': 'list'}).then((dag) {
+        if (mounted && dag != null && dag['board'] is Map) {
+          setState(() => _dagBoard = EditorialTokens.asMap(dag['board']));
+        }
+      }).catchError((_) {}));
+      unawaited(_channel.selfOsOp({'action': 'snapshot'}).then((sos) {
+        if (mounted && sos != null && sos['selfOs'] is Map) {
+          setState(() => _selfOs = EditorialTokens.asMap(sos['selfOs']));
+        }
       }).catchError((_) {}));
       if (_workspaceTab == 1) {
         unawaited(_loadWarRoomOnly());
@@ -1000,6 +1013,11 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     final pendingId = '${_invincible['pendingUnlockId'] ?? ''}';
     final remSec = EditorialTokens.asInt(_invincible['pendingRemainingSec']);
 
+    final dagTasks = EditorialTokens.asListOfMaps(_dagBoard['tasks']);
+    final readyCount = dagTasks.where((t) => '${t['status'] ?? ''}' == 'ready').length;
+    final risks = EditorialTokens.asListOfMaps(EditorialTokens.asMap(_selfOs['lifeRiskDesk'])['risks']);
+    final unresolvedRisks = risks.where((r) => '${r['linkedFolderId'] ?? ''}'.trim().isEmpty).toList();
+
     return MengToGlassCard(
       key: const ValueKey('today-new-os-entry-card'),
       highlighted: true,
@@ -1035,7 +1053,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '01 // WAR ROOM',
+                        readyCount > 0 ? '01 // READY $readyCount' : '01 // WAR ROOM',
                         style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.goldBright, fontSize: 9.5, fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 3),
@@ -1046,11 +1064,11 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
                         style: TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 2),
-                      const Text(
-                        'DAG轨道 · JIT锁 · 硬锁护盾',
+                      Text(
+                        readyCount > 0 ? '待推 $readyCount 步 · JIT · 护盾' : 'DAG轨道 · JIT锁 · 硬锁护盾',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 11),
+                        style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 11),
                       ),
                     ],
                   ),
@@ -1060,7 +1078,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
               Expanded(
                 child: MengToGlassCard(
                   key: const ValueKey('today-entry-self-os-cabinet'),
-                  leftAccentColor: EditorialTokens.sky,
+                  leftAccentColor: unresolvedRisks.isNotEmpty ? EditorialTokens.crimson : EditorialTokens.sky,
                   radius: 13,
                   padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
                   elevation: MengToElevation.sm,
@@ -1069,8 +1087,12 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '02 // CABINET',
-                        style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.sky, fontSize: 9.5, fontWeight: FontWeight.w800),
+                        unresolvedRisks.isNotEmpty ? '02 // RISK ${unresolvedRisks.length}' : '02 // CABINET',
+                        style: EditorialTokens.monoStyle.copyWith(
+                          color: unresolvedRisks.isNotEmpty ? EditorialTokens.crimson : EditorialTokens.sky,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const SizedBox(height: 3),
                       const Text(
@@ -1080,11 +1102,11 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
                         style: TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 2),
-                      const Text(
-                        '极简减法 · 拆弹 · PiBot技能',
+                      Text(
+                        unresolvedRisks.isNotEmpty ? '未拆风险 ${unresolvedRisks.length} 项 · 减法 · 技能' : '极简减法 · 拆弹 · PiBot技能',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 11),
+                        style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 11),
                       ),
                     ],
                   ),
@@ -1095,6 +1117,78 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
         ],
       ),
     );
+  }
+
+  Widget? _buildProactiveRiskAlertStrip() {
+    final risks = EditorialTokens.asListOfMaps(EditorialTokens.asMap(_selfOs['lifeRiskDesk'])['risks']);
+    final unresolved = risks.where((r) => '${r['linkedFolderId'] ?? ''}'.trim().isEmpty).toList();
+    if (unresolved.isEmpty) return null;
+    final top = unresolved.first;
+    final loss = EditorialTokens.asInt(top['estimatedLossYuan']);
+
+    return MengToGlassCard(
+      key: const ValueKey('today-risk-alert-strip'),
+      highlighted: true,
+      accent: EditorialTokens.crimson,
+      leftAccentColor: EditorialTokens.crimson,
+      radius: 14,
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      elevation: MengToElevation.sm,
+      onTap: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel, initialTab: 1).then((_) => _refresh(silent: true))),
+      child: Row(
+        children: [
+          const StatusPulseDot(color: EditorialTokens.crimson, active: true),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'DEPT 09 // 主动防拖延拆弹（${unresolved.length} 项未入轨）',
+                  style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.crimson, fontSize: 9.5, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${top['title'] ?? ''}${loss > 0 ? ' · 潜在损失 ¥$loss' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: EditorialTokens.crimson,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 30),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+            ),
+            onPressed: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel, initialTab: 1).then((_) => _refresh(silent: true))),
+            child: const Text('去拆弹', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _throwInspirationFromHome(String activeTaskId) async {
+    final text = await MengToPromptDialog.show(
+      context,
+      title: '1 秒杂念中转匣（绝不切出当下）',
+      hintText: '突然想起来的事先丢进来，收工再部署...',
+      maxLines: 3,
+      autofocus: true,
+      confirmLabel: '暂存',
+    );
+    if (text != null && text.isNotEmpty) {
+      await _channel.dagOp({'action': 'inspirations_add', 'text': text, 'sourceTaskId': activeTaskId});
+      if (!mounted) return;
+      setState(() => _banner = '已暂存进舒时杂念中转匣，继续当前一棒');
+      unawaited(_refresh(silent: true));
+    }
   }
 
   Widget _buildSchedulerCockpitCard(DshColors colors) {
@@ -1340,6 +1434,34 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     Widget inset(Widget child, {double bottom = 0}) =>
         Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, bottom), child: child);
 
+    final dagTasks = EditorialTokens.asListOfMaps(_dagBoard['tasks']);
+    final dagRunState = EditorialTokens.asMap(_dagBoard['runState']);
+    final activeDagId = '${dagRunState['activeTaskId'] ?? ''}';
+    final activeDagTask = activeDagId.isEmpty
+        ? null
+        : dagTasks.cast<Map<String, dynamic>?>().firstWhere(
+              (t) => '${t?['id'] ?? ''}' == activeDagId,
+              orElse: () => null,
+            );
+    final riskStrip = _buildProactiveRiskAlertStrip();
+    final shushiDock = activeDagTask == null
+        ? null
+        : ShushiRunDock(
+            key: const ValueKey('today-shushi-run-dock'),
+            activeTask: activeDagTask,
+            runState: dagRunState,
+            onThrowInspiration: () => unawaited(_throwInspirationFromHome('${activeDagTask['id'] ?? ''}')),
+            onStopTap: () async {
+              await _channel.dagOp({'action': 'stop_run'});
+              if (!mounted) return;
+              setState(() => _banner = '已暂停单轨推进并收回白名单回砖态');
+              unawaited(_refresh(silent: true));
+            },
+            onVerifyTap: () => unawaited(
+              CompanyWarRoomPage.open(context, channel: _channel).then((_) => _refresh(silent: true)),
+            ),
+          );
+
     final sections = <Widget>[
       if (bannerWidget != null) inset(bannerWidget),
       inset(
@@ -1368,7 +1490,8 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
       else if (_workspaceTab == 2)
         _buildGovernanceArchiveTab(colors)
       else ...[
-        inset(_buildNewOsFrameOneEntryCard(), bottom: 12),
+        inset(_buildNewOsFrameOneEntryCard(), bottom: riskStrip == null ? 12 : 8),
+        if (riskStrip != null) inset(riskStrip, bottom: 12),
         LockReadinessCard(channel: _channel),
         inset(TaskCardPanel(channel: _channel)),
         inset(_buildSchedulerCockpitCard(colors)),
@@ -1381,59 +1504,64 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
           onTap: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel)),
         ),
         _buildMainlineCard(colors),
+        if (!widget.asTab && shushiDock != null) shushiDock,
         const SizedBox(height: 16),
       ],
     ];
 
     if (widget.asTab) {
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: dshSystemOverlay(theme.brightness),
-        child: AppBackdrop(
-          child: Scaffold(
-            backgroundColor: Colors.transparent,
-            body: RefreshIndicator(
-              onRefresh: _refresh,
-              child: CustomScrollView(
-                physics: AppMotion.scrollPhysics(context),
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(20, topInset + 14, 16, 12),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Today · 今日总揽', style: theme.textTheme.headlineMedium),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '一句话开局 · 使用情况 · 主线',
-                                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                                ),
-                              ],
+      final isLight = theme.brightness == Brightness.light;
+      final tabScaffold = Scaffold(
+        backgroundColor: Colors.transparent,
+        bottomNavigationBar: shushiDock,
+        body: RefreshIndicator(
+          onRefresh: _refresh,
+          child: CustomScrollView(
+            physics: AppMotion.scrollPhysics(context),
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(20, topInset + 14, 16, 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Today · 今日总揽', style: theme.textTheme.headlineMedium),
+                            const SizedBox(height: 2),
+                            Text(
+                              '一句话开局 · 使用情况 · 主线',
+                              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
                             ),
-                          ),
-                          Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: headerActions),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
+                      Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: headerActions),
+                    ],
                   ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(0, 4, 0, 28),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: sections,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(0, 4, 0, shushiDock == null ? 28 : 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: sections,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
+      );
+
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: dshSystemOverlay(theme.brightness),
+        child: isLight
+            ? ContainerGuideFrame(child: tabScaffold)
+            : AppBackdrop(child: tabScaffold),
       );
     }
 

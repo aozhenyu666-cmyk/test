@@ -1124,24 +1124,6 @@ class ProactiveChannel {
     }
   }
 
-  /// 一键唤醒官方 Gemini Live，可选自动点进共享屏幕或摄像头。
-  Future<bool> launchGeminiLive({
-    bool requestScreenShare = false,
-    bool requestCamera = false,
-    String topic = '',
-  }) async {
-    try {
-      return await _methods.invokeMethod<bool>('launchGeminiLive', {
-            'requestScreenShare': requestScreenShare,
-            'requestCamera': requestCamera,
-            'topic': topic,
-          }) ??
-          false;
-    } on Exception {
-      return false;
-    }
-  }
-
   /// V5 统计大屏 / 90 天热力图 / 晚间 AI 可视化总报告（GET / POST /analytics）。
   Future<Map<String, dynamic>?> analyticsOp([Map<String, Object?>? body]) async {
     try {

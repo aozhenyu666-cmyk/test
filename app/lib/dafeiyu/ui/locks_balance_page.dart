@@ -667,19 +667,18 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
     final topic = '${spark['geminiTopic'] ?? spark['title'] ?? '反锁进 Gemini 共脑 15m'}'.trim();
     final brief = '${spark['geminiBrief'] ?? spark['ask'] ?? '已开启 Gemini 单开舱 15 分钟，请直接开考或推进手头核心题/交付'}'.trim();
     final voiceLine = '${spark['voiceLine'] ?? '已锁定其他应用 15 分钟，只留 Gemini 与你直接开战'}'.trim();
-    final autoClickLive = spark['autoClickLive'] is bool ? spark['autoClickLive'] == true : true;
     unawaited(_channel.tickNow().catchError((_) => false));
     final launched = await _channel.triggerGeminiAutoLive(
       topic: topic,
       brief: brief,
       voiceLine: voiceLine,
       mode: 'instant',
-      autoClickLive: autoClickLive,
+      autoClickLive: false,
     );
     await _refresh();
     if (!mounted) return;
-    final capMsg = '${capRes?['toast'] ?? (capRes?['ok'] == true ? '已启用 Gemini 单开舱（15m）' : '单开舱已请求')}';
-    final msg = launched ? '$capMsg · 已灌料拉起 Gemini Live' : '$capMsg · 已准备灌料简报';
+    final capMsg = '${capRes?['toast'] ?? (capRes?['ok'] == true ? '已启用 Gemini 文本共脑舱（15m）' : '单开舱已请求')}';
+    final msg = launched ? '$capMsg · 已准备文本共脑简报' : '$capMsg · 已准备简报';
     setState(() {
       _busy = false;
       _banner = msg;
@@ -722,10 +721,10 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
       brief: brief,
       voiceLine: voiceLine,
       mode: 'instant',
-      autoClickLive: true,
+      autoClickLive: false,
     );
     if (!mounted) return;
-    final msg = launched ? '⚡ 已拉起语音抽背并自动进 Gemini Live：$topic' : '语音抽背简报已就绪：$topic';
+    final msg = launched ? '⚡ 语音/口述抽背简报已就绪：$topic（连麦请用语锚Live）' : '语音/口述抽背简报已就绪：$topic';
     setState(() {
       _busy = false;
       _banner = msg;
@@ -846,6 +845,21 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
             overview: overview,
             activeLock: activeLock,
             verifyOverdue: verifyOverdue,
+          ),
+
+          // 板块 0.2 · Mindful Invincible + OpenLock 设备管理 + Blocker-App 延迟解锁护盾
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: InvincibleShieldCard(
+              channel: _channel,
+              status: _invincible,
+              onChanged: () => unawaited(_refresh()),
+              onMessage: (msg) {
+                if (!mounted) return;
+                setState(() => _banner = msg);
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+              },
+            ),
           ),
 
           // 板块 0.5 · 验收锁中枢（同步计划模态验收块 & 主管硬指令）
@@ -1125,21 +1139,6 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
                   ],
           ),
 
-          // 板块 4.5 · Mindful Invincible + OpenLock 设备管理 + Blocker-App 延迟解锁护盾
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: InvincibleShieldCard(
-              channel: _channel,
-              status: _invincible,
-              onChanged: () => unawaited(_refresh()),
-              onMessage: (msg) {
-                if (!mounted) return;
-                setState(() => _banner = msg);
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
-              },
-            ),
-          ),
-
           ListPageCard(
             margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             children: [
@@ -1194,14 +1193,14 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
       },
       {
         'id': 'GEMINI_LIVE_CELL',
-        'name': 'Gemini 连麦舱',
+        'name': '点对点 JIT 白名单舱（语锚Live 常驻放行）',
         'priority': 'P2',
         'active': isAct && src == 'GEMINI_LIVE_CELL',
         'isWinner': isAct && src == 'GEMINI_LIVE_CELL',
         'remainingMin': 0,
         'canToggle': false,
-        'duty': '职责：Gemini 连麦共脑白名单收拢',
-        'summary': '仅连麦时收拢为连麦白名单',
+        'duty': '职责：点对点 JIT 白名单收拢，语锚Live 常驻放行',
+        'summary': '仅激活工作舱时收拢白名单（连麦监督已独立拆分给语锚Live）',
       },
       {
         'id': 'CONTRACT_OVERDUE_STRICT',
