@@ -10,7 +10,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.BeijingClock
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.ShortVideoGuardPolicy
-import java.time.Instant
 
 /**
  * Mindful-style in-app short-content blocker.
@@ -35,7 +34,7 @@ object ShortVideoGuard {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun todayKey(): String = Instant.now().atZone(BeijingClock.ZONE).toLocalDate().toString()
+    private fun todayKey(): String = BeijingClock.dayOf(System.currentTimeMillis()).toString()
 
     fun readConfig(ctx: Context): ShortVideoGuardPolicy.Config = synchronized(lock) {
         val p = prefs(ctx)

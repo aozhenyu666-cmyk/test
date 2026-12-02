@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.BeijingClock
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.InvincibleGuardPolicy
-import java.time.Instant
 
 /**
  * Persistent store for [InvincibleGuardPolicy.State] backed by SharedPreferences and monotonic
@@ -34,10 +33,7 @@ object InvincibleGuardStore {
 
     private val lock = Any()
 
-    private fun beijingMinuteOfDay(nowMs: Long): Int {
-        val z = Instant.ofEpochMilli(nowMs).atZone(BeijingClock.ZONE)
-        return z.hour * 60 + z.minute
-    }
+    private fun beijingMinuteOfDay(nowMs: Long): Int = BeijingClock.minuteOfDay(nowMs)
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
