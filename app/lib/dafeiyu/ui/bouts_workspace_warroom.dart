@@ -667,8 +667,8 @@ extension _BoutsWorkspaceWarRoom on _BoutsWorkspacePageState {
 
   Widget _buildGovernanceArchiveTab(
     DshColors colors,
-    TimeLedgerView timeLedger,
-    DailyVerdictView verdict,
+    TimeLedgerView? timeLedger,
+    DailyVerdictView? verdict,
   ) {
     final theme = Theme.of(context);
     Widget inset(Widget child, {double bottom = 12}) =>

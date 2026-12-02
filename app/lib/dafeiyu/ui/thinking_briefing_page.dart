@@ -155,12 +155,14 @@ class _ThinkingBriefingPageState extends State<ThinkingBriefingPage> {
                 ),
                 const SizedBox(height: 12),
                 for (final k in const ['rest_30m', 'half_day_4h', 'day_holiday'])
-                  RadioListTile<String>(
+                  ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    value: k,
-                    groupValue: pickedKind,
-                    onChanged: (v) => setLocal(() => pickedKind = v ?? 'rest_30m'),
+                    onTap: () => setLocal(() => pickedKind = k),
+                    leading: Icon(
+                      pickedKind == k ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: pickedKind == k ? EditorialTokens.goldBright : EditorialTokens.inkSubtle,
+                    ),
                     title: Text(
                       '${EditorialTokens.asMap(quotas[k])['label'] ?? k}（${EditorialTokens.asMap(quotas[k])['limitLabel'] ?? ''}）',
                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),

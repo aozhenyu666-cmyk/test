@@ -110,7 +110,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     'com.tencent.mobileqq': 'QQ',
   };
   bool _allowDirty = false;
-  bool _strictMode = true;
+  final bool _strictMode = true;
   _HorizonTab _horizonTab = _HorizonTab.today;
   final _horizonCtrl = TextEditingController();
 
@@ -576,12 +576,14 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
                 const Text('仍由调度器握总控权：写清至少 6 字真实原因即可合法减压，到点自动恢复硬锁。'),
                 const SizedBox(height: 10),
                 for (final k in const ['rest_30m', 'half_day_4h', 'day_holiday'])
-                  RadioListTile<String>(
+                  ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    value: k,
-                    groupValue: pickedKind,
-                    onChanged: (v) => setLocal(() => pickedKind = v ?? 'rest_30m'),
+                    onTap: () => setLocal(() => pickedKind = k),
+                    leading: Icon(
+                      pickedKind == k ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: pickedKind == k ? EditorialTokens.goldBright : EditorialTokens.inkSubtle,
+                    ),
                     title: Text('${EditorialTokens.asMap(quotas[k])['label'] ?? k}'),
                     subtitle: Text(
                       '${EditorialTokens.asMap(quotas[k])['limitLabel'] ?? ''} · 剩 ${EditorialTokens.asInt(EditorialTokens.asMap(quotas[k])['remaining'], 1)} 次',
