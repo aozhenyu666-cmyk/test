@@ -75,12 +75,14 @@ class LiveKeeperService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         FishLiveStore.init(this)
         ensureChannel()
         startForegroundCompat(buildNotification())
         LiveSignalEngine.ensureWatchers(this)
         LiveSignalEngine.setOnSignalChanged { main.post { step() } }
         registerScreenReceiver()
+        KeepAliveWatchdog.schedule(this)
         lastTickWallMs = System.currentTimeMillis()
         main.post(ticker)
     }
@@ -99,7 +101,16 @@ class LiveKeeperService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val cfg = FishLiveStore.config(this)
+        if (cfg.keeperEnabled && cfg.autoStartWatchdogEnabled) {
+            KeepAliveWatchdog.scheduleImmediateRestart(this, delayMs = 1_200L)
+        }
+    }
+
     override fun onDestroy() {
+        isRunning = false
         main.removeCallbacks(ticker)
         LiveSignalEngine.setOnSignalChanged(null)
         CueCapsuleOverlay.dismiss()
@@ -108,6 +119,10 @@ class LiveKeeperService : Service() {
         FishLiveStore.persistLedgerNow(this)
         runCatching { screenReceiver?.let(::unregisterReceiver) }
         screenReceiver = null
+        val cfg = FishLiveStore.config(this)
+        if (cfg.keeperEnabled && cfg.autoStartWatchdogEnabled) {
+            KeepAliveWatchdog.scheduleImmediateRestart(this, delayMs = 1_800L)
+        }
         super.onDestroy()
     }
 
@@ -442,6 +457,8 @@ class LiveKeeperService : Service() {
             "com.android.server.telecom",
         )
 
+        @Volatile var isRunning: Boolean = false
+            private set
         @Volatile private var tts: TextToSpeech? = null
         @Volatile private var audioFocusReq: AudioFocusRequest? = null
 

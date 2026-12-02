@@ -11,8 +11,12 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.GeminiNodeMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.HarvestedBlock
+import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveTamperPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.ReplyHarvester
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.SafeForegroundPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
+import io.github.ccch1mneyyy.dsh_app.fish.live.service.KeepAliveWatchdog
+import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveKeeperService
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveSignalEngine
 
 class LiveA11yService : AccessibilityService() {
@@ -20,6 +24,12 @@ class LiveA11yService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        val app = applicationContext ?: this
+        FishLiveStore.init(app)
+        if (FishLiveStore.config(app).keeperEnabled) {
+            LiveKeeperService.ensureRunning(app)
+            KeepAliveWatchdog.schedule(app)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -38,18 +48,36 @@ class LiveA11yService : AccessibilityService() {
                 }
             }
         }
-        if (GeminiNodeMatcher.isGeminiPackage(latestFrontPackage)) {
+        val nowWall = System.currentTimeMillis()
+        if (!LiveKeeperService.isRunning && nowWall - lastKeeperReviveWallMs >= 60_000L) {
+            lastKeeperReviveWallMs = nowWall
+            val app = applicationContext ?: this
+            FishLiveStore.init(app)
+            if (FishLiveStore.config(app).keeperEnabled) {
+                LiveKeeperService.ensureRunning(app)
+                KeepAliveWatchdog.schedule(app)
+            }
+        }
+        val frontPkg = latestFrontPackage
+        if (GeminiNodeMatcher.isGeminiPackage(frontPkg) || LiveTamperPolicy.isSettingsPackage(frontPkg)) {
             val root = runCatching { rootInActiveWindow }.getOrNull()
             if (root != null) {
                 try {
                     val sb = StringBuilder()
                     collectText(root, sb, 0, 120)
                     val txt = sb.toString().trim()
-                    if (txt.isNotEmpty()) {
-                        latestGeminiScreenText = txt
-                        ReplyHarvester.extract(txt)?.let { latestHarvestedBlock = it }
+                    if (GeminiNodeMatcher.isGeminiPackage(frontPkg)) {
+                        if (txt.isNotEmpty()) {
+                            latestGeminiScreenText = txt
+                            ReplyHarvester.extract(txt)?.let { latestHarvestedBlock = it }
+                        } else {
+                            latestGeminiScreenText = null
+                        }
                     } else {
                         latestGeminiScreenText = null
+                        if (txt.isNotEmpty()) {
+                            LiveTamperGuard.onWindowEvaluated(this, frontPkg, txt)
+                        }
                     }
                 } finally {
                     @Suppress("DEPRECATION")
@@ -122,6 +150,7 @@ class LiveA11yService : AccessibilityService() {
         @Volatile var latestGeminiScreenText: String? = null
             private set
         @Volatile var latestHarvestedBlock: HarvestedBlock? = null
+        @Volatile private var lastKeeperReviveWallMs: Long = 0L
 
         fun isConnected(context: Context? = null): Boolean {
             if (instance != null) return true

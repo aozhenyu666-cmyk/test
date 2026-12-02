@@ -6,6 +6,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.GeminiNodeMatcher
+import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -15,6 +16,7 @@ class LiveNotifListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         connected.set(true)
+        reviveKeeperIfNeeded()
         rescan()
     }
 
@@ -24,7 +26,20 @@ class LiveNotifListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        reviveKeeperIfNeeded()
         rescan()
+    }
+
+    private fun reviveKeeperIfNeeded() {
+        val now = System.currentTimeMillis()
+        if (LiveKeeperService.isRunning || now - lastReviveWallMs < 60_000L) return
+        lastReviveWallMs = now
+        val app = applicationContext ?: this
+        FishLiveStore.init(app)
+        if (FishLiveStore.config(app).keeperEnabled) {
+            LiveKeeperService.ensureRunning(app)
+            KeepAliveWatchdog.schedule(app)
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -79,6 +94,7 @@ class LiveNotifListenerService : NotificationListenerService() {
         private val connected = AtomicBoolean(false)
         @Volatile var state = NotifLiveState()
             private set
+        @Volatile private var lastReviveWallMs: Long = 0L
 
         private val CAST_PACKAGES = GeminiNodeMatcher.GEMINI_PACKAGES + setOf(
             "android",

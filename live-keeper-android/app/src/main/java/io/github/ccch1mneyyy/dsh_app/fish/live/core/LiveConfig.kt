@@ -73,6 +73,8 @@ data class LiveConfig(
     val silenceKeepalivePhrase: String = DEFAULT_SILENCE_KEEPALIVE_PHRASE,
     val keepScreenAwakeInLive: Boolean = true,
     val autoReconnectOnSilenceDrop: Boolean = true,
+    val antiTamperEnabled: Boolean = true,
+    val autoStartWatchdogEnabled: Boolean = true,
     val safeWhitelistPackages: List<String> = emptyList(),
 ) {
     fun normalized(): LiveConfig = copy(
@@ -143,6 +145,8 @@ data class LiveConfig(
         "silenceKeepalivePhrase" to silenceKeepalivePhrase,
         "keepScreenAwakeInLive" to keepScreenAwakeInLive,
         "autoReconnectOnSilenceDrop" to autoReconnectOnSilenceDrop,
+        "antiTamperEnabled" to antiTamperEnabled,
+        "autoStartWatchdogEnabled" to autoStartWatchdogEnabled,
         "safeWhitelistPackages" to safeWhitelistPackages,
     )
 
@@ -198,6 +202,8 @@ data class LiveConfig(
             silenceKeepalivePhrase = (m["silenceKeepalivePhrase"] as? String) ?: DEFAULT_SILENCE_KEEPALIVE_PHRASE,
             keepScreenAwakeInLive = m["keepScreenAwakeInLive"] != false,
             autoReconnectOnSilenceDrop = m["autoReconnectOnSilenceDrop"] != false,
+            antiTamperEnabled = m["antiTamperEnabled"] != false,
+            autoStartWatchdogEnabled = m["autoStartWatchdogEnabled"] != false,
             safeWhitelistPackages = (m["safeWhitelistPackages"] as? List<*>)
                 ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
                 ?: emptyList(),

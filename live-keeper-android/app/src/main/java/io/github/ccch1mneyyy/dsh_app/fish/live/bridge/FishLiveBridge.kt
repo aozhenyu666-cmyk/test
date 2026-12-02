@@ -9,6 +9,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.live.core.EngineHealPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.FishLiveProtocol
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.KeeperState
 import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
+import io.github.ccch1mneyyy.dsh_app.fish.live.service.KeepAliveWatchdog
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveKeeperService
 
 /**
@@ -21,11 +22,18 @@ class FishLiveReceiver : BroadcastReceiver() {
         FishLiveStore.init(app)
         when (action) {
             Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_LOCKED_BOOT_COMPLETED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON",
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_USER_PRESENT,
+            Intent.ACTION_POWER_CONNECTED,
+            Intent.ACTION_TIME_CHANGED,
+            KeepAliveWatchdog.ACTION_KEEPALIVE_WATCHDOG,
             -> {
                 if (FishLiveStore.config(app).keeperEnabled) {
                     LiveKeeperService.ensureRunning(app)
+                    KeepAliveWatchdog.schedule(app)
                 }
                 if (action == Intent.ACTION_USER_PRESENT) {
                     val now = System.currentTimeMillis()

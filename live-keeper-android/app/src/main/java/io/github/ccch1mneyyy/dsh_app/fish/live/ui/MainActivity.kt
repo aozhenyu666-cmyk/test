@@ -28,6 +28,9 @@ import android.widget.Toast
 import io.github.ccch1mneyyy.dsh_app.fish.live.a11y.GeminiLauncher
 import io.github.ccch1mneyyy.dsh_app.fish.live.a11y.LiveA11yService
 import io.github.ccch1mneyyy.dsh_app.fish.live.bridge.DafeiyuEngineHealer
+import io.github.ccch1mneyyy.dsh_app.fish.live.service.KeepAliveWatchdog
+import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveDeviceAdminReceiver
+import io.github.ccch1mneyyy.dsh_app.fish.live.service.OemAutoStartHelper
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.BriefBuilder
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.BriefTemplate
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.EmergencyPassOutcome
@@ -425,6 +428,13 @@ class MainActivity : Activity() {
             runCatching {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
             }
+        })
+        permCard.addView(permRow("设备管理器（防卸载 + 强停篡改自动锁屏）", LiveDeviceAdminReceiver.isAdminActive(this)) {
+            runCatching { startActivity(LiveDeviceAdminReceiver.requestActivationIntent(this)) }
+        })
+        permCard.addView(permRow("${OemAutoStartHelper.manufacturerLabel()} 自启动与持久看门狗（点此加白名单）", LiveKeeperService.isRunning) {
+            KeepAliveWatchdog.schedule(this)
+            OemAutoStartHelper.openAutoStartSettings(this)
         })
         contentContainer.addView(permCard)
     }
@@ -924,6 +934,23 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         cfgCard.addView(swRow3)
+
+        val swRow4 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        swRow4.addView(
+            toggleChip("防强停设置页自卫", cfg.antiTamperEnabled) { FishLiveStore.updateConfig(this) { it.copy(antiTamperEnabled = !it.antiTamperEnabled) } },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        swRow4.addView(
+            toggleChip("自启动与双端看门狗", cfg.autoStartWatchdogEnabled) {
+                val updated = FishLiveStore.updateConfig(this) { it.copy(autoStartWatchdogEnabled = !it.autoStartWatchdogEnabled) }
+                if (updated.autoStartWatchdogEnabled) KeepAliveWatchdog.schedule(this) else KeepAliveWatchdog.cancel(this)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        cfgCard.addView(swRow4)
 
         cfgCard.addView(LiveTheme.makePrimaryButton(this, "保存作息与参数").apply {
             setOnClickListener {
