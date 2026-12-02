@@ -22,7 +22,7 @@ function listed(source, id) {
   return new Set([...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]))
 }
 
-for (const id of ['dsh-go-companion', 'dsh-go-memory', 'dsh-go-relationship']) {
+for (const id of ['dsh-go-companion', 'dsh-go-memory']) {
   test(id + '：lib/ 下的每个文件都在部署清单里', () => {
     const source = readFileSync(guest, 'utf8')
     const files = listed(source, id)

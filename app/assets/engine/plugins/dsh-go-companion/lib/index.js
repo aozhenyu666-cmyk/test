@@ -1793,24 +1793,26 @@ export function apply(ctx) {
       horizons = readState(stateFile('horizons.json'), null)
     } catch {}
     const mirrored = mirrorWorkStoreToLegacy(saved, { horizons })
-    if (touchPlan) {
-      const dayStart = startOfDay(now, tz)
-      const prevPlan = planOf(readState(stateFile('plan.json'), null), dayStart)
-      const nextPlan = {
-        ...prevPlan,
-        v: 1,
-        day: dayStart,
-        at: now,
-        items: mirrored.planItems,
+    if (config?.legacyPlanMirror === true) {
+      if (touchPlan) {
+        const dayStart = startOfDay(now, tz)
+        const prevPlan = planOf(readState(stateFile('plan.json'), null), dayStart)
+        const nextPlan = {
+          ...prevPlan,
+          v: 1,
+          day: dayStart,
+          at: now,
+          items: mirrored.planItems,
+        }
+        writeJson(stateFile('plan.json'), nextPlan)
       }
-      writeJson(stateFile('plan.json'), nextPlan)
+      try {
+        const curDaily = readState(stateFile('daily.json'), null)
+        if (curDaily && Number(curDaily.day) === startOfDay(now, tz)) {
+          writeJson(stateFile('daily.json'), { ...curDaily, tasks: mirrored.dailyTasks })
+        }
+      } catch {}
     }
-    try {
-      const curDaily = readState(stateFile('daily.json'), null)
-      if (curDaily && Number(curDaily.day) === startOfDay(now, tz)) {
-        writeJson(stateFile('daily.json'), { ...curDaily, tasks: mirrored.dailyTasks })
-      }
-    } catch {}
     return { store: saved, mirrored }
   }
 

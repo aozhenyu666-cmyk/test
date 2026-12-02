@@ -127,6 +127,42 @@
           "placement": [
             "session.tab"
           ]
+        },
+        {
+          "id": "wall",
+          "title": {
+            "zh": "墙 · 审计",
+            "en": "Wall"
+          },
+          "icon": "shield",
+          "placement": [
+            "session.tab",
+            "features"
+          ]
+        },
+        {
+          "id": "settings",
+          "title": {
+            "zh": "作息与规则",
+            "en": "Settings"
+          },
+          "icon": "settings",
+          "placement": [
+            "session.tab",
+            "features"
+          ]
+        },
+        {
+          "id": "journal",
+          "title": {
+            "zh": "日记 · 信息收集",
+            "en": "Journal"
+          },
+          "icon": "book",
+          "placement": [
+            "session.tab",
+            "features"
+          ]
         }
       ]
     }

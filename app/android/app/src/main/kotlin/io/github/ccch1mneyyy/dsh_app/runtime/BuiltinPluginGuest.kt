@@ -42,41 +42,9 @@ object BuiltinPluginGuest {
      * recurse into asset subdirectories by itself), and rebuild the APK.
      */
     val PLUGINS = listOf(
-        Plugin(
-            id = "dsh-go-relationship",
-            entry = "lib/index.js",
-            files = listOf(
-                "package.json",
-                "cordis.patch.yml",
-                "lib/index.js",
-                "lib/hostdeps.mjs",
-                "lib/core/config.js",
-                "lib/core/db.js",
-                "lib/core/engine.js",
-                "lib/core/intervention.js",
-                "lib/core/memory-writer.js",
-                "lib/core/text.js",
-                "lib/core/threads.js",
-                "lib/core/time.js",
-            ),
-        ),
-        // Phone is the only proactive scheduler (dsh-go-companion). The old dsh-speak-up
-        // timer is deliberately not deployed: two schedulers would race for the same voice.
-        // Emotion state for phone conversations; host half only.
-        Plugin(
-            id = "dsh-feiyu-mood",
-            entry = "lib/index.js",
-            files = listOf(
-                "package.json",
-                "cordis.patch.yml",
-                "LICENSE",
-                "lib/index.js",
-                "lib/selfupdate.mjs",
-            ),
-        ),
-        // dsh-fish-strict (strict check-ins) and dsh-speak-up (dice-driven openers) are retired
-        // (P0, 2026-11-08): dsh-go-companion does both now, and running them next to it meant two
-        // voices / two state machines. Their sources stay under assets for reference only.
+        // dsh-fish-strict, dsh-speak-up, dsh-go-relationship, and dsh-feiyu-mood are retired from
+        // live cordis mounts (SSoT consolidation: dsh-go-companion owns emotion & relationship state;
+        // their asset sources remain on disk as cold reference only).
         // Phone-local memory authority: SQLite (JSON fallback) under DSH_HOME.
         // Also contributes the native memory panel and a composer action.
         Plugin(

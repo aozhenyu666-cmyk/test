@@ -33,12 +33,12 @@ class BuiltinPluginGuestTest {
 
     @Test fun overlayInsertsEveryBundledPluginByAbsolutePath() {
         val yaml = BuiltinPluginGuest.PATCH_YAML
-        assertTrue(yaml.contains("- id: dsh-go-relationship\n"))
-        assertTrue(yaml.contains("      name: /opt/dsh-app/plugins/dsh-go-relationship/lib/index.js\n"))
+        assertTrue(!yaml.contains("- id: dsh-go-relationship\n"))
+        assertTrue(!yaml.contains("/opt/dsh-app/plugins/dsh-go-relationship/"))
         // Two schedulers racing for the same voice: the old speak-up timer is not deployed.
         assertTrue(!yaml.contains("- id: dsh-speak-up\n"))
-        assertTrue(yaml.contains("- id: dsh-feiyu-mood\n"))
-        assertTrue(yaml.contains("      name: /opt/dsh-app/plugins/dsh-feiyu-mood/lib/index.js\n"))
+        assertTrue(!yaml.contains("- id: dsh-feiyu-mood\n"))
+        assertTrue(!yaml.contains("/opt/dsh-app/plugins/dsh-feiyu-mood/"))
         assertTrue(!yaml.contains("- id: dsh-fish-strict\n"))
         assertTrue(!yaml.contains("/opt/dsh-app/plugins/dsh-fish-strict/"))
         assertTrue(yaml.contains("- id: dsh-go-memory\n"))
@@ -47,9 +47,8 @@ class BuiltinPluginGuestTest {
         assertTrue(yaml.contains("      name: /opt/dsh-app/plugins/dsh-go-companion/lib/index.js\n"))
         // package.json is what makes the copied .js files ESM on the guest.
         assertTrue(BuiltinPluginGuest.PLUGINS.all { it.files.contains("package.json") })
-        // Four: relationship, feiyu-mood, memory, companion. dsh-fish-strict and dsh-speak-up are
-        // retired (see PLUGINS comments) and the asserts above pin that they stay out.
-        assertEquals(4, BuiltinPluginGuest.PLUGINS.size)
+        // Two live plugins: memory, companion. Retired plugins stay unmounted (cold reference only).
+        assertEquals(2, BuiltinPluginGuest.PLUGINS.size)
     }
 
     /**
