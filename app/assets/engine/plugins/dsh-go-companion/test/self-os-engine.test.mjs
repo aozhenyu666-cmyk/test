@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   addAchievement,
   applyWorkspaceConfig,
+  BIWEEKLY_RADAR_ITEMS,
   buildRiskDefusalPlaybookText,
   checkinHabit,
   defaultSelfOsState,
@@ -65,6 +66,13 @@ test('habits record rule version history and lifeRiskDesk builds 3-step Mother S
   assert.equal(parsed.ok, true)
   assert.equal(parsed.tasks.length, 3)
   assert.equal(parsed.edges.length, 2)
+
+  const medPlaybook = buildRiskDefusalPlaybookText('爷爷住院转院指征与一手信息核查', 80000)
+  const medParsed = parseGeminiPlaybook(medPlaybook, { track: 'risk_desk' })
+  assert.equal(medParsed.ok, true)
+  assert.equal(medParsed.tasks.length, 3)
+  assert.equal(medParsed.edges.length, 2)
+  assert.ok(BIWEEKLY_RADAR_ITEMS.some((it) => it.id === 'radar-family-medical'))
 
   // PrepChecklist CRUD
   const createdCl = upsertPrepChecklist(scanned.state, { title: '考场核验包', addItemLabel: '准考证+身份证' }, 6000)

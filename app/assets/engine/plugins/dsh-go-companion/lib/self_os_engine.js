@@ -55,6 +55,7 @@ export const DEFAULT_DEPARTMENT_ALIASES = Object.freeze({
 
 export const BIWEEKLY_RADAR_ITEMS = Object.freeze([
   { id: 'radar-social-security', title: '父母社保/医保/年度体检核查', defaultLossYuan: 30000, category: 'social_security' },
+  { id: 'radar-family-medical', title: '家人住院/重大诊疗一手信息与转院指征核查', defaultLossYuan: 80000, category: 'medical_crisis' },
   { id: 'radar-docs', title: '毕业证/报到证/户口/党团档案去向核实', defaultLossYuan: 20000, category: 'archive' },
   { id: 'radar-lease', title: '租房水电合同/押金续租节点排查', defaultLossYuan: 5000, category: 'contract' },
   { id: 'radar-exam', title: '省考/选调/招聘公告报名与资格材料核验', defaultLossYuan: 50000, category: 'exam' },
@@ -437,6 +438,20 @@ export function buildRiskDefusalPlaybookText(riskTitle = '母亲社保核查', e
       'Step 3 | 目标：照稿拨打 12333 电话核实经办窗口与材料 | 需调用：电话 10m | 奖励：+25m | 坡位：下坡 | 前置：Step 2',
       '揭示材料：照念 3 句脚本：①「您好，帮我查下某地居民/灵活就业人员社保差X年到龄的处理口径」②「线下/线上办需要带什么证件原件」③「截止窗口期到几号」。',
       '思考验收：提交通话结论与下一步经办日期',
+    ].join('\n')
+  }
+  if (/住院|医疗|转院|确诊|手术|危重|就医/.test(riskTitle)) {
+    return [
+      `【大肥鱼分析剧本】${riskTitle}（潜在延误风险 ¥${estimatedLossYuan}）`,
+      'Step 1 | 目标：越过家属二传，直接向主管医生取回 3 项一手硬指标 | 需调用：电话,微信 15m | 奖励：+20m | 坡位：上坡',
+      '揭示材料：禁止只问老人“严不严重”。直接找主管医生或值班医生问清 3 句话：①「目前核心诊断与关键检验危急值是什么？」②「本地医院能否处理，是否建议转上级医院？」③「最佳转院/干预时间窗还有几小时/几天？」拍照留存病历首页与检验单。',
+      '思考验收：提交主管医生原话结论 + 检验单/病历照片 + 是否需转院（是/否）',
+      'Step 2 | 目标：60 分钟内核验目标医院床位/急诊绿色通道与转诊要件 | 需调用：电话,Gemini,浏览器 20m | 奖励：+25m | 坡位：上坡 | 前置：Step 1',
+      '揭示材料：若医生建议或家属判断存疑，立刻拨打目标三甲医院急诊/对应专科分诊台，同时核清两件事：接收条件（需带哪些影像/片子/出院小结）及医保转诊备案手续。',
+      '思考验收：写出目标医院答复（可接诊时间 / 需准备材料清单）',
+      'Step 3 | 目标：书面锁定家属决策与转运/签字时间点 | 需调用：微信,电话 10m | 奖励：+25m | 坡位：下坡 | 前置：Step 2',
+      '揭示材料：把医生原话+上级医院答复整理成 4 行结论发家庭群，明确“今天几点签字/几点联系120转运”，防止老人怕麻烦反复拖延。',
+      '思考验收：提交家庭群决策截图或签字转院落定时间',
     ].join('\n')
   }
   return [

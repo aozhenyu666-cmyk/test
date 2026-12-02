@@ -98,6 +98,7 @@ object DafeiyuA11yHooks {
                         Thread({ runCatching { A11yKeeper.check(service.applicationContext) } }, "dsh-a11y-heal").start()
                     }
                     tryHealEngine(service)
+                    runCatching { io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.FishLiveRelay.pingKeepAlive(service) }
                 }
                 handler.postDelayed(this, HEALTH_TICK_MS)
             }

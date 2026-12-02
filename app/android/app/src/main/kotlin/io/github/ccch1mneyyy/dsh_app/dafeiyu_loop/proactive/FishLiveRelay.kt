@@ -14,6 +14,7 @@ import android.os.Build
 object FishLiveRelay {
     const val FISH_LIVE_PKG = "io.github.ccch1mneyyy.dsh_app.fish.live"
     const val ACTION_FEED_TARGET = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_FEED_TARGET"
+    const val ACTION_KEEPALIVE_WATCHDOG = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_KEEPALIVE_WATCHDOG"
     const val ACTION_LIVE_STATS_BROADCAST = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_LIVE_STATS_BROADCAST"
 
     data class RemoteLiveStats(
@@ -26,6 +27,7 @@ object FishLiveRelay {
 
     @Volatile var latestStats: RemoteLiveStats = RemoteLiveStats()
         internal set
+    @Volatile private var lastKeepAlivePingMs: Long = 0L
 
     fun isStandaloneInstalled(context: Context?): Boolean {
         val ctx = context ?: return false
@@ -59,6 +61,24 @@ object FishLiveRelay {
                 putExtra("source", "dafeiyu")
             }
             context.applicationContext.sendBroadcast(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 双向互保：大肥鱼在后台巡检存活时每 3 分钟轻拍一次语锚Live，确保其前台保活与看门狗不掉线。
+     */
+    fun pingKeepAlive(context: Context?, minIntervalMs: Long = 180_000L): Boolean {
+        val ctx = context ?: return false
+        if (!isStandaloneInstalled(ctx)) return false
+        val now = System.currentTimeMillis()
+        if (now - lastKeepAlivePingMs < minIntervalMs) return false
+        lastKeepAlivePingMs = now
+        return runCatching {
+            val intent = Intent(ACTION_KEEPALIVE_WATCHDOG).apply {
+                setPackage(FISH_LIVE_PKG)
+            }
+            ctx.applicationContext.sendBroadcast(intent)
             true
         }.getOrDefault(false)
     }
