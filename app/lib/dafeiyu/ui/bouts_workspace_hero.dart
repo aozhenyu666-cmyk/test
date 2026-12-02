@@ -238,6 +238,41 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
             '小鱼：${compBound ? '已绑独立会话' : '待点右侧新建专属对话'} · 大鱼：${stratBound ? '已绑独立会话' : '待新建专属对话'}',
             style: const TextStyle(fontSize: 13.5, color: EditorialTokens.inkMuted),
           ),
+          Builder(builder: (_) {
+            final vh = _vaultHealth.isNotEmpty ? _vaultHealth : EditorialTokens.asMap(_today['vaultHealth']);
+            if (vh.isEmpty) return const SizedBox.shrink();
+            final mountedOk = vh['mounted'] == true;
+            final pendingOutbox = EditorialTokens.asInt(vh['pendingOutbox'], 0);
+            return Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => unawaited(JournalCapturePage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                child: Row(
+                  children: [
+                    MonoTag(
+                      text: mountedOk ? 'OBSIDIAN L1 READY' : 'OBSIDIAN 未挂载',
+                      color: mountedOk ? EditorialTokens.emerald : EditorialTokens.crimson,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        mountedOk
+                            ? '主库直连 · 待同步 Outbox $pendingOutbox'
+                            : '点击检查 /sdcard/Documents/obsidian/test/大肥鱼/',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: mountedOk ? EditorialTokens.inkMuted : EditorialTokens.crimson,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
@@ -552,6 +587,17 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          gridTile(
+            key: const ValueKey('today-entry-journal-capture'),
+            tag: _ebbinghausDue > 0 ? '05 // DUE $_ebbinghausDue' : '05 // JOURNAL',
+            title: '日记 · 信息收集与艾宾浩斯复习',
+            subtitle: _ebbinghausDue > 0
+                ? '到期口头复习 $_ebbinghausDue 项 · 3 秒体征 · 离线直写 Obsidian'
+                : 'Mnemo 曲线复习 · SELF_OS 零表单收集 · 事后补录挣时',
+            accent: EditorialTokens.emerald,
+            onTap: () => unawaited(JournalCapturePage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
           ),
         ],
       ),

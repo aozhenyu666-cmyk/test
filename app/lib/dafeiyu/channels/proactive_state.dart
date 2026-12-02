@@ -1294,6 +1294,98 @@ class ProactiveChannel {
     }
   }
 
+  /// Mnemo 艾宾浩斯遗忘曲线复习与薄弱项追踪（`GET / POST /ebbinghaus`）。
+  Future<Map<String, dynamic>?> ebbinghausOp([Map<String, Object?>? body]) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('ebbinghausOp', body);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// SELF_OS 零表单信息收集、3 秒体征打点与事后补录（`GET / POST /capture`）。
+  Future<Map<String, dynamic>?> captureOp([Map<String, Object?>? body]) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('captureOp', body);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 🐋 大鱼专属定向限时通行证（`POST /targeted-pass`）。
+  Future<Map<String, dynamic>?> targetedPassOp([Map<String, Object?>? body]) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('targetedPassOp', body);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 原生离线捕获 Outbox（DSH Node 离线/崩溃时直接落盘 JSONL + 追加 Obsidian L1）。
+  Future<Map<String, dynamic>?> enqueueOfflineCapture({
+    required String kind,
+    required String text,
+    List<String> tags = const [],
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('enqueueOfflineCapture', {
+        'kind': kind,
+        'text': text,
+        'tags': tags,
+      });
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 检测固定路径 `/sdcard/Documents/obsidian/test/大肥鱼/` 挂载健康度与待同步 Outbox 条数。
+  Future<Map<String, dynamic>?> vaultHealth() async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('vaultHealth');
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// 将离线 Outbox 中缓存的捕获幂等冲刷回 DSH 引擎。
+  Future<Map<String, dynamic>?> flushOfflineOutbox() async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('flushOfflineOutbox');
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
   /// 拉起统一白纸大字主动介入浮窗（双鱼汇报 + 下一步必推 + 防敷衍回复 + 语锚Live + 受控放假）。
   Future<bool> showUnifiedBrief(Map<String, Object?> spec) async {
     try {

@@ -26,6 +26,7 @@ import 'companion_hub_page.dart';
 import 'company_war_room_page.dart';
 import 'gemini_bridge_page.dart';
 import 'horizon_dossier_page.dart';
+import 'journal_capture_page.dart';
 import 'locks_balance_page.dart';
 import 'plan_hub_page.dart';
 import 'plan_modality_page.dart';
@@ -94,6 +95,8 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   Map<String, dynamic> _dagBoard = const {};
   Map<String, dynamic> _selfOs = const {};
   Map<String, dynamic> _toolkit = const {};
+  Map<String, dynamic> _vaultHealth = const {};
+  int _ebbinghausDue = 0;
   ProactiveAgentSessions? _fishSessions;
   int _workspaceTab = 0;
   List<Map<String, dynamic>> _clocks = const [];
@@ -258,6 +261,16 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
       unawaited(_channel.toolkitOp().then((tk) {
         if (mounted && tk != null && tk['ok'] == true) {
           setState(() => _toolkit = tk);
+        }
+      }).catchError((_) {}));
+      unawaited(_channel.vaultHealth().then((vh) {
+        if (mounted && vh != null) {
+          setState(() => _vaultHealth = vh);
+        }
+      }).catchError((_) {}));
+      unawaited(_channel.ebbinghausOp({'action': 'list'}).then((eb) {
+        if (mounted && eb != null && eb['ok'] == true) {
+          setState(() => _ebbinghausDue = EditorialTokens.asInt(eb['dueNowCount'], 0));
         }
       }).catchError((_) {}));
       unawaited(_channel.agentSessions().then((sess) {

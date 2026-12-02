@@ -1,6 +1,24 @@
 part of 'bouts_workspace_page.dart';
 
 extension _BoutsWorkspaceMainline on _BoutsWorkspacePageState {
+  int _downstreamUnlockCount(String taskId, Map<String, dynamic> item) {
+    final explicit = EditorialTokens.asInt(item['unlockCount'] ?? item['unlocksCount'], 0);
+    if (explicit > 0) return explicit;
+    if (taskId.isEmpty) return 0;
+    final edges = EditorialTokens.asListOfMaps(_dagBoard['edges']);
+    var count = 0;
+    for (final e in edges) {
+      if ('${e['from'] ?? e['source'] ?? ''}' == taskId) count++;
+    }
+    if (count > 0) return count;
+    final tasks = EditorialTokens.asListOfMaps(_dagBoard['tasks']);
+    for (final t in tasks) {
+      final deps = t['deps'] ?? t['predecessors'];
+      if (deps is List && deps.any((d) => '$d' == taskId)) count++;
+    }
+    return count;
+  }
+
   List<Widget> _buildTodayTaskRows(DshColors colors) {
     final tasks = _todayTasks;
     final totalCount = (_today['allQueueCount'] as num?)?.toInt() ?? _fullQueue.length;
@@ -18,10 +36,13 @@ extension _BoutsWorkspaceMainline on _BoutsWorkspacePageState {
             final id = '${item['id'] ?? ''}';
             final title = '${item['title'] ?? item['protocolId'] ?? '待推进'}';
             final budget = item['budget'] ?? item['minutes'] ?? 45;
+            final unlockCount = _downstreamUnlockCount(id, item);
             return ListPageRow(
               icon: AppIcons.queued,
               title: title,
-              subtitle: '$budget 分钟 · ${item['protocolId'] ?? 'execute'}',
+              subtitle: unlockCount > 0
+                  ? '$budget 分钟 · ${item['protocolId'] ?? 'execute'} · 完成后解锁 $unlockCount 项'
+                  : '$budget 分钟 · ${item['protocolId'] ?? 'execute'}',
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

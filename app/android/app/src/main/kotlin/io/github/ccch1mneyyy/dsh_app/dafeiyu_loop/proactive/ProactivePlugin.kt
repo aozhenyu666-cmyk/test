@@ -547,6 +547,38 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                     ProactiveRuntime.fetchPluginRoute(result, "POST", "/toolkit", body)
                 }
             }
+            "ebbinghausOp" -> {
+                val args = (call.arguments as? Map<*, *>)?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
+                    ?.toMap()
+                if (args.isNullOrEmpty()) {
+                    ProactiveRuntime.fetchPluginRoute(result, "GET", "/ebbinghaus?timeZone=${BeijingClock.ZONE.id}", null)
+                } else {
+                    val body = LinkedHashMap<String, Any?>()
+                    body["timeZone"] = BeijingClock.ZONE.id
+                    args.forEach { (k, v) -> if (k != "timeZone") body[k] = v }
+                    ProactiveRuntime.fetchPluginRoute(result, "POST", "/ebbinghaus", body)
+                }
+            }
+            "captureOp" -> {
+                val args = (call.arguments as? Map<*, *>)?.entries
+                    ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
+                    ?.toMap()
+                if (args.isNullOrEmpty()) {
+                    ProactiveRuntime.fetchPluginRoute(result, "GET", "/capture?timeZone=${BeijingClock.ZONE.id}", null)
+                } else {
+                    val body = LinkedHashMap<String, Any?>()
+                    body["timeZone"] = BeijingClock.ZONE.id
+                    args.forEach { (k, v) -> if (k != "timeZone") body[k] = v }
+                    ProactiveRuntime.fetchPluginRoute(result, "POST", "/capture", body)
+                }
+            }
+            "targetedPassOp" -> {
+                val body = LinkedHashMap<String, Any?>()
+                body["timeZone"] = BeijingClock.ZONE.id
+                (call.arguments as? Map<*, *>)?.forEach { (k, v) -> if (k is String && k != "timeZone") body[k] = v }
+                ProactiveRuntime.fetchPluginRoute(result, "POST", "/targeted-pass", body)
+            }
             "jitLeaseOp" -> {
                 val args = (call.arguments as? Map<*, *>)?.entries
                     ?.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }
