@@ -58,6 +58,15 @@ test('backward compatibility: existing contract, presets, scripts, and 1m grace 
   assert.equal(passed.passed, true)
   assert.equal(passed.contract.strictEscalated, false)
 
+  const emptyAiRejected = evaluateCheckpointSubmission(esc.contract, {
+    checkpointId: 'cp1',
+    summary: '好吧过了',
+    aiConfirmed: true,
+    now: due + 71_000,
+  })
+  assert.equal(emptyAiRejected.ok, false)
+  assert.equal(emptyAiRejected.passed, false)
+
   const probe = inspectScenarioApps({
     scenario: '用 B站 看网课并做笔记',
     declaredApps: [{ app: 'tv.danmaku.bili', label: 'B站', role: 'work' }],

@@ -55,6 +55,7 @@ import { lintBatch, lintCard } from './card_lint.js'
 import { evaluateDualPoolUnlock, validateStepSubmission } from './unified_arbiter.js'
 import { readLedger } from './ledger.js'
 import { dayString } from './daily.js'
+import { generateAcceptanceCode, verifyAcceptanceCode } from './acceptance_hmac.js'
 import {
   BUILTIN_CHECKLIST_TEMPLATES,
   TOOLKIT_CAPABILITIES,
@@ -1194,6 +1195,17 @@ export function createCompanyRoutes({
     pcPatinaRoute,
     toolkitRoute,
     targetedPassRoute: (body = {}) => toolkitRoute({ ...(body || {}), action: 'targeted_pass' }),
+    acceptanceVerifyRoute: (body = {}) => {
+      const b = body && typeof body === 'object' ? body : {}
+      const now = Number(b.now) || Date.now()
+      const taskId = clip(b.taskId || 'strict-lock', 80)
+      if (b.generate === true && process.env.NODE_ENV === 'test') {
+        return { v: 1, ok: true, code: generateAcceptanceCode(taskId, now) }
+      }
+      const ok = verifyAcceptanceCode(b.code, taskId, now)
+      if (ok) record?.({ state: 'acceptance-hmac-unlock', at: now, taskId })
+      return { v: 1, ok, unlocked: ok, taskId, error: ok ? undefined : '离线 HMAC 校验码无效或已过期' }
+    },
     peekPendingBrief,
     activeTargetedPassView: (now = Date.now()) => {
       const a = loadToolkit(now).targetedPasses?.active

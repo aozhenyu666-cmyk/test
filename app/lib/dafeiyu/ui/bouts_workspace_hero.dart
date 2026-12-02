@@ -194,7 +194,7 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
 
   /// 板块 1：顶部双鱼 + 引擎状态 + 思考汇报台 + 定向限时通行证状态条
   Widget _buildDualFishControlBar(DshColors colors) {
-    final tp = EditorialTokens.asMap(_todayData['targetedPass']);
+    final tp = EditorialTokens.asMap(_today['targetedPass']);
     final tpActive = tp['active'] == true;
     final remMin = tpActive
         ? (((EditorialTokens.asInt(tp['untilAt'], 0) - DateTime.now().millisecondsSinceEpoch) + 59999) ~/ 60000).clamp(1, 30)

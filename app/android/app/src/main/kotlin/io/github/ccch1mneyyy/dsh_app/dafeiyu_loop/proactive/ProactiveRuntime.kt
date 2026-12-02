@@ -1137,7 +1137,10 @@ object ProactiveRuntime {
                 return false
             }
             SessionArbiterPolicy.Action.ARBITER_OPEN -> {
-                if (pkg in sessionAllow || pkg == app.packageName) forcedApp = null
+                if (pkg in sessionAllow || pkg == app.packageName) {
+                    forcedApp = null
+                    PersistentAlarmStore.markEnteredActiveTask(app)
+                }
                 if (force?.app == pkg) force = null
                 return false
             }

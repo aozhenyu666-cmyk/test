@@ -214,7 +214,7 @@ export function inspectScenarioApps({ scenario = '', declaredApps = [], phoneUsa
   const videoApps = allApps.filter((x) => /(bili|youtube|xuetang|icourse|study|mooc|browser)/i.test(`${x.app} ${x.label}`))
 
   const needsVideo = /(视频|网课|b站|bilibili|课程|讲座|公开课)/i.test(s)
-  const needsNotes = /(笔记|提炼|体系|总结|写作|简历|复习|做题|刷题|考公)/i.test(s) || true
+  const needsNotes = /(笔记|提炼|体系|总结|写作|简历|复习|做题|刷题|考公)/i.test(s)
 
   const suggested = new Set(Array.isArray(requestedAllow) ? requestedAllow.filter(Boolean) : [])
   for (const n of notesApps.slice(0, 2)) suggested.add(n.app)
@@ -297,7 +297,10 @@ export function evaluateContractTick(rawContract, now = Date.now()) {
  * 评估“看视频提炼 / 交付物”是否满足高强度因果链门槛。
  * 若用户仅贴了一句空话或敷衍水字数，生成追问探针要求继续对线；若具备明确机制/结论链，放行或进入 AI 深挖确认。
  */
-export function evaluateCheckpointSubmission(rawContract, { checkpointId, summary = '', aiConfirmed = false, now = Date.now() } = {}) {
+export function evaluateCheckpointSubmission(
+  rawContract,
+  { checkpointId, summary = '', aiConfirmed = false, objectiveBankPassed = 0, objectiveFocusMinutes = 0, now = Date.now() } = {},
+) {
   const c = cleanPlanContract(rawContract)
   if (!c) return { ok: false, error: '当前没有激活的计划契约' }
   const cps = c.checkpoints.map((cp) => ({ ...cp }))
@@ -305,7 +308,21 @@ export function evaluateCheckpointSubmission(rawContract, { checkpointId, summar
   if (!target) return { ok: false, error: '所有验收点已全部通过', contract: c }
 
   const cleanSum = String(summary || '').trim()
-  if (cleanSum.length < 20 && !aiConfirmed) {
+  const hasObjectiveEvidence = Number(objectiveBankPassed) >= 1 || Number(objectiveFocusMinutes) >= 10
+  if (cleanSum.length < 15 && !hasObjectiveEvidence) {
+    return {
+      ok: false,
+      passed: false,
+      needsInteractive: true,
+      error: '拒绝空手放行：即使模型口头确认，仍须至少 15 字实质提炼或客观题库/时长达标记录',
+      probes: [
+        '这段视频/材料真正解决的痛点或底层机制是什么？',
+        '如果明天考场/面试官反问一个反例，你怎么用刚才学到的点回应？',
+      ],
+      contract: c,
+    }
+  }
+  if (cleanSum.length < 20 && !aiConfirmed && !hasObjectiveEvidence) {
     return {
       ok: false,
       passed: false,

@@ -627,7 +627,9 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   Future<void> _runToolkitAction(String id) async {
     switch (id) {
       case 'controlled_holiday_valve':
-        await _openHolidaySheetFromToday();
+        if (mounted) {
+          setState(() => _banner = '快捷临时放假已下线：请向「🐋 大鱼·鲸澜」申请单 App 定向限时通行证');
+        }
       case 'life_risk_defuser':
       case 'habit_streak_shield':
         await SelfOsCabinetPage.open(context, channel: _channel, initialTab: id == 'life_risk_defuser' ? 1 : 0);

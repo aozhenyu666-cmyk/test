@@ -31,6 +31,10 @@ object WakeAlarm {
         scheduleSlot(context, SLOT_URGENT, ACTION_URGENT, urgentAtWall, mode, useAlarmClock = true)
     }
 
+    fun scheduleUrgentHardware(context: Context, atWall: Long) {
+        scheduleSlot(context, SLOT_URGENT, ACTION_URGENT, atWall, WakeMode.EXACT, useAlarmClock = true)
+    }
+
     private fun scheduleSlot(
         context: Context,
         slot: Int,
@@ -96,8 +100,18 @@ class ProactiveWakeReceiver : BroadcastReceiver() {
         try {
             ProactiveRuntime.ensure(context)
             when (action) {
-                Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
+                Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
                     ProactiveRuntime.onSystemClockJump(action.substringAfterLast('.'))
+                    PersistentAlarmStore.restoreNextAlarm(context)
+                }
+                Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                    PersistentAlarmStore.restoreNextAlarm(context)
+                    ProactiveRuntime.tick(action.substringAfterLast('.'))
+                }
+                WakeAlarm.ACTION_URGENT -> {
+                    PersistentAlarmStore.onUrgentFired(context)
+                    ProactiveRuntime.tick(action.substringAfterLast('.'))
+                }
                 else -> ProactiveRuntime.tick(action.substringAfterLast('.'))
             }
         } catch (t: Throwable) {
