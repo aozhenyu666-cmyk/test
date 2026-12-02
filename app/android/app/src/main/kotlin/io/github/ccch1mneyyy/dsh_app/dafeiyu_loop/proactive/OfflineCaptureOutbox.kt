@@ -59,7 +59,7 @@ object OfflineCaptureOutbox {
             runCatching {
                 outboxFile(context).appendText(line + "\n", Charsets.UTF_8)
             }
-            val zdt = Instant.ofEpochMilli(atMs).atZone(BeijingClock.ZONE)
+            val zdt = Instant.ofEpochMilli(atMs).atZone(java.time.ZoneId.of(BeijingClock.ZONE.id))
             val day = DATE_FMT.format(zdt)
             val hhmm = TIME_FMT.format(zdt)
             val vaultRoot = File(OfflineOutboxPolicy.PINNED_OBSIDIAN_ROOT)

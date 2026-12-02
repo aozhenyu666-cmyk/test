@@ -253,7 +253,7 @@ object ArbiterShadow {
             }
         }.getOrDefault(emptyMap())
         val prefs = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val today = LocalDate.now(BeijingClock.ZONE).toString()
+        val today = LocalDate.now(java.time.ZoneId.of(BeijingClock.ZONE.id)).toString()
         val storedDay = prefs.getString(KEY_PASS_DAY, "").orEmpty()
         val usedToday = if (storedDay == today) prefs.getInt(KEY_PASS_USED, 0) else 0
         val planned = AppAliasMapper.planTargetedPass(

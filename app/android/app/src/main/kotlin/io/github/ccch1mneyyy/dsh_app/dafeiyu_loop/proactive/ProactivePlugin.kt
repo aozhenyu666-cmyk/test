@@ -784,13 +784,37 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                 } else {
                     val sentIds = pending.mapNotNull { it["clientId"] as? String }.toSet()
                     ProactiveRuntime.fetchPluginRoute(
-                        { status, _, decoded ->
-                            val m = decoded as? Map<*, *>
-                            if (status in 200..299 && m?.get("ok") == true) {
-                                val remaining = OfflineCaptureOutbox.ackFlushed(context, sentIds)
-                                result.success(linkedMapOf("ok" to true, "flushed" to sentIds.size, "remaining" to remaining))
-                            } else {
-                                result.success(linkedMapOf("ok" to false, "flushed" to 0, "remaining" to pending.size, "error" to ((m?.get("error") as? String) ?: "engine_offline")))
+                        object : MethodChannel.Result {
+                            override fun success(res: Any?) {
+                                val m = res as? Map<*, *>
+                                if (m?.get("ok") == true) {
+                                    val remaining = OfflineCaptureOutbox.ackFlushed(context, sentIds)
+                                    result.success(linkedMapOf("ok" to true, "flushed" to sentIds.size, "remaining" to remaining))
+                                } else {
+                                    result.success(
+                                        linkedMapOf(
+                                            "ok" to false,
+                                            "flushed" to 0,
+                                            "remaining" to pending.size,
+                                            "error" to ((m?.get("error") as? String) ?: "engine_offline"),
+                                        ),
+                                    )
+                                }
+                            }
+
+                            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                                result.success(
+                                    linkedMapOf(
+                                        "ok" to false,
+                                        "flushed" to 0,
+                                        "remaining" to pending.size,
+                                        "error" to (errorMessage ?: errorCode),
+                                    ),
+                                )
+                            }
+
+                            override fun notImplemented() {
+                                result.success(linkedMapOf("ok" to false, "flushed" to 0, "remaining" to pending.size, "error" to "not_implemented"))
                             }
                         },
                         "POST",
