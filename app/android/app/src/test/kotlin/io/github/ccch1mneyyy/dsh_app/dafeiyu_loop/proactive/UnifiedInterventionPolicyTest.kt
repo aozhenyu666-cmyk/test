@@ -74,7 +74,7 @@ class UnifiedInterventionPolicyTest {
         )
         assertTrue(low.contains("--max-old-space-size=512"))
         assertTrue(low.contains("--max-semi-space-size=16"))
-        assertTrue(low.contains("--optimize-for-size"))
+        assertFalse(low.contains("--optimize-for-size"))
 
         val high = PerformancePolicy.mobileStabilityNodeOptions(
             "--dns-result-order=ipv4first --max-old-space-size=2048 --max-semi-space-size=16",
@@ -82,5 +82,15 @@ class UnifiedInterventionPolicyTest {
         )
         assertTrue(high.contains("--max-old-space-size=768"))
         assertEquals(1, Regex("--max-semi-space-size=16").findAll(high).count())
+        assertFalse(high.contains("--optimize-for-size"))
+
+        val sanitized = PerformancePolicy.mobileStabilityNodeOptions(
+            "--dns-result-order=ipv4first --optimize-for-size --max-old-space-size=1024",
+            totalMemoryBytes = 12L * 1024L * 1024L * 1024L,
+        )
+        assertEquals(
+            "--dns-result-order=ipv4first --max-old-space-size=768 --max-semi-space-size=16",
+            sanitized,
+        )
     }
 }

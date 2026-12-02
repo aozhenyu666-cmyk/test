@@ -34,15 +34,16 @@ object PerformancePolicy {
 
     internal fun mobileStabilityNodeOptions(baseOpts: String, totalMemoryBytes: Long?): String {
         val capMib = if (totalMemoryBytes != null && totalMemoryBytes in 1 until PerformanceRules.LOW_MEMORY_BYTES) 512 else 768
-        val replaced = Regex("--max-old-space-size=\\d+").replace(baseOpts) { mr ->
+        val sanitized = Regex("(?:^|\\s)--optimize-for-size(?=\\s|$)").replace(baseOpts, " ")
+        val replaced = Regex("--max-old-space-size=\\d+").replace(sanitized) { mr ->
             val parsed = mr.value.substringAfter('=').toIntOrNull() ?: capMib
             "--max-old-space-size=${minOf(parsed, capMib)}"
         }
+        val normalized = replaced.trim().replace(Regex("\\s{2,}"), " ")
         val extra = buildList {
-            if (!replaced.contains("--max-semi-space-size")) add("--max-semi-space-size=16")
-            if (!replaced.contains("--optimize-for-size")) add("--optimize-for-size")
+            if (!normalized.contains("--max-semi-space-size")) add("--max-semi-space-size=16")
         }
-        return (listOf(replaced.trim()) + extra).filter { it.isNotEmpty() }.joinToString(" ")
+        return (listOf(normalized) + extra).filter { it.isNotEmpty() }.joinToString(" ")
     }
 
     private fun hot(context: Context): Boolean = ThermalRuntime.lightweight ?: if (Build.VERSION.SDK_INT < 29) false else runCatching {
