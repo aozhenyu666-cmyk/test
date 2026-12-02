@@ -302,6 +302,7 @@ object BuiltinPluginGuest {
                 "lib/v6_engine.js",
                 // 2026-12-02 综合终局体系（NextTodo DAG / SELF OS 内阁 / 公司制调度 / 策略安全护栏 / 制卡质检 / 路由桥）
                 "lib/acceptance_hmac.js",
+                "lib/bank_seed.js",
                 "lib/card_lint.js",
                 "lib/company_ops.js",
                 "lib/company_routes.js",

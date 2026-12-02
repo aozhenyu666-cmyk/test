@@ -36,6 +36,7 @@ import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.core.InterceptRules
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.focus.FocusRuntime
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ArbiterShadow
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.OfflineSeedBank
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ProactiveOverlay
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ProactiveRuntime
 import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
@@ -306,6 +307,9 @@ class InterceptPageActivity : Activity() {
     private var currentQuestionId: String? = null
     private var currentQuestionKind: String = "mcq"
     private var quizBusy = false
+    private var offlineSeedMode = false
+    private var offlineSeedSolved = 0
+    private val offlineSeedSeenIds = LinkedHashSet<String>()
     private var pendingQuizAdvance: Runnable? = null
     private var liveAutoReturnSecLeft = 3
     private var liveAutoReturnPaused = false
@@ -1108,20 +1112,15 @@ class InterceptPageActivity : Activity() {
             main.post {
                 if (isFinishing || isDestroyed) return@post
                 if (res == null || res["ok"] != true) {
-                    quizBusy = false
-                    currentQuestionId = null
-                    val emptyMsg = "还没有导入解锁题库。请点击上方「打开 DSH Go 工作台 / 题库」，导入考公/专业 JSON 或纯文本题库即可刷题挣余额。"
-                    quizProgressView?.text = "暂无题库或引擎未连接"
-                    quizPreviewProgressView?.text = "暂无题库或引擎未连接"
-                    quizStemView?.text = emptyMsg
-                    quizPreviewStemView?.text = emptyMsg
-                    quizStartBtn?.visibility = View.GONE
-                    quizFeedbackView?.visibility = View.GONE
-                    quizSpendShortcutBtn?.visibility = View.GONE
-                    quizOptionsBox?.removeAllViews()
+                    offlineSeedMode = true
+                    if (offlineSeedSeenIds.size >= OfflineSeedBank.QUESTIONS.size) {
+                        offlineSeedSeenIds.clear()
+                    }
+                    renderQuizPayload(OfflineSeedBank.toQuizPayload(offlineSeedSolved, offlineSeedSeenIds))
                     box.visibility = View.VISIBLE
                     return@post
                 }
+                offlineSeedMode = false
                 renderQuizPayload(res)
             }
         }
@@ -1385,6 +1384,54 @@ class InterceptPageActivity : Activity() {
             visibility = View.VISIBLE
             text = "正在判题…"
             setTextColor(palette.muted)
+        }
+        if (offlineSeedMode && qid.startsWith(OfflineSeedBank.BANK_ID)) {
+            val grade = OfflineSeedBank.grade(qid, answer)
+            offlineSeedSeenIds.add(qid)
+            if (grade.correct) offlineSeedSolved += 1
+            val unlocked = offlineSeedSolved >= OfflineSeedBank.REQUIRED_CORRECT
+            if (unlocked) {
+                offlineSeedSolved = 0
+                offlineSeedSeenIds.clear()
+                val unlockMin = OfflineSeedBank.UNLOCK_MINUTES
+                ProactiveRuntime.applyTempRelease(
+                    System.currentTimeMillis() + unlockMin * 60_000L,
+                    "离线种子题库达标放行",
+                )
+                android.widget.Toast.makeText(
+                    this,
+                    "✓ 离线救急题库达标，临时放行 $unlockMin 分钟！",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+                reported = true
+                eventId?.let { InterceptRuntime.onDismissed(it, "offline_quiz_unlock") }
+                val pkg = packageName
+                if (!isFinishing) finish()
+                if (pkg != null) InterceptRuntime.openTarget(this, pkg)
+                return
+            }
+            if (offlineSeedSeenIds.size >= OfflineSeedBank.QUESTIONS.size) {
+                offlineSeedSeenIds.clear()
+            }
+            val nextPayload = OfflineSeedBank.toQuizPayload(offlineSeedSolved, offlineSeedSeenIds)
+            quizFeedbackView?.apply {
+                visibility = View.VISIBLE
+                setTextColor(if (grade.correct) Color.parseColor("#1D8F63") else Color.parseColor("#C94A4A"))
+                text = if (grade.correct) {
+                    "✓ 回答正确！${grade.analysis}"
+                } else {
+                    "✗ 正确答案：${grade.expectedAnswer}。${grade.analysis}"
+                }
+            }
+            val r = Runnable {
+                pendingQuizAdvance = null
+                if (!isFinishing && !isDestroyed && currentQuestionId == qid) {
+                    renderQuizPayload(nextPayload)
+                }
+            }
+            pendingQuizAdvance = r
+            main.postDelayed(r, if (grade.correct) 450L else 1_300L)
+            return
         }
         ProactiveRuntime.submitBankQuizAnswer(qid, answer) { res ->
             if (isFinishing || isDestroyed) return@submitBankQuizAnswer

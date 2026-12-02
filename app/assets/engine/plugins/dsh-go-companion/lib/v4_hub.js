@@ -1108,16 +1108,21 @@ export function createV4Hub(deps) {
     if (action === 'list_banks') {
       const banks = summarizeCatalog(catalog, st)
       const enabledBanks = catalog.banks.filter((b) => b.enabled !== false)
-      const bankTotal = countEnabledQuestions(catalog)
+      const userBankTotal = countEnabledQuestions(catalog)
+      const usingSeedBank = userBankTotal === 0
+      const bankTotal = usingSeedBank ? 18 : userBankTotal
       const bankName = enabledBanks.length === 1
         ? enabledBanks[0].name
-        : (enabledBanks.length > 1 ? `${enabledBanks[0].name} 等 ${enabledBanks.length} 套` : '未导入')
+        : (enabledBanks.length > 1 ? `${enabledBanks[0].name} 等 ${enabledBanks.length} 套` : '内置行测急救种子库（18题）')
       return {
         v: 1,
         ok: true,
         banks,
         bankName,
         bankTotal,
+        userBankTotal,
+        usingSeedBank,
+        seedFallbackCount: 18,
         wrongCount: (st.wrongBookIds?.length ? st.wrongBookIds : st.wrongIds).length,
         config: st.config,
         stats: st.stats,
@@ -1339,8 +1344,10 @@ export function createV4Hub(deps) {
         stats: st.stats,
         stats7d: build7dQuizStats(preview.state || st, now, tz(), catalog),
         wrongCount: (st.wrongBookIds?.length ? st.wrongBookIds : st.wrongIds).length,
-        bankName: preview.bankName || '未导入',
+        bankName: preview.bankName || '内置行测急救种子库（18题）',
         bankTotal: preview.bankTotal,
+        usingSeedBank: Boolean(preview.usingSeedBank),
+        seedFallbackCount: 18,
         banks: summarizeCatalog(catalog, st),
         solved: preview.solved,
         required: preview.required,
@@ -1523,6 +1530,21 @@ export function createV4Hub(deps) {
         wrongIds: opts.replaceAll === true ? [] : st.wrongIds,
       })
       record({ state: 'bank-imported', at: now, name: activeBank.name, total: totalEnabled, added: parsed.questions.length, skipped: parsed.skipped.length, format: parsed.format })
+      const sampleQ = activeBank.questions?.[0] || null
+      const sampleOpts = Array.isArray(sampleQ?.选项) ? sampleQ.选项 : (Array.isArray(sampleQ?.options) ? sampleQ.options : [])
+      const sampleStem = String(sampleQ?.题干 || sampleQ?.stem || '').trim()
+      const sampleAns = String(sampleQ?.答案 || sampleQ?.answer || '').trim()
+      const sampleExp = Array.isArray(sampleQ?.解析) ? sampleQ.解析.join('；').trim() : String(sampleQ?.解析 || sampleQ?.analysis || '').trim()
+      const selfCheck = sampleQ
+        ? {
+            ok: Boolean(sampleStem && sampleAns && (normalizeQuestionKind(sampleQ.kind, sampleOpts, sampleQ.题型, sampleAns) !== 'mcq' || sampleOpts.length >= 2)),
+            sampleId: String(sampleQ.id || ''),
+            stemPreview: sampleStem.slice(0, 60),
+            optionsCount: sampleOpts.length,
+            hasAnswer: Boolean(sampleAns),
+            hasAnalysis: Boolean(sampleExp && !sampleExp.startsWith('本题参考答案为')),
+          }
+        : { ok: false, sampleId: '', stemPreview: '', optionsCount: 0, hasAnswer: false, hasAnalysis: false }
       return {
         v: 1,
         ok: true,
@@ -1534,6 +1556,7 @@ export function createV4Hub(deps) {
         format: parsed.format,
         skipped: parsed.skipped.slice(0, 30),
         skippedCount: parsed.skipped.length,
+        selfCheck,
         warnings: parsed.skipped.length ? ['有 ' + parsed.skipped.length + ' 道没进：' + parsed.skipped.slice(0, 5).map((x) => '第 ' + x.n + ' 题' + x.why).join('、')] : [],
       }
     }

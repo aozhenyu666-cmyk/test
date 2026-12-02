@@ -12,8 +12,21 @@ import {
   resolveQuestionKind,
 } from './bank.js'
 import { normalizeImages } from './bank_import.js'
+import { SEED_BANK_NAME, buildSeedPool } from './bank_seed.js'
 import { cleanFsrs, createFsrsCard, previewIntervals, ratingOf, reviewFsrsCard } from './fsrs.js'
 import { DEFAULT_TZ, startOfDay, ymd, zoneOr } from './tz.js'
+
+function resolveEffectivePool(rawOrCatalog, { bankId = '', includeDisabled = false } = {}) {
+  const extracted = extractQuestionPool(rawOrCatalog, { bankId, includeDisabled })
+  if (!String(bankId || '').trim() && extracted.pool.length === 0) {
+    return {
+      pool: buildSeedPool(),
+      defaultBankName: SEED_BANK_NAME,
+      usingSeedBank: true,
+    }
+  }
+  return { ...extracted, usingSeedBank: false }
+}
 
 export const DEFAULT_QUIZ_REQUIRED = 10
 export const DEFAULT_UNLOCK_MINUTES = 5
@@ -400,11 +413,12 @@ function pickFromStaleSlice(items, questionStats, rng) {
 
 export function pickNextQuizQuestion(rawOrCatalog, stateRaw, { rng = Math.random, now = Date.now() } = {}) {
   const state = cleanBankUnlockState(stateRaw)
-  const { pool, defaultBankName } = extractQuestionPool(rawOrCatalog)
+  const { pool, defaultBankName, usingSeedBank } = resolveEffectivePool(rawOrCatalog)
   if (!pool.length) {
     return {
       ok: true,
       bankTotal: 0,
+      usingSeedBank: false,
       bankName: defaultBankName,
       solved: state.session.solved,
       required: state.config.requiredCount,
@@ -466,6 +480,7 @@ export function pickNextQuizQuestion(rawOrCatalog, stateRaw, { rng = Math.random
   return {
     ok: true,
     bankTotal: pool.length,
+    usingSeedBank,
     bankName: chosen.bankName || defaultBankName,
     solved: state.session.solved,
     required: state.config.requiredCount,
@@ -542,7 +557,7 @@ function evaluateQuestionAnswer(target, answer, rating) {
 
 export function judgeQuizAnswer(rawOrCatalog, stateRaw, { questionId, answer, now = Date.now(), tz = DEFAULT_TZ, rng = Math.random } = {}) {
   const state = cleanBankUnlockState(stateRaw)
-  const { pool } = extractQuestionPool(rawOrCatalog)
+  const { pool } = resolveEffectivePool(rawOrCatalog)
   const submittedId = String(questionId ?? '').trim()
   if ((state.session.currentId && submittedId !== state.session.currentId) || (!state.session.currentId && state.session.currentCard)) {
     return {
@@ -728,7 +743,7 @@ export function buildPracticeSession(
   const cleanScope = VALID_SCOPES.has(String(scope || '').trim()) ? String(scope || '').trim() : 'all'
   const cap = Math.max(1, Math.min(200, Math.round(Number(limit) || 20)))
 
-  const { pool, defaultBankName } = extractQuestionPool(rawOrCatalog, {
+  const { pool, defaultBankName } = resolveEffectivePool(rawOrCatalog, {
     bankId: cleanBankId,
     includeDisabled: Boolean(cleanBankId),
   })
@@ -797,7 +812,7 @@ export function recordPracticeAnswer(
   const qid = String(questionId ?? '').trim()
   if (!qid) return { ok: false, error: '缺题目 ID', state }
 
-  const { pool } = extractQuestionPool(rawOrCatalog, { includeDisabled: true })
+  const { pool } = resolveEffectivePool(rawOrCatalog, { includeDisabled: true })
   const targetEntry = pool.find((x) => x.qid === qid)
   if (!targetEntry) {
     return { ok: false, error: '题库里找不到这道题', state }
