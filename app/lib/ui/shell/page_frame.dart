@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../dafeiyu/ui/widgets/editorial_theme.dart' show ContainerGuideFrame;
 import '../../l10n/l10n.dart';
 import '../common/ui_trace.dart';
 import '../common/side_insets.dart';
@@ -36,6 +37,7 @@ class AppPage extends StatefulWidget {
     this.showLargeTitle = true,
     this.padBottom = true,
     this.solidBar = true,
+    this.paperBackdrop = false,
   });
 
   final String title;
@@ -62,6 +64,9 @@ class AppPage extends StatefulWidget {
   /// the bar title. False uses the shared [TopFade] instead.
   final bool solidBar;
 
+  /// MengTo warm white-paper technical grid backdrop (`#F7F6F2`) in light mode.
+  final bool paperBackdrop;
+
   /// The widest the page's column gets: the chat's reading width.
   static const contentWidth = AppSpace.readingWidth;
 
@@ -78,12 +83,14 @@ class AppPage extends StatefulWidget {
     required List<Widget> children,
     List<Widget> actions = const [],
     bool solidBar = true,
+    bool paperBackdrop = false,
   }) => AppPage(
     key: key,
     title: title,
     subtitle: subtitle,
     actions: actions,
     solidBar: solidBar,
+    paperBackdrop: paperBackdrop,
     slivers: [SliverList.list(children: children)],
   );
 
@@ -174,11 +181,9 @@ class _AppPageState extends State<AppPage> {
         ),
       );
     }
-    final page = AnnotatedRegion<SystemUiOverlayStyle>(
-      value: dshSystemOverlay(theme.brightness),
-      child: AppBackdrop(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
+    final usePaper = widget.paperBackdrop && theme.brightness == Brightness.light;
+    final scaffold = Scaffold(
+      backgroundColor: Colors.transparent,
           body: Stack(
             children: [
               CustomScrollView(
@@ -273,8 +278,10 @@ class _AppPageState extends State<AppPage> {
               ),
             ],
           ),
-        ),
-      ),
+        );
+    final page = AnnotatedRegion<SystemUiOverlayStyle>(
+      value: dshSystemOverlay(theme.brightness),
+      child: usePaper ? ContainerGuideFrame(child: scaffold) : AppBackdrop(child: scaffold),
     );
     return UiTrace(scope: 'page', child: page);
   }

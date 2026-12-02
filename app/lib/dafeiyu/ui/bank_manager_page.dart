@@ -18,6 +18,7 @@ import '../bank/bank_text_extract.dart';
 import '../channels/proactive_state.dart';
 import 'quiz_practice_page.dart';
 import 'review_page.dart';
+import 'widgets/editorial_theme.dart';
 
 const String _fallbackGeminiTemplate = '''请把我今天收集的零散资料/笔记/错题/截图内容，整理加工成一份【混合知识卡与防遗忘题库 JSON】，方便我直接导入 DSH Go 题库中心并在锁屏刷题巩固。
 
@@ -95,6 +96,7 @@ class _BankManagerPageState extends State<BankManagerPage> {
   bool _busy = false;
   bool _appendMode = false;
   String? _banner;
+  Map<String, dynamic>? _lintReport;
   Map<String, dynamic> _bankData = const {};
   List<Map<String, dynamic>> _banksOverride = const [];
   bool _hasBanksOverride = false;
@@ -881,8 +883,81 @@ D. 中性产业政策
     if (!mounted) return;
     setState(() {
       _busy = false;
-      if (commitRes?['ok'] == true) _rawCtrl.clear();
+      if (commitRes?['ok'] == true) {
+        _rawCtrl.clear();
+        _lintReport = null;
+      }
       _banner = _reportLine('', commitRes);
+    });
+  }
+
+  List<Map<String, String>> _extractLintCandidates(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const [];
+    final fenceMatch = RegExp(r'```(?:json)?\s*([\s\S]*?)```', caseSensitive: false).firstMatch(trimmed);
+    final candidateJson = fenceMatch != null ? (fenceMatch.group(1) ?? trimmed).trim() : trimmed;
+    try {
+      final decoded = jsonDecode(candidateJson);
+      final rawList = decoded is List
+          ? decoded
+          : (decoded is Map ? (decoded['题目'] ?? decoded['cards'] ?? decoded['items']) : null);
+      if (rawList is List) {
+        final cards = <Map<String, String>>[];
+        for (final item in rawList) {
+          if (item is Map) {
+            final f = '${item['front'] ?? item['题干'] ?? item['question'] ?? item['prompt'] ?? ''}'.trim();
+            final b = '${item['back'] ?? item['答案'] ?? item['answer'] ?? item['解析'] ?? ''}'.trim();
+            if (f.isNotEmpty) cards.add({'front': f, 'back': b});
+          }
+        }
+        if (cards.isNotEmpty) return cards;
+      }
+    } catch (_) {}
+
+    final out = <Map<String, String>>[];
+    final blocks = trimmed.split(RegExp(r'\n\s*\n+'));
+    for (final block in blocks) {
+      final lines = block.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+      if (lines.isEmpty) continue;
+      if (lines.length >= 2) {
+        out.add({'front': lines.first, 'back': lines.sublist(1).join(' ')});
+      } else if (lines.first.contains('：')) {
+        final idx = lines.first.indexOf('：');
+        out.add({'front': lines.first.substring(0, idx), 'back': lines.first.substring(idx + 1)});
+      } else {
+        out.add({'front': lines.first, 'back': ''});
+      }
+    }
+    return out;
+  }
+
+  Future<void> _runCardLintPreview() async {
+    final raw = _rawCtrl.text.trim();
+    if (raw.isEmpty) {
+      setState(() => _banner = '请先粘贴 JSON / 问答文本再运行 Nutation CardLint 质检');
+      return;
+    }
+    final candidates = _extractLintCandidates(raw);
+    if (candidates.isEmpty) {
+      setState(() => _banner = '未抽取到可质检的题卡条目，请检查文本格式');
+      return;
+    }
+    setState(() => _busy = true);
+    final res = await _channel.companyOp({
+      'action': 'card_lint',
+      'cards': candidates.take(40).toList(),
+    });
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (res != null && res['ok'] == true) {
+        _lintReport = res;
+        final acc = (res['accepted'] is List) ? (res['accepted'] as List).length : 0;
+        final rej = (res['rejected'] is List) ? (res['rejected'] as List).length : 0;
+        _banner = 'Nutation CardLint 质检完成：通过 $acc 张 · 需修 $rej 张（不阻塞导入）';
+      } else {
+        _banner = 'CardLint 质检服务暂不可用，可直接点「预览并入库」';
+      }
     });
   }
 
@@ -1367,6 +1442,7 @@ D. 中性产业政策
     final acc = answered > 0 ? '${((correct * 100) / answered).round()}%' : '--';
 
     return AppPage.list(
+      paperBackdrop: true,
       title: '备考题库中心',
       subtitle: const Text('支持多套题库分批管理、知识展示卡/小问题与真随机抽题（自评计 0.7 题进度）'),
       children: [
@@ -1524,6 +1600,59 @@ D. 中性产业政策
                     subtitle: Text(_appendMode ? '按题干去重并追加进同名题库' : '作为全新独立套库条目入库，按批次分开管理'),
                   ),
                   const SizedBox(height: 8),
+                  if (_lintReport != null) ...[
+                    Builder(
+                      builder: (_) {
+                        final acc = EditorialTokens.asListOfMaps(_lintReport!['accepted']).length;
+                        final rej = EditorialTokens.asListOfMaps(_lintReport!['rejected']);
+                        return MengToGlassCard(
+                          key: const ValueKey('bank-card-lint-report'),
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                          leftAccentColor: rej.isEmpty ? EditorialTokens.emerald : EditorialTokens.goldBright,
+                          elevation: MengToElevation.none,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      'Nutation CardLint 干净室质检报告',
+                                      style: TextStyle(color: EditorialTokens.ink, fontSize: 12.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                                  MonoTag(text: 'PASS $acc · FIX ${rej.length}', color: rej.isEmpty ? EditorialTokens.emerald : EditorialTokens.crimson),
+                                ],
+                              ),
+                              if (rej.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                for (final item in rej.take(3))
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Text(
+                                      '• ${'${item['front'] ?? ''}'.replaceAll('\n', ' ')}: ${EditorialTokens.asListOfMaps(item['issues']).map((i) => i['message'] ?? i['code'] ?? '').join('；')}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: EditorialTokens.crimson, fontSize: 11),
+                                    ),
+                                  ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      key: const ValueKey('bank-card-lint-btn'),
+                      onPressed: _busy ? null : _runCardLintPreview,
+                      icon: const Icon(Icons.fact_check_outlined, size: 16, color: EditorialTokens.sky),
+                      label: const Text('质检预览 (Nutation CardLint)', style: TextStyle(color: EditorialTokens.sky, fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                  ),
                   Row(
                     children: [
                       Expanded(
@@ -1794,6 +1923,7 @@ class _BankDetailPageState extends State<_BankDetailPage> {
         if (!didPop) Navigator.of(context).pop(_changed);
       },
       child: AppPage.list(
+        paperBackdrop: true,
         title: '${_bank['name'] ?? '题库详情'}',
         subtitle: Text('共 ${_questions.length} 题 · ${_formatImportedAt(_bank['importedAt'])}'),
         actions: [

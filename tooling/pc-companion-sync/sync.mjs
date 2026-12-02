@@ -11,10 +11,14 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { syncDeepTutorSafe } from './deeptutor_adapter.mjs'
+import { syncPatinaSafe } from './patina_adapter.mjs'
 
 const DEFAULT_AW_URL = process.env.AW_BASE_URL || 'http://127.0.0.1:5600'
 const DEFAULT_COMPANION_URL = process.env.COMPANION_EVENT_URL || ''
 const DEFAULT_LOCAL_BRIDGE_URL = process.env.DAFEIYU_LOCAL_BRIDGE_URL || ''
+const DEFAULT_DEEPTUTOR_URL = process.env.DEEPTUTOR_BASE_URL || ''
+const DEFAULT_PATINA_EXPORT = process.env.PATINA_EXPORT_JSON || ''
 const DEFAULT_LOOKBACK_SEC = Number(process.env.AW_LOOKBACK_SEC || 900) || 900
 
 const CODING_APPS = /(code|cursor|windsurf|antigravity|idea|pycharm|webstorm|goland|rustrover|vim|nvim|wt|windows terminal|powershell|pwsh|iterm|alacritty|cmd)/i
@@ -112,6 +116,9 @@ export async function collectAndPush({
   companionUrl = DEFAULT_COMPANION_URL,
   localBridgeUrl = DEFAULT_LOCAL_BRIDGE_URL,
   localKey = '',
+  deepTutorUrl = DEFAULT_DEEPTUTOR_URL,
+  patinaExportPath = DEFAULT_PATINA_EXPORT,
+  dagTaskId = '',
   outFile = '',
   lookbackSec = DEFAULT_LOOKBACK_SEC,
   now = Date.now(),
@@ -136,6 +143,7 @@ export async function collectAndPush({
   let pushed = false
   let localPushed = false
   let mobileState = null
+  const companionBase = String(companionUrl || '').replace(/\/(event|plan)\/?$/, '')
   if (companionUrl) {
     const res = await fetchFn(companionUrl, {
       method: 'POST',
@@ -145,10 +153,9 @@ export async function collectAndPush({
     if (!res.ok) throw new Error(`Companion push HTTP ${res.status}`)
     pushed = true
     // 手机 -> PC 双向联动：顺带拉取手机 /bouts 与 /wall 状态，识别严格锁与娱乐风险
-    const base = String(companionUrl).replace(/\/(event|plan)\/?$/, '')
-    if (base && base !== companionUrl) {
+    if (companionBase && companionBase !== companionUrl) {
       try {
-        const bRes = await fetchFn(`${base}/bouts`)
+        const bRes = await fetchFn(`${companionBase}/bouts`)
         if (bRes.ok) mobileState = await bRes.json()
       } catch {
         // 反向查询失败不影响心跳主链路
@@ -177,11 +184,51 @@ export async function collectAndPush({
     }
   }
 
+  let deepTutor = null
+  let patina = null
+  const hasBase = Boolean(companionBase && companionBase !== companionUrl)
+  const auxTasks = []
+  if (deepTutorUrl) {
+    auxTasks.push(
+      syncDeepTutorSafe({
+        baseUrl: deepTutorUrl,
+        companionUrl: hasBase ? `${companionBase}/deeptutor-receipt` : '',
+        dagTaskId,
+        now,
+        fetchFn,
+      }).then((r) => {
+        deepTutor = { status: r.status, pushed: r.pushed, score: r.payload?.score ?? 0, focusMinutes: r.payload?.focusMinutes ?? 0 }
+      }),
+    )
+  }
+  if (patinaExportPath) {
+    auxTasks.push(
+      syncPatinaSafe({
+        exportPath: patinaExportPath,
+        companionUrl: hasBase ? `${companionBase}/pc-patina` : '',
+        now,
+        fetchFn,
+      }).then((r) => {
+        patina = {
+          status: r.status,
+          pushed: r.pushed,
+          primaryMinutes: r.payload?.primaryMinutes ?? 0,
+          audioActiveMinutes: r.payload?.audioActiveMinutes ?? 0,
+        }
+      }),
+    )
+  }
+  if (auxTasks.length) {
+    await Promise.allSettled(auxTasks)
+  }
+
   return {
     ok: true,
     payload,
     pushed,
     localPushed,
+    ...(deepTutor ? { deepTutor } : {}),
+    ...(patina ? { patina } : {}),
     ...(mobileState ? { mobileBout: { running: Boolean(mobileState.running), strict: Boolean(mobileState.strict) } } : {}),
     buckets: { winBucket, afkBucket },
   }
@@ -195,6 +242,9 @@ function parseArgs(argv) {
     else if (k === '--target' && argv[i + 1]) out.companionUrl = argv[++i]
     else if (k === '--local-bridge' && argv[i + 1]) out.localBridgeUrl = argv[++i]
     else if (k === '--local-key' && argv[i + 1]) out.localKey = argv[++i]
+    else if (k === '--deeptutor' && argv[i + 1]) out.deepTutorUrl = argv[++i]
+    else if (k === '--patina-file' && argv[i + 1]) out.patinaExportPath = argv[++i]
+    else if (k === '--dag-task' && argv[i + 1]) out.dagTaskId = argv[++i]
     else if (k === '--out' && argv[i + 1]) out.outFile = argv[++i]
     else if (k === '--window-sec' && argv[i + 1]) out.lookbackSec = Number(argv[++i]) || DEFAULT_LOOKBACK_SEC
     else if (k === '--interval-sec' && argv[i + 1]) out.intervalSec = Number(argv[++i]) || 0

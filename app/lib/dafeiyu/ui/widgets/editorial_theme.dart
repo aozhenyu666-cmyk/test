@@ -487,20 +487,30 @@ class SectionHeaderRule extends StatelessWidget {
             style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkSubtle, fontSize: 10),
           ),
           const SizedBox(width: 6),
-          Text(
-            title,
-            style: const TextStyle(
-              color: EditorialTokens.ink,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.2,
-            ),
-          ),
-          const SizedBox(width: 10),
           Expanded(
-            child: Container(
-              height: 1,
-              color: EditorialTokens.hairline,
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: EditorialTokens.ink,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Container(
+                    height: 1,
+                    color: EditorialTokens.hairline,
+                  ),
+                ),
+              ],
             ),
           ),
           if (trailing != null) ...[
@@ -857,6 +867,16 @@ class _InvincibleShieldCardState extends State<InvincibleShieldCard> {
     final pendingReady = s['pendingReady'] == true;
     final remSec = EditorialTokens.asInt(s['pendingRemainingSec']);
     final skewCount = EditorialTokens.asInt(s['clockSkewPenalties']);
+    final strictSchedEn = s['strictScheduleEnabled'] == true;
+    final strictSchedActive = s['strictScheduleActiveNow'] == true;
+    final strictStartMin = EditorialTokens.asInt(s['strictScheduleStartMin'], 8 * 60 + 30);
+    final strictEndMin = EditorialTokens.asInt(s['strictScheduleEndMin'], 12 * 60);
+    final tamperStreak = EditorialTokens.asInt(s['tamperStreak']);
+    final svgMap = EditorialTokens.asMap(s['shortVideoGuard']);
+    final svgEnabled = svgMap['enabled'] == true;
+    final svgCount = EditorialTokens.asInt(svgMap['blockedTodayCount']);
+
+    String fmtHm(int mins) => '${(mins ~/ 60).toString().padLeft(2, '0')}:${(mins % 60).toString().padLeft(2, '0')}';
 
     String formatRem(int sec) {
       if (sec <= 0) return '0s';
@@ -933,6 +953,23 @@ class _InvincibleShieldCardState extends State<InvincibleShieldCard> {
               if (skewCount > 0)
                 MonoTag(
                   text: 'TIME-TAMPER x$skewCount',
+                  color: EditorialTokens.crimson,
+                ),
+              if (strictSchedEn)
+                MonoTag(
+                  text: strictSchedActive
+                      ? 'STRICT WIN ${fmtHm(strictStartMin)}-${fmtHm(strictEndMin)}'
+                      : 'WIN ${fmtHm(strictStartMin)}-${fmtHm(strictEndMin)}',
+                  color: strictSchedActive ? EditorialTokens.crimson : EditorialTokens.goldBright,
+                ),
+              if (svgEnabled)
+                MonoTag(
+                  text: 'SHORT-VID OFF · $svgCount',
+                  color: EditorialTokens.emerald,
+                ),
+              if (tamperStreak > 0)
+                MonoTag(
+                  text: 'TAMPER $tamperStreak/2->LOCK',
                   color: EditorialTokens.crimson,
                 ),
             ],
@@ -1109,6 +1146,115 @@ class _InvincibleShieldCardState extends State<InvincibleShieldCard> {
               ],
             ),
           ],
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
+            child: Divider(color: EditorialTokens.hairline, height: 1),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'OpenLock 定时不可取消硬锁窗（${fmtHm(strictStartMin)}–${fmtHm(strictEndMin)}）',
+                      style: const TextStyle(color: EditorialTokens.ink, fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                    const Text(
+                      '窗内禁发延迟解锁；连续翻设置 >=2 次直呼 lockNow() 息屏',
+                      style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 10.5),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                key: const ValueKey('invincible-strict-schedule-switch'),
+                value: strictSchedEn,
+                activeTrackColor: EditorialTokens.crimson,
+                onChanged: _busy
+                    ? null
+                    : (v) async {
+                        setState(() => _busy = true);
+                        final res = await widget.channel.setStrictSchedule(
+                          enabled: v,
+                          startMin: strictStartMin,
+                          endMin: strictEndMin,
+                        );
+                        if (!mounted) return;
+                        setState(() => _busy = false);
+                        widget.onChanged();
+                        _emit('${res?['message'] ?? (v ? '已开启定时不可取消窗' : '已关闭定时硬锁窗')}');
+                      },
+              ),
+            ],
+          ),
+          if (strictSchedEn) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final slot in const [
+                  ('早盘 08:30-12:00', 510, 720),
+                  ('午战 14:00-17:30', 840, 1050),
+                  ('守夜 23:00-07:00', 1380, 420),
+                ])
+                  ChoiceChip(
+                    label: Text(slot.$1, style: const TextStyle(fontSize: 10.5)),
+                    selected: strictStartMin == slot.$2 && strictEndMin == slot.$3,
+                    onSelected: _busy
+                        ? null
+                        : (_) async {
+                            setState(() => _busy = true);
+                            final res = await widget.channel.setStrictSchedule(
+                              enabled: true,
+                              startMin: slot.$2,
+                              endMin: slot.$3,
+                            );
+                            if (!mounted) return;
+                            setState(() => _busy = false);
+                            widget.onChanged();
+                            _emit('${res?['message'] ?? '已切换硬锁时间窗'}');
+                          },
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Mindful 应用内短视频拦截${svgCount > 0 ? ' · 今日拦 $svgCount 次' : ''}',
+                      style: const TextStyle(color: EditorialTokens.ink, fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                    const Text(
+                      '精准击落视频号/B站竖屏/抖快/小红书视频流，保留微信聊天与横屏网课',
+                      style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 10.5),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                key: const ValueKey('invincible-short-video-switch'),
+                value: svgEnabled,
+                activeTrackColor: EditorialTokens.emerald,
+                onChanged: _busy
+                    ? null
+                    : (v) async {
+                        setState(() => _busy = true);
+                        await widget.channel.setShortVideoGuard(enabled: v);
+                        if (!mounted) return;
+                        setState(() => _busy = false);
+                        widget.onChanged();
+                        _emit(v ? '已开启应用内短视频精准拦截（聊天与网课不受影响）' : '已暂停短视频拦截');
+                      },
+              ),
+            ],
+          ),
         ],
       ),
     );

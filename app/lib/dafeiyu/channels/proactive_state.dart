@@ -1431,6 +1431,54 @@ class ProactiveChannel {
       return false;
     }
   }
+
+  /// OpenLock + Blocker-App：配置不可取消定时硬锁时间窗。
+  Future<Map<String, dynamic>?> setStrictSchedule({
+    required bool enabled,
+    required int startMin,
+    required int endMin,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('setStrictSchedule', {
+        'enabled': enabled,
+        'startMin': startMin,
+        'endMin': endMin,
+      });
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// Mindful：配置应用内短视频精准拦截（微信视频号 / B站竖屏 / 抖快 / 小红书视频流）。
+  Future<Map<String, dynamic>?> setShortVideoGuard({
+    required bool enabled,
+    bool? blockWechatFinder,
+    bool? blockBiliShorts,
+    bool? blockDouyinKuaishou,
+    bool? blockXhsVideo,
+  }) async {
+    try {
+      final raw = await _methods.invokeMethod<Object?>('setShortVideoGuard', {
+        'enabled': enabled,
+        'blockWechatFinder': ?blockWechatFinder,
+        'blockBiliShorts': ?blockBiliShorts,
+        'blockDouyinKuaishou': ?blockDouyinKuaishou,
+        'blockXhsVideo': ?blockXhsVideo,
+      });
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
 }
 
 /// 大肥鱼与独立守护 App「大肥鱼哨兵」之间的互信绑定状态。

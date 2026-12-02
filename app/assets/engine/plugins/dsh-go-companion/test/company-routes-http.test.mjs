@@ -145,6 +145,25 @@ test('HTTP routes: /dag, /self-os, /company, /jit-lease, /deeptutor-receipt, /pc
     assert.equal(co.body.ok, true)
     assert.equal(co.body.botBoard.length, 4)
     assert.ok(co.body.pnl7d.totals.primaryMin >= 60)
+
+    // 6. prep_upsert & skills_manage create via HTTP routes
+    const prep = await call(handler, 'POST', '/dsh-go-companion/v1/self-os', {
+      action: 'prep_upsert',
+      title: '模拟面试清单',
+      addItemLabel: '星图项目亮点 3 句',
+    })
+    assert.equal(prep.body.ok, true)
+    assert.equal(prep.body.checklist.items.length, 1)
+
+    const sk = await call(handler, 'POST', '/dsh-go-companion/v1/company', {
+      action: 'skills_manage',
+      skillAction: 'create',
+      name: '冷血止损核验',
+      summary: '每当准备花 >30m 修工具时先验考公/求职收益',
+      pinned: true,
+    })
+    assert.equal(sk.body.ok, true)
+    assert.equal(sk.body.skill.name, '冷血止损核验')
   } finally {
     if (oldHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = oldHome

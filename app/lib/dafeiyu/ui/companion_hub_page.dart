@@ -904,6 +904,7 @@ class _CompanionHubPageState extends ConsumerState<CompanionHubPage> {
     final granted = _phoneStorage?['granted'] == true;
 
     return AppPage.list(
+      paperBackdrop: true,
       title: '大肥鱼中枢',
       subtitle: const Text('设置：两条鱼 · 锁 · 数据 · 诊断（日常的事在「局」和「墙」）'),
       actions: [

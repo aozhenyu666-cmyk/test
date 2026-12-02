@@ -133,4 +133,17 @@ test('Point-to-Point JIT Lease, Invincible Brick, Dual-Pool Cap & Anti-Perfuncto
   assert.equal(capped.ok, true)
   assert.equal(capped.grantMinutes, 10)
   assert.equal(capped.cappedByDualPool, true)
+
+  // Skill create action
+  const pol = defaultPolicyState(now)
+  const created = updateSkillEntry(pol, {
+    action: 'create',
+    name: '行测资料分析三步速算',
+    summary: '先看选项量级差，再决定截二位还是三位直除。',
+    pinned: true,
+    now,
+  })
+  assert.equal(created.ok, true)
+  assert.equal(created.skill.currentRev, 1)
+  assert.equal(created.state.skills.length, pol.skills.length + 1)
 })

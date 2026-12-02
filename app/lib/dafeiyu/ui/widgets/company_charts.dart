@@ -440,6 +440,140 @@ class _HillPainter extends CustomPainter {
   bool shouldRepaint(covariant _HillPainter oldDelegate) => oldDelegate.campaigns != campaigns;
 }
 
+/// ProjectManager 风格长中期横向甘特 / 里程碑时间线视图。
+class CampaignGanttChart extends StatelessWidget {
+  const CampaignGanttChart({
+    super.key,
+    required this.campaigns,
+    this.folders = const [],
+    this.todayYmd = '',
+  });
+
+  final List<Map<String, dynamic>> campaigns;
+  final List<Map<String, dynamic>> folders;
+  final String todayYmd;
+
+  @override
+  Widget build(BuildContext context) {
+    if (campaigns.isEmpty && folders.isEmpty) return const SizedBox.shrink();
+    final folderById = {for (final f in folders) '${f['id'] ?? ''}': f};
+    final nowDay = DateTime.tryParse(todayYmd) ?? DateTime.now();
+
+    return MengToGlassCard(
+      key: const ValueKey('company-campaign-gantt-chart'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeaderRule(
+            index: '03B',
+            title: 'ProjectManager · 长中期甘特里程碑',
+            trailing: MonoTag(text: '${campaigns.length} TRACKS', color: EditorialTokens.sky),
+          ),
+          for (var i = 0; i < campaigns.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            Builder(
+              builder: (_) {
+                final c = campaigns[i];
+                final fid = '${c['folderId'] ?? ''}';
+                final f = folderById[fid] ?? const <String, dynamic>{};
+                final track = '${c['track'] ?? f['track'] ?? 'primary'}';
+                final tripped = '${c['circuitStatus'] ?? ''}' == 'tripped';
+                final done = EditorialTokens.asInt(c['doneCount']);
+                final total = math.max(1, EditorialTokens.asInt(c['totalCount'], 1));
+                final ratio = (done / total).clamp(0.05, 1.0);
+                final ddlStr = '${f['externalDeadline'] ?? ''}';
+                String ddlTag = 'NO DDL';
+                Color ddlColor = EditorialTokens.inkSubtle;
+                if (ddlStr.isNotEmpty) {
+                  final ddl = DateTime.tryParse(ddlStr);
+                  if (ddl != null) {
+                    final diff = ddl.difference(DateTime(nowDay.year, nowDay.month, nowDay.day)).inDays;
+                    ddlTag = diff < 0 ? '逾期 ${-diff}d' : (diff == 0 ? 'TODAY DDL' : 'D-$diff');
+                    ddlColor = diff <= 2 ? EditorialTokens.crimson : EditorialTokens.sky;
+                  }
+                }
+                final barColor = tripped
+                    ? EditorialTokens.crimson
+                    : (ratio >= 0.7 ? EditorialTokens.emerald : EditorialTokens.goldBright);
+                final trackTag = track == 'risk_desk' ? '风控' : (track == 'primary' ? '主航道' : '支线');
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        MonoTag(text: trackTag, color: track == 'risk_desk' ? EditorialTokens.crimson : EditorialTokens.goldBright),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${c['title'] ?? ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        MonoTag(text: ddlTag, color: ddlColor),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    LayoutBuilder(
+                      builder: (ctx, box) {
+                        final w = math.max(120.0, box.maxWidth);
+                        final fillW = (w * ratio).clamp(16.0, w);
+                        return Container(
+                          height: 16,
+                          width: w,
+                          decoration: BoxDecoration(
+                            color: EditorialTokens.surfaceInset,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: EditorialTokens.hairline, width: 0.8),
+                          ),
+                          child: Stack(
+                            children: [
+                              Container(
+                                width: fillW,
+                                height: 16,
+                                decoration: BoxDecoration(
+                                  color: barColor.withValues(alpha: 0.22),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: barColor.withValues(alpha: 0.6), width: 0.9),
+                                ),
+                              ),
+                              Positioned.fill(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        '进度 $done/$total 步',
+                                        style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.ink, fontSize: 9.5, fontWeight: FontWeight.w700),
+                                      ),
+                                      Text(
+                                        '${c['spentMinutes'] ?? 0}/${c['appetiteMinutes'] ?? 600}m',
+                                        style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 9.5),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// 舒时 Shushi 式底部单轨运行胶囊：真实毛玻璃浮动舱 + 只照亮当前 1 步 + 1 秒杂念采集 + 交货验收。
 class ShushiRunDock extends StatelessWidget {
   const ShushiRunDock({
@@ -449,6 +583,7 @@ class ShushiRunDock extends StatelessWidget {
     required this.onThrowInspiration,
     required this.onVerifyTap,
     required this.onStopTap,
+    this.onFocusTap,
   });
 
   final Map<String, dynamic>? activeTask;
@@ -456,6 +591,7 @@ class ShushiRunDock extends StatelessWidget {
   final VoidCallback onThrowInspiration;
   final VoidCallback onVerifyTap;
   final VoidCallback onStopTap;
+  final VoidCallback? onFocusTap;
 
   @override
   Widget build(BuildContext context) {
@@ -496,6 +632,12 @@ class ShushiRunDock extends StatelessWidget {
               ],
             ),
           ),
+          if (onFocusTap != null)
+            IconButton(
+              tooltip: '进入极简无干扰单步专注屏',
+              onPressed: onFocusTap,
+              icon: const Icon(Icons.fullscreen_rounded, color: EditorialTokens.goldBright, size: 20),
+            ),
           IconButton(
             tooltip: '1 秒扔杂念进中转匣',
             onPressed: onThrowInspiration,

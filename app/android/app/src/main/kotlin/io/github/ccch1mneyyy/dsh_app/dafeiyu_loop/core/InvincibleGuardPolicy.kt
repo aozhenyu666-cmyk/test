@@ -26,6 +26,11 @@ object InvincibleGuardPolicy {
         val pendingUnlockReadyAtMs: Long = 0L,
         val pendingUnlockExpiresAtMs: Long = 0L,
         val clockSkewPenalties: Int = 0,
+        val strictScheduleEnabled: Boolean = false,
+        val strictScheduleStartMin: Int = 8 * 60 + 30,
+        val strictScheduleEndMin: Int = 12 * 60,
+        val tamperStreak: Int = 0,
+        val lastTamperAtMs: Long = 0L,
     )
 
     data class ModifyDecision(
@@ -91,10 +96,19 @@ object InvincibleGuardPolicy {
         reason: String,
         phrase: String,
         now: Long,
+        minuteOfDay: Int = -1,
     ): TransitionResult {
         val cleanTarget = target.trim()
         if (cleanTarget !in VALID_TARGETS) {
             return TransitionResult(ok = false, state = state, error = "invalid_target")
+        }
+        if (minuteOfDay >= 0 && state.invincibleEnabled && isInStrictSchedule(state, minuteOfDay)) {
+            return TransitionResult(
+                ok = false,
+                state = state,
+                error = "strict_schedule_locked",
+                message = "当前处于定时不可取消硬锁窗内，期间禁止发起延迟解锁",
+            )
         }
         val cleanReason = reason.trim()
         if (cleanReason.length < 6) {
@@ -198,5 +212,58 @@ object InvincibleGuardPolicy {
             pendingUnlockExpiresAtMs = resetReadyAt + CLAIM_WINDOW_MS,
             clockSkewPenalties = state.clockSkewPenalties + 1,
         )
+    }
+
+    fun isInStrictSchedule(state: State, minuteOfDay: Int): Boolean {
+        if (!state.strictScheduleEnabled) return false
+        val start = state.strictScheduleStartMin.coerceIn(0, 1439)
+        val end = state.strictScheduleEndMin.coerceIn(0, 1439)
+        if (start == end) return false
+        val m = minuteOfDay.coerceIn(0, 1439)
+        return if (start < end) {
+            m in start until end
+        } else {
+            m >= start || m < end
+        }
+    }
+
+    fun setStrictSchedule(
+        state: State,
+        enabled: Boolean,
+        startMin: Int,
+        endMin: Int,
+        minuteOfDay: Int,
+    ): TransitionResult {
+        if (!enabled && state.invincibleEnabled && isInStrictSchedule(state, minuteOfDay)) {
+            return TransitionResult(
+                ok = false,
+                state = state,
+                error = "inside_strict_schedule",
+                message = "当前正处于不可取消定时硬锁窗内，期间禁止关闭或缩短窗口",
+            )
+        }
+        val nextStart = startMin.coerceIn(0, 1439)
+        val nextEnd = endMin.coerceIn(0, 1439)
+        val next = state.copy(
+            strictScheduleEnabled = enabled,
+            strictScheduleStartMin = nextStart,
+            strictScheduleEndMin = nextEnd,
+        )
+        return TransitionResult(
+            ok = true,
+            state = next,
+            message = if (enabled) "已开启定时不可取消硬锁窗（窗内禁发起延迟解锁）" else "已关闭定时硬锁窗",
+        )
+    }
+
+    fun recordTamperAttempt(
+        state: State,
+        now: Long,
+        windowMs: Long = 5 * 60_000L,
+    ): Pair<State, Boolean> {
+        val withinWindow = state.lastTamperAtMs > 0L && (now - state.lastTamperAtMs) <= windowMs
+        val nextStreak = if (withinWindow) state.tamperStreak + 1 else 1
+        val next = state.copy(tamperStreak = nextStreak, lastTamperAtMs = now)
+        return next to (nextStreak >= 2)
     }
 }

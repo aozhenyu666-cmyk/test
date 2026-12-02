@@ -123,6 +123,7 @@ class _PlanHubPageState extends State<PlanHubPage> {
         : '6 只手实时裁决 · 手机可用余额大盘 · 急事 3 分钟通道';
 
     return AppPage.list(
+      paperBackdrop: true,
       title: '计划',
       subtitle: const Text('今天排几局 · 怎么验收 · 属于哪条长线'),
       actions: [GlassIconButton(tooltip: '刷新', icon: AppIcons.refresh, onPressed: () => unawaited(_refresh()))],

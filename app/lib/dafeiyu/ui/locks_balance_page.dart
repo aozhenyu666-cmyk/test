@@ -780,6 +780,7 @@ class _LocksBalancePageState extends State<LocksBalancePage> {
     final activeTone = _toneForPriority(priority, active);
 
     return AppPage.list(
+      paperBackdrop: true,
       title: '锁与余额总控',
       subtitle: const Text('6 只手统一裁决 · 分时余额大盘 · 双鱼设局轨迹'),
       actions: [

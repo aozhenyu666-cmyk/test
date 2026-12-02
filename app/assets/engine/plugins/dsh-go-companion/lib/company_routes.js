@@ -30,6 +30,7 @@ import {
   upsertHabit,
   upsertImportantDay,
   upsertPracticeEntity,
+  upsertPrepChecklist,
 } from './self_os_engine.js'
 import {
   buildBotBoard,
@@ -375,6 +376,18 @@ export function createCompanyRoutes({
       saveSelfOs(res.state)
       return { v: 1, ...res, selfOs: res.state }
     }
+    if (action === 'prep_upsert') {
+      const res = upsertPrepChecklist(st, {
+        checklistId: b.checklistId,
+        title: b.title,
+        addItemLabel: b.addItemLabel,
+        removeItemId: b.removeItemId,
+        items: b.items,
+        now,
+      })
+      if (res.ok) saveSelfOs(res.state)
+      return { v: 1, ...res, selfOs: res.state }
+    }
     if (action === 'risk_radar_scan') {
       const res = scanLifeRiskRadar(st, { pickedIds: b.pickedIds, now })
       saveSelfOs(res.state)
@@ -504,7 +517,10 @@ export function createCompanyRoutes({
       const res = updateSkillEntry(policy, {
         skillId: b.skillId,
         action: b.skillAction || 'touch',
+        name: b.name,
         summary: b.summary,
+        pinned: b.pinned,
+        locked: b.locked,
         by: b.by || 'user',
         targetRev: b.targetRev,
         now,
@@ -734,6 +750,39 @@ export function createCompanyRoutes({
     ]
   }
 
+  function buildCompanyPromptDigest(now = Date.now(), tz = zoneOr(config?.timeZone)) {
+    const policy = loadPolicy(now)
+    const dag = evaluateDagBoard(loadDag(now), { now, tz })
+    const selfOs = loadSelfOs(now)
+    const rw = loadRewardState(now, tz)
+    const lease = activeJitLeaseView(now)
+
+    const activeSkills = (policy.skills || [])
+      .filter((s) => s.status !== 'archived')
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+      .slice(0, 4)
+      .map((s) => `${s.name}(v${s.currentRev})`)
+
+    const readyTitles = (dag.readyQueue || []).slice(0, 2).map((t) => clip(t.title, 26))
+    const unresolvedRisks = (selfOs.lifeRiskDesk?.risks || []).filter((r) => !String(r.linkedFolderId || '').trim())
+    const topRisk = unresolvedRisks[0]
+    const recentDt = rw.deepTutorReceipts?.length ? rw.deepTutorReceipts[rw.deepTutorReceipts.length - 1] : null
+    const brickOn = hasPolicyFile() ? Boolean(policy.invincibleBrick) : false
+
+    const parts = ['【公司经营 · Skill与轨道实时态】']
+    if (activeSkills.length) parts.push(`激活Skill：${activeSkills.join(' / ')}`)
+    if (lease) parts.push(`当前JIT步：${clip(lease.topic, 32)}（剩余${Math.max(1, Math.round((lease.until - now) / 60_000))}m）`)
+    else if (readyTitles.length) parts.push(`就绪轨道：${readyTitles.join('；')}`)
+    if (unresolvedRisks.length && topRisk) {
+      parts.push(`第9部待拆：${clip(topRisk.title, 28)}(¥${topRisk.estimatedLossYuan || 0}等${unresolvedRisks.length}项)`)
+    }
+    if (recentDt && now - (Number(recentDt.at) || 0) <= 6 * 3600_000) {
+      parts.push(`DeepTutor近回执：${recentDt.score || 0}分/${recentDt.focusMinutes || 0}m`)
+    }
+    if (brickOn) parts.push('变砖底态=ON')
+    return clip(parts.join(' | '), 360)
+  }
+
   return {
     dagRoute,
     selfOsRoute,
@@ -743,6 +792,7 @@ export function createCompanyRoutes({
     pcPatinaRoute,
     activeJitLeaseView,
     activeBrickView,
+    buildCompanyPromptDigest,
     globalTools,
   }
 }

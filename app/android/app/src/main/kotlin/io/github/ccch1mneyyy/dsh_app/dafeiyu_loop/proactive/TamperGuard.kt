@@ -74,6 +74,9 @@ object TamperGuard {
         Handler(service.mainLooper).postDelayed({
             runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
         }, 120L)
+        if (InvincibleGuardStore.recordTamperAndCheckLockNow(service)) {
+            DafeiyuDeviceAdminReceiver.lockScreenNow(service)
+        }
         ProactiveRuntime.reportTamper(what, pkg)
     }
 

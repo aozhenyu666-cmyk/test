@@ -29,6 +29,7 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
 
   bool _loading = true;
   bool _busy = false;
+  bool _showModuleToggles = false;
   Map<String, dynamic> _selfOs = const {};
   Map<String, dynamic> _policy = const {};
   String _watchdogAlert = '';
@@ -522,10 +523,78 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
     final domains = EditorialTokens.asListOfMaps(pr['domains']);
     final problems = EditorialTokens.asListOfMaps(pr['problems']);
     final solutions = EditorialTokens.asListOfMaps(pr['solutions']);
+    final wc = EditorialTokens.asMap(_selfOs['workspaceConfig']);
+    final disabledRaw = wc['disabledFeatures'];
+    final disabled = disabledRaw is List ? {for (final x in disabledRaw) '$x'} : const <String>{};
+    const featureLabels = <(String key, String label)>[
+      ('dag_rail', 'DAG轨道'),
+      ('jit_brick', 'JIT变砖锁'),
+      ('run_dock', '舒时推进'),
+      ('risk_desk', '第9部拆弹'),
+      ('quiz_b', '题库B'),
+      ('cfo_pnl', 'CFO账本'),
+      ('practice', '推进台'),
+      ('habits', '习惯'),
+      ('important_days', '重要日'),
+      ('bot_board', 'Bot看板'),
+      ('skill_lifecycle', 'Skill库'),
+      ('journal_metrics', '编年史'),
+      ('achievements_stele', '万世铭'),
+      ('prep_checklists', '出门清单'),
+      ('card_lint', 'CardLint'),
+    ];
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        MengToGlassCard(
+          key: const ValueKey('selfos-module-toggle-card'),
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          elevation: MengToElevation.none,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              InkWell(
+                onTap: () => setState(() => _showModuleToggles = !_showModuleToggles),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'SELF OS 逐项模块减法开关（已启 ${featureLabels.length - disabled.length}/${featureLabels.length}）',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    Icon(_showModuleToggles ? Icons.expand_less : Icons.expand_more, color: EditorialTokens.inkMuted, size: 18),
+                  ],
+                ),
+              ),
+              if (_showModuleToggles) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final f in featureLabels)
+                      FilterChip(
+                        label: Text(f.$2, style: const TextStyle(fontSize: 11)),
+                        visualDensity: VisualDensity.compact,
+                        selected: !disabled.contains(f.$1),
+                        onSelected: _busy
+                            ? null
+                            : (_) async {
+                                await _channel.selfOsOp({'action': 'workspace_config', 'toggleFeature': f.$1});
+                                await _refresh();
+                              },
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
         const SectionHeaderRule(
           index: '01',
           title: '领域 -> 问题 -> 方案推演树',
@@ -540,8 +609,9 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
               children: [
                 Row(
                   children: [
-                    Text('${d['name'] ?? ''}', style: const TextStyle(color: EditorialTokens.goldBright, fontSize: 15.5, fontWeight: FontWeight.w800)),
-                    const Spacer(),
+                    Expanded(
+                      child: Text('${d['name'] ?? ''}', style: const TextStyle(color: EditorialTokens.goldBright, fontSize: 15.5, fontWeight: FontWeight.w800)),
+                    ),
                     TextButton.icon(
                       onPressed: () => unawaited(_addPracticeProblem('${d['id']}')),
                       icon: const Icon(Icons.add, size: 16, color: EditorialTokens.gold),
@@ -551,13 +621,76 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
                 ),
                 const Divider(color: EditorialTokens.hairline, height: 14),
                 for (final p in problems.where((x) => x['domainId'] == d['id'])) ...[
-                  Text('• 问题：${p['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('• 问题：${p['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                      ),
+                      TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                final solTitle = await MengToPromptDialog.show(
+                                  context,
+                                  title: '追加解法：${p['title'] ?? ''}',
+                                  labelText: '具体解法名称 *',
+                                  confirmLabel: '保存方案',
+                                );
+                                if (solTitle != null && solTitle.isNotEmpty) {
+                                  await _channel.selfOsOp({
+                                    'action': 'practice_solution',
+                                    'problemId': '${p['id']}',
+                                    'title': solTitle,
+                                    'status': 'trying',
+                                  });
+                                  await _refresh();
+                                }
+                              },
+                        child: const Text('+ 方案', style: TextStyle(color: EditorialTokens.sky, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                      ),
+                    ],
+                  ),
                   for (final sol in solutions.where((s) => s['problemId'] == p['id']))
                     Padding(
-                      padding: const EdgeInsets.only(left: 14, top: 4),
-                      child: Text(
-                        '-> ${sol['title'] ?? ''} [${sol['status'] ?? 'trying'}]',
-                        style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
+                      padding: const EdgeInsets.only(left: 12, top: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '-> ${sol['title'] ?? ''}',
+                              style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 12.5),
+                            ),
+                          ),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: _busy
+                                ? null
+                                : () async {
+                                    final cur = '${sol['status'] ?? 'trying'}';
+                                    final nextStatus = cur == 'trying' ? 'proven' : (cur == 'proven' ? 'dropped' : 'trying');
+                                    await _channel.selfOsOp({
+                                      'action': 'practice_solution',
+                                      'id': '${sol['id']}',
+                                      'problemId': '${p['id']}',
+                                      'title': '${sol['title'] ?? ''}',
+                                      'status': nextStatus,
+                                    });
+                                    await _refresh();
+                                  },
+                            child: MonoTag(
+                              text: switch ('${sol['status'] ?? 'trying'}') {
+                                'proven' => '已验证 (点切换)',
+                                'dropped' => '已放弃 (点切换)',
+                                _ => '试跑中 (点切换)',
+                              },
+                              color: switch ('${sol['status'] ?? 'trying'}') {
+                                'proven' => EditorialTokens.emerald,
+                                'dropped' => EditorialTokens.inkSubtle,
+                                _ => EditorialTokens.goldBright,
+                              },
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   const SizedBox(height: 8),
@@ -806,7 +939,29 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
             ),
           ),
         const SizedBox(height: 14),
-        const SectionHeaderRule(index: '02', title: '准备清单（出门 / 办事核验）'),
+        SectionHeaderRule(
+          index: '02',
+          title: '准备清单（出门 / 办事核验）',
+          trailing: TextButton(
+            key: const ValueKey('selfos-add-prep-btn'),
+            onPressed: _busy
+                ? null
+                : () async {
+                    final title = await MengToPromptDialog.show(
+                      context,
+                      title: '新建准备检查清单',
+                      labelText: '清单标题 *',
+                      hintText: '如：考场出门 30 秒核验包',
+                      confirmLabel: '创建',
+                    );
+                    if (title != null && title.isNotEmpty) {
+                      await _channel.selfOsOp({'action': 'prep_upsert', 'title': title});
+                      await _refresh();
+                    }
+                  },
+            child: const Text('+ 新清单', style: TextStyle(color: EditorialTokens.gold, fontSize: 12)),
+          ),
+        ),
         for (final cl in preps)
           MengToGlassCard(
             margin: const EdgeInsets.only(bottom: 12),
@@ -816,8 +971,35 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
               children: [
                 Row(
                   children: [
-                    Text('${cl['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w700)),
-                    const Spacer(),
+                    Expanded(
+                      child: Text(
+                        '${cl['title'] ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: EditorialTokens.ink, fontSize: 13.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              final itemLabel = await MengToPromptDialog.show(
+                                context,
+                                title: '向「${cl['title'] ?? ''}」加条目',
+                                labelText: '检查项名称 *',
+                                confirmLabel: '添加',
+                              );
+                              if (itemLabel != null && itemLabel.isNotEmpty) {
+                                await _channel.selfOsOp({
+                                  'action': 'prep_upsert',
+                                  'checklistId': cl['id'],
+                                  'addItemLabel': itemLabel,
+                                });
+                                await _refresh();
+                              }
+                            },
+                      child: const Text('+ 加条目', style: TextStyle(color: EditorialTokens.sky, fontSize: 11.5)),
+                    ),
                     TextButton(
                       onPressed: () async {
                         await _channel.selfOsOp({'action': 'prep_reset', 'checklistId': cl['id']});
@@ -991,9 +1173,27 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
         SectionHeaderRule(
           index: '02',
           title: 'PiBot Skill 生命周期注册表',
-          trailing: TextButton(
-            onPressed: () => unawaited(WanshimingPage.open(context, channel: _channel)),
-            child: const Text('《万世铭》-> ', style: TextStyle(color: EditorialTokens.gold, fontSize: 11.5)),
+          trailing: Wrap(
+            spacing: 4,
+            children: [
+              TextButton(
+                key: const ValueKey('selfos-create-skill-btn'),
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (_) => _CreateSkillDialog(channel: _channel),
+                        );
+                        if (ok == true) await _refresh();
+                      },
+                child: const Text('+ 新Skill', style: TextStyle(color: EditorialTokens.sky, fontSize: 11.5, fontWeight: FontWeight.w700)),
+              ),
+              TextButton(
+                onPressed: () => unawaited(WanshimingPage.open(context, channel: _channel)),
+                child: const Text('《万世铭》-> ', style: TextStyle(color: EditorialTokens.gold, fontSize: 11.5)),
+              ),
+            ],
           ),
         ),
         for (final sk in _skills) _buildSkillCard(sk),
@@ -1121,6 +1321,108 @@ class _SelfOsCabinetPageState extends State<SelfOsCabinetPage> with SingleTicker
           ),
         ],
       ),
+    );
+  }
+}
+
+class _CreateSkillDialog extends StatefulWidget {
+  const _CreateSkillDialog({required this.channel});
+  final ProactiveChannel channel;
+
+  @override
+  State<_CreateSkillDialog> createState() => _CreateSkillDialogState();
+}
+
+class _CreateSkillDialogState extends State<_CreateSkillDialog> {
+  final _nameCtrl = TextEditingController();
+  final _sumCtrl = TextEditingController();
+  bool _pinned = true;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _sumCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final name = _nameCtrl.text.trim();
+    final sum = _sumCtrl.text.trim();
+    if (name.isEmpty || sum.isEmpty) {
+      setState(() => _error = '请填写 Skill 名称和行动口诀');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final res = await widget.channel.companyOp({
+      'action': 'skills_manage',
+      'skillAction': 'create',
+      'name': name,
+      'summary': sum,
+      'pinned': _pinned,
+    });
+    if (!mounted) return;
+    if (res?['ok'] == true) {
+      Navigator.of(context).pop(true);
+    } else {
+      setState(() {
+        _submitting = false;
+        _error = '${res?['error'] ?? '创建 Skill 失败'}';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: EditorialTokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: EditorialTokens.hairlineStrong),
+      ),
+      title: const Text('新建 PiBot 实战 Skill（注入双鱼每轮）', style: TextStyle(color: EditorialTokens.ink, fontSize: 15, fontWeight: FontWeight.w800)),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Skill 名称 *', hintText: '如：申论大作文结构快检'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _sumCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: '触发条件与唯一刚性动作 *'),
+              ),
+              CheckboxListTile(
+                value: _pinned,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Pin 常驻置顶（免于 14/30 天老化归档）', style: TextStyle(fontSize: 12)),
+                onChanged: (v) => setState(() => _pinned = v == true),
+              ),
+              if (_error != null) Text(_error!, style: const TextStyle(color: EditorialTokens.crimson, fontSize: 11.5)),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
+          onPressed: _submitting ? null : () => unawaited(_submit()),
+          child: const Text('写入并激活'),
+        ),
+      ],
     );
   }
 }

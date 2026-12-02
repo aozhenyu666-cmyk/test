@@ -7765,6 +7765,14 @@ export function apply(ctx) {
       { id: 'handoff', layer: 'content', priority: 56, text: (() => { try { return handoffBlockText(role, nowMs) } catch { return '' } })() },
       { id: 'plan', layer: 'constraint', priority: 86, text: planText() },
       { id: 'v4-skills', layer: 'content', priority: 44, text: v4Hub.skillsPromptFor(live?.department || 'dept:govern') },
+      ...(companyRoutes ? (() => {
+        try {
+          const txt = companyRoutes.buildCompanyPromptDigest(nowMs, zoneOr(config.timeZone))
+          return txt ? [{ id: 'company-os-digest', layer: 'content', priority: 62, text: txt }] : []
+        } catch {
+          return []
+        }
+      })() : []),
       // 2026-11-18 验收器：截止日 + 昨天的判决，两姐妹每一轮都看得到（读不到就不放）。
       { id: 'verifier', layer: 'content', priority: 72, text: (() => {
         try {

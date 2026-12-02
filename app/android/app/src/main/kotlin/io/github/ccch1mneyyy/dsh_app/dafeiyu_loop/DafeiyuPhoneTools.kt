@@ -120,11 +120,22 @@ object DafeiyuPhoneTools {
             .getOrNull()
             ?.let { NowFeed.onApp(it, SystemClock.elapsedRealtime()) }
         val snapshot = NowFeed.snapshot(SystemClock.elapsedRealtime())
+        val shieldLine = runCatching {
+            val ctx = io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService.instance ?: return@runCatching null
+            val st = io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.InvincibleGuardStore.statusMap(ctx)
+            val invOn = st["invincibleEnabled"] == true
+            val schedOn = st["strictScheduleActiveNow"] == true
+            val svg = st["shortVideoGuard"] as? Map<*, *>
+            val svgOn = svg?.get("enabled") == true
+            val svgCnt = (svg?.get("blockedTodayCount") as? Number)?.toInt() ?: 0
+            "硬锁护盾：Invincible=${if (invOn) "开" else "关"} · 定时窗=${if (schedOn) "生效中" else "未激活"} · 短视频拦截=${if (svgOn) "开" else "关"}（今日 $svgCnt 次）"
+        }.getOrNull()
         val text = buildString {
             append("前台应用：").append(snapshot.app ?: "未知").append('\n')
             append("已停留：").append(snapshot.appMinutes).append(" 分钟\n")
             append("亮屏：").append(if (snapshot.screenOn) "是" else "否").append('\n')
             append("充电：").append(if (snapshot.charging) "是" else "否")
+            if (!shieldLine.isNullOrBlank()) append('\n').append(shieldLine)
         }
         return Reply(text, summary = "读取手机状态")
     }

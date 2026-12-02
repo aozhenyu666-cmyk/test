@@ -279,8 +279,28 @@ function cleanSelfPolicy(raw, now) {
   return cleanPolicyState(raw, now)
 }
 
-export function updateSkillEntry(stateRaw, { skillId, action = 'touch', summary = '', by = 'user', targetRev = 0, now = Date.now() } = {}) {
+export function updateSkillEntry(stateRaw, { skillId, action = 'touch', name = '', summary = '', pinned = false, locked = false, by = 'user', targetRev = 0, now = Date.now() } = {}) {
   const s = cleanPolicyState(stateRaw, now)
+  if (action === 'create') {
+    const cleanName = clip(name, 80)
+    const cleanSum = clip(summary, 300)
+    if (!cleanName || !cleanSum) return { ok: false, error: '新建 Skill 必须填写名称与行动摘要', state: s }
+    const id = clip(skillId, 60) || `skill-${now.toString(36).slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`
+    if (s.skills.some((k) => k.id === id)) return { ok: false, error: 'Skill ID 已存在', state: s }
+    const created = {
+      id,
+      name: cleanName,
+      summary: cleanSum,
+      status: 'active',
+      pinned: Boolean(pinned),
+      locked: Boolean(locked),
+      lastUsedAt: now,
+      currentRev: 1,
+      revisions: [{ rev: 1, summary: cleanSum, at: now, by: clip(by, 24) }],
+    }
+    const nextSkills = [...s.skills, created].slice(-40)
+    return { ok: true, skill: created, state: cleanPolicyState({ ...s, skills: nextSkills, updatedAt: now }, now) }
+  }
   const idx = s.skills.findIndex((k) => k.id === String(skillId || ''))
   if (idx < 0) return { ok: false, error: 'Skill 不存在', state: s }
   const sk = { ...s.skills[idx] }

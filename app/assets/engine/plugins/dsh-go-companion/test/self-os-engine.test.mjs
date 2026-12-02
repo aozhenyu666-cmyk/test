@@ -9,6 +9,7 @@ import {
   scanLifeRiskRadar,
   upsertHabit,
   upsertPracticeEntity,
+  upsertPrepChecklist,
 } from '../lib/self_os_engine.js'
 import { parseGeminiPlaybook } from '../lib/dag_engine.js'
 
@@ -64,4 +65,11 @@ test('habits record rule version history and lifeRiskDesk builds 3-step Mother S
   assert.equal(parsed.ok, true)
   assert.equal(parsed.tasks.length, 3)
   assert.equal(parsed.edges.length, 2)
+
+  // PrepChecklist CRUD
+  const createdCl = upsertPrepChecklist(scanned.state, { title: '考场核验包', addItemLabel: '准考证+身份证' }, 6000)
+  assert.equal(createdCl.ok, true)
+  assert.equal(createdCl.checklist.items.length, 1)
+  const addedItem = upsertPrepChecklist(createdCl.state, { checklistId: createdCl.checklist.id, addItemLabel: '2B铅笔+橡皮' }, 7000)
+  assert.equal(addedItem.checklist.items.length, 2)
 })

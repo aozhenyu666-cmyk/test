@@ -140,4 +140,66 @@ class InvincibleGuardPolicyTest {
         assertEquals(1, penalized.clockSkewPenalties)
         assertEquals(jumpWall + 15 * 60_000L, penalized.pendingUnlockReadyAtMs)
     }
+
+    @Test
+    fun `strict schedule blocks turning off and blocks delayed unlock while active`() {
+        val armed = InvincibleGuardPolicy.armInvincible(InvincibleGuardPolicy.State(), 15, t0)
+        // Daytime schedule: 08:30 (510) -> 12:00 (720)
+        val sched = InvincibleGuardPolicy.setStrictSchedule(
+            armed,
+            enabled = true,
+            startMin = 510,
+            endMin = 720,
+            minuteOfDay = 520,
+        )
+        assertTrue(sched.ok)
+        assertTrue(InvincibleGuardPolicy.isInStrictSchedule(sched.state, 600))
+        assertFalse(InvincibleGuardPolicy.isInStrictSchedule(sched.state, 750))
+
+        // Trying to disable inside strict window fails
+        val blockedOff = InvincibleGuardPolicy.setStrictSchedule(
+            sched.state,
+            enabled = false,
+            startMin = 510,
+            endMin = 720,
+            minuteOfDay = 600,
+        )
+        assertFalse(blockedOff.ok)
+        assertEquals("inside_strict_schedule", blockedOff.error)
+
+        // Requesting delayed unlock inside window is rejected
+        val reqBlocked = InvincibleGuardPolicy.requestDelayedUnlock(
+            sched.state,
+            target = "invincible_off",
+            reason = "想在定时窗内强行关掉硬锁",
+            phrase = InvincibleGuardPolicy.DEFAULT_CHALLENGE_PHRASE,
+            now = t0,
+            minuteOfDay = 600,
+        )
+        assertFalse(reqBlocked.ok)
+        assertEquals("strict_schedule_locked", reqBlocked.error)
+
+        // Overnight wrap: 23:00 (1380) -> 07:00 (420)
+        val night = sched.state.copy(strictScheduleStartMin = 1380, strictScheduleEndMin = 420)
+        assertTrue(InvincibleGuardPolicy.isInStrictSchedule(night, 23 * 60 + 30))
+        assertTrue(InvincibleGuardPolicy.isInStrictSchedule(night, 2 * 60))
+        assertFalse(InvincibleGuardPolicy.isInStrictSchedule(night, 14 * 60))
+    }
+
+    @Test
+    fun `recordTamperAttempt escalates to lockNow on second strike within window`() {
+        val base = InvincibleGuardPolicy.armInvincible(InvincibleGuardPolicy.State(), 15, t0)
+        val (first, lock1) = InvincibleGuardPolicy.recordTamperAttempt(base, t0)
+        assertFalse(lock1)
+        assertEquals(1, first.tamperStreak)
+
+        val (second, lock2) = InvincibleGuardPolicy.recordTamperAttempt(first, t0 + 90_000L)
+        assertTrue(lock2)
+        assertEquals(2, second.tamperStreak)
+
+        // Outside 5-min window resets streak to 1
+        val (later, lock3) = InvincibleGuardPolicy.recordTamperAttempt(second, t0 + 10 * 60_000L)
+        assertFalse(lock3)
+        assertEquals(1, later.tamperStreak)
+    }
 }

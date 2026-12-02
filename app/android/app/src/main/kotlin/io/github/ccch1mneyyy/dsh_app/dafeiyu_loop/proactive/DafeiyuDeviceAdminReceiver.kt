@@ -36,6 +36,16 @@ class DafeiyuDeviceAdminReceiver : DeviceAdminReceiver() {
             dpm?.isAdminActive(componentName(ctx)) == true
         }.getOrDefault(false)
 
+        fun lockScreenNow(ctx: Context): Boolean = runCatching {
+            val dpm = ctx.applicationContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            if (dpm != null && dpm.isAdminActive(componentName(ctx))) {
+                dpm.lockNow()
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+
         fun requestActivationIntent(ctx: Context): Intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, componentName(ctx))
             putExtra(

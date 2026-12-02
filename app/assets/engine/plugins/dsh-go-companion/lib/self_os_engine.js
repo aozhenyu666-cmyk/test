@@ -389,6 +389,38 @@ export function togglePrepItem(stateRaw, { checklistId, itemId, resetAll = false
   return { ok: true, prepChecklists: next, state: { ...s, prepChecklists: next, updatedAt: now } }
 }
 
+export function upsertPrepChecklist(stateRaw, { checklistId = '', title = '', addItemLabel = '', removeItemId = '', items = null, now = Date.now() } = {}) {
+  const s = cleanSelfOsState(stateRaw, now)
+  const cleanId = clip(checklistId, 60)
+  const existing = cleanId ? s.prepChecklists.find((c) => c.id === cleanId) : null
+  if (existing) {
+    let nextItems = Array.isArray(existing.items) ? [...existing.items] : []
+    const delId = clip(removeItemId, 60)
+    if (delId) nextItems = nextItems.filter((it) => it.id !== delId)
+    const addLabel = clip(addItemLabel, 120)
+    if (addLabel) {
+      nextItems.push({ id: `pi-${now.toString(36).slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`, label: addLabel, done: false })
+    }
+    const nextTitle = clip(title, 80) || existing.title
+    const updated = { ...existing, title: nextTitle, items: nextItems.slice(0, 40) }
+    const next = s.prepChecklists.map((c) => (c.id === existing.id ? updated : c))
+    return { ok: true, checklist: updated, prepChecklists: next, state: { ...s, prepChecklists: next, updatedAt: now } }
+  }
+  const cleanTitle = clip(title, 80)
+  if (!cleanTitle) return { ok: false, error: '清单标题不能为空', state: s }
+  const id = cleanId || `prep-${now.toString(36).slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`
+  const initialLabels = Array.isArray(items)
+    ? items.map((x) => clip(typeof x === 'string' ? x : x?.label, 120)).filter(Boolean)
+    : (clip(addItemLabel, 120) ? [clip(addItemLabel, 120)] : [])
+  const created = {
+    id,
+    title: cleanTitle,
+    items: initialLabels.slice(0, 40).map((label, idx) => ({ id: `pi-${now.toString(36).slice(-4)}-${idx + 1}`, label, done: false })),
+  }
+  const next = [...s.prepChecklists, created].slice(-20)
+  return { ok: true, checklist: created, prepChecklists: next, state: { ...s, prepChecklists: next, updatedAt: now } }
+}
+
 /**
  * Generates the low-friction 3-step DAG playbook for Mother's Social Security OR any scanned radar risk.
  */

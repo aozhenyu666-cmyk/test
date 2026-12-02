@@ -13,6 +13,7 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
 import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ProactiveRuntime
+import io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ShortVideoGuard
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yHealth
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.A11yHealthFile
@@ -133,6 +134,7 @@ object DafeiyuA11yHooks {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val hit = wechat.onWindow(event.packageName?.toString(), event.className?.toString(), now)
             if (hit != null) runCatching { ProactiveRuntime.onWechatHit(hit.page, hit.dwellMs) }
+            runCatching { ShortVideoGuard.onWindow(service, event.packageName?.toString(), event.className?.toString()) }
         }
         runCatching { LoopRuntime.onEvent(service, event) }
     }

@@ -634,6 +634,23 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                 }.getOrDefault(false)
                 result.success(launched)
             }
+            "setStrictSchedule" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                val startMin = (call.argument<Number>("startMin")?.toInt() ?: (8 * 60 + 30)).coerceIn(0, 1439)
+                val endMin = (call.argument<Number>("endMin")?.toInt() ?: (12 * 60)).coerceIn(0, 1439)
+                result.success(InvincibleGuardStore.setStrictSchedule(context, enabled, startMin, endMin))
+            }
+            "setShortVideoGuard" -> {
+                ShortVideoGuard.updateConfig(
+                    context,
+                    enabled = call.argument<Boolean>("enabled"),
+                    blockWechatFinder = call.argument<Boolean>("blockWechatFinder"),
+                    blockBiliShorts = call.argument<Boolean>("blockBiliShorts"),
+                    blockDouyinKuaishou = call.argument<Boolean>("blockDouyinKuaishou"),
+                    blockXhsVideo = call.argument<Boolean>("blockXhsVideo"),
+                )
+                result.success(InvincibleGuardStore.statusMap(context))
+            }
             else -> result.notImplemented()
         }
     }

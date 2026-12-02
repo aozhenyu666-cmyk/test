@@ -332,6 +332,7 @@ class DependencyRailList extends StatelessWidget {
     required this.onStartTap,
     required this.onVerifyTap,
     required this.onDropTap,
+    this.onEdgeTap,
   });
 
   final List<Map<String, dynamic>> tasks;
@@ -341,6 +342,7 @@ class DependencyRailList extends StatelessWidget {
   final ValueChanged<Map<String, dynamic>> onStartTap;
   final ValueChanged<Map<String, dynamic>> onVerifyTap;
   final ValueChanged<Map<String, dynamic>> onDropTap;
+  final ValueChanged<Map<String, dynamic>>? onEdgeTap;
 
   @override
   Widget build(BuildContext context) {
@@ -391,6 +393,7 @@ class DependencyRailList extends StatelessWidget {
                       onStartTap: () => onStartTap(t),
                       onVerifyTap: () => onVerifyTap(t),
                       onDropTap: () => onDropTap(t),
+                      onEdgeTap: onEdgeTap == null ? null : () => onEdgeTap!(t),
                     ),
                   ),
                 ),
@@ -410,6 +413,7 @@ class _DagTaskRowCard extends StatelessWidget {
     required this.onStartTap,
     required this.onVerifyTap,
     required this.onDropTap,
+    this.onEdgeTap,
   });
 
   final Map<String, dynamic> task;
@@ -418,6 +422,7 @@ class _DagTaskRowCard extends StatelessWidget {
   final VoidCallback onStartTap;
   final VoidCallback onVerifyTap;
   final VoidCallback onDropTap;
+  final VoidCallback? onEdgeTap;
 
   String _dueLabel() {
     final eff = '${task['effectiveDue'] ?? ''}';
@@ -554,9 +559,21 @@ class _DagTaskRowCard extends StatelessWidget {
                   child: Text(isRunning ? '验收' : '开窗'),
                 ),
                 const SizedBox(height: 3),
-                GestureDetector(
-                  onTap: onDropTap,
-                  child: const Text('放弃不堵', style: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 10)),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (onEdgeTap != null) ...[
+                      GestureDetector(
+                        onTap: onEdgeTap,
+                        child: const Text('连线', style: TextStyle(color: EditorialTokens.sky, fontSize: 10, fontWeight: FontWeight.w700)),
+                      ),
+                      const Text('·', style: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 10)),
+                    ],
+                    GestureDetector(
+                      onTap: onDropTap,
+                      child: const Text('放弃不堵', style: TextStyle(color: EditorialTokens.inkSubtle, fontSize: 10)),
+                    ),
+                  ],
                 ),
               ],
             )

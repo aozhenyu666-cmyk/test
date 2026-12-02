@@ -43,8 +43,10 @@ class _CompanyWarRoomPageState extends State<CompanyWarRoomPage> {
   bool _loading = true;
   bool _busy = false;
   String _selectedFolderId = '';
+  String _layerFilter = ''; // '' | 'initial' | 'trial' | 'iterate'
   String _energyGear = 'normal'; // 'full' | 'normal' | 'rescue3m'
   bool _showLegacyHorizons = false;
+  bool _showDailyPnl = false;
 
   Map<String, dynamic> _dagBoard = const {};
   Map<String, dynamic> _company = const {};
@@ -174,6 +176,145 @@ Step 2 | 目标：<下一步> | 需调用：<所需App> 20m | 奖励：+20m
       await _refresh();
       _toast('已添加单步「${EditorialTokens.asMap(res['task'])['title'] ?? ''}」到依赖轨道');
     }
+  }
+
+  Future<void> _openCreateFolderDialog() async {
+    final res = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _CreateFolderDialog(channel: _channel),
+    );
+    if (res != null && res['ok'] == true) {
+      final folder = EditorialTokens.asMap(res['folder']);
+      setState(() => _selectedFolderId = '${folder['id'] ?? _selectedFolderId}');
+      await _refresh();
+      _toast('已创建新轨道「${folder['name'] ?? ''}」');
+    }
+  }
+
+  Future<void> _openCloneFolderDialog() async {
+    if (_selectedFolderId.isEmpty) {
+      _toast('请先在下方轨道条点击选中一条要复制的轨道');
+      return;
+    }
+    final newName = await MengToPromptDialog.show(
+      context,
+      title: '克隆当前轨道模板',
+      subtitle: '连同步骤节点与前置依赖连线一键复制到新战役（自动重置为待做状态）。',
+      labelText: '新轨道名称 *',
+      hintText: '如：2026 国考二轮套题冲刺',
+      confirmLabel: '确认克隆',
+    );
+    if (newName == null || newName.isEmpty) return;
+    setState(() => _busy = true);
+    final res = await _channel.dagOp({
+      'action': 'clone_template',
+      'folderId': _selectedFolderId,
+      'newName': newName,
+    });
+    await _refresh();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (res?['ok'] == true) {
+      final f = EditorialTokens.asMap(res?['folder']);
+      if ('${f['id'] ?? ''}'.isNotEmpty) setState(() => _selectedFolderId = '${f['id']}');
+      _toast('已克隆轨道模板「$newName」');
+    } else {
+      _toast('${res?['error'] ?? '克隆失败'}');
+    }
+  }
+
+  Future<void> _openManageEdgesSheet(Map<String, dynamic> task, List<Map<String, dynamic>> folderTasks, List<List<String>> edges) async {
+    final tid = '${task['id'] ?? ''}';
+    final peers = folderTasks.where((t) => '${t['id'] ?? ''}' != tid).toList();
+    if (peers.isEmpty) {
+      _toast('同一轨道至少需要 2 个步骤才可建立前置依赖连线');
+      return;
+    }
+    final existingBefores = {
+      for (final e in edges)
+        if (e.length >= 2 && e[1] == tid) e[0],
+    };
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.viewInsetsOf(ctx).bottom + 14),
+        child: MengToFrostedShell(
+          highlighted: true,
+          radius: 24,
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SheetDragHandle(
+                  eyebrow: 'NEXTTODO // KAHN DAG EDGES',
+                  title: '前置连线 · ${task['title'] ?? ''}',
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  '勾选必须先完成的步骤（自动运行 Kahn 环路检测 + 传递约简）',
+                  style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                for (final p in peers)
+                  CheckboxListTile(
+                    value: existingBefores.contains('${p['id']}'),
+                    activeColor: EditorialTokens.goldBright,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${p['title'] ?? ''}', style: const TextStyle(color: EditorialTokens.ink, fontSize: 13)),
+                    onChanged: (v) async {
+                      final beforeId = '${p['id'] ?? ''}';
+                      final act = v == true ? 'add_edge' : 'remove_edge';
+                      final res = await _channel.dagOp({'action': act, 'beforeId': beforeId, 'afterId': tid});
+                      if (!ctx.mounted) return;
+                      if (res?['ok'] == true) {
+                        Navigator.of(ctx).pop();
+                        await _refresh();
+                        _toast(v == true ? '已连接前置依赖' : '已移除前置依赖');
+                      } else {
+                        _toast('${res?['error'] ?? '连线被 DAG 环路保护拦截'}');
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openLogOfflineDialog() async {
+    final res = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _LogOfflineSessionDialog(channel: _channel),
+    );
+    if (res != null && res['ok'] == true) {
+      await _refresh();
+      _toast('已记入 Tally 时间损益与推进台（实然时段，不影响真验收计数）');
+    }
+  }
+
+  Future<void> _openSingleStepFocusPage(Map<String, dynamic> activeTask, Map<String, dynamic> runState) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _SingleStepFocusPage(
+          task: activeTask,
+          runState: runState,
+          onThrowInspiration: () => unawaited(_throwInspirationQuick('${activeTask['id'] ?? ''}')),
+          onStop: () async {
+            await _channel.dagOp({'action': 'stop_run'});
+            if (mounted) await _refresh();
+          },
+          onVerify: () => unawaited(_openVerifySheet(activeTask)),
+        ),
+      ),
+    );
+    if (mounted) unawaited(_refresh());
   }
 
   Future<void> _setWorkspacePreset(String preset) async {
@@ -750,9 +891,12 @@ Step 2 | 目标：<下一步> | 需调用：<所需App> 20m | 奖励：+20m
   Widget build(BuildContext context) {
     final folders = EditorialTokens.asListOfMaps(_dagBoard['folders']).where((f) => f['archived'] != true).toList();
     final allTasks = EditorialTokens.asListOfMaps(_dagBoard['tasks']);
-    final filteredTasks = _selectedFolderId.isEmpty
+    final folderTasks = _selectedFolderId.isEmpty
         ? allTasks
         : allTasks.where((t) => '${t['folderId'] ?? ''}' == _selectedFolderId).toList();
+    final filteredTasks = _layerFilter.isEmpty
+        ? folderTasks
+        : folderTasks.where((t) => '${t['layer'] ?? 'trial'}' == _layerFilter).toList();
     final rawEdges = (_dagBoard['edges'] is List)
         ? [
             for (final e in _dagBoard['edges'] as List)
@@ -773,6 +917,9 @@ Step 2 | 目标：<下一步> | 需调用：<所需App> 20m | 奖励：+20m
     final importantDays = EditorialTokens.asListOfMaps(_selfOs['importantDays']);
     final brickMap = EditorialTokens.asMap(_jitStatus['brick']);
     final rewardPool = EditorialTokens.asMap(_jitStatus['rewardPool']);
+    final dtReceipts = EditorialTokens.asListOfMaps(rewardPool['deepTutorReceipts']);
+    final patinaLogs = EditorialTokens.asListOfMaps(rewardPool['patinaLogs']);
+    final pnlRows = EditorialTokens.asListOfMaps(pnl7d['rows']);
     final wc = EditorialTokens.asMap(_selfOs['workspaceConfig']);
     final preset = '${wc['preset'] ?? 'cabinet'}';
     final brickOn = brickMap['invincibleBrick'] == true;
@@ -998,9 +1145,100 @@ Step 2 | 目标：<下一步> | 需调用：<所需App> 20m | 奖励：+20m
                             ],
                             if (_enabled('cfo_pnl') && pnl7d.isNotEmpty) ...[
                               CfoTimePnlBar(pnl7d: pnl7d, drift: drift),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  ActionChip(
+                                    key: const ValueKey('warroom-log-offline-btn'),
+                                    avatar: const Icon(Icons.edit_calendar_outlined, size: 14, color: EditorialTokens.goldBright),
+                                    label: const Text('+ 补录纸质学习', style: TextStyle(fontSize: 11)),
+                                    onPressed: _busy ? null : () => unawaited(_openLogOfflineDialog()),
+                                  ),
+                                  ActionChip(
+                                    key: const ValueKey('warroom-toggle-daily-pnl-btn'),
+                                    avatar: Icon(_showDailyPnl ? Icons.expand_less : Icons.list_alt_rounded, size: 14, color: EditorialTokens.inkMuted),
+                                    label: Text(_showDailyPnl ? '收起 7D 明细' : '7D 每日时间账本', style: const TextStyle(fontSize: 11)),
+                                    onPressed: () => setState(() => _showDailyPnl = !_showDailyPnl),
+                                  ),
+                                ],
+                              ),
+                              if (_showDailyPnl && pnlRows.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                MengToGlassCard(
+                                  padding: const EdgeInsets.all(10),
+                                  elevation: MengToElevation.none,
+                                  child: Column(
+                                    children: [
+                                      for (final row in pnlRows.reversed)
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 3),
+                                          child: Row(
+                                            children: [
+                                              Text('${row['day'] ?? ''}', style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.ink, fontSize: 11, fontWeight: FontWeight.w700)),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  '主线 ${row['primaryMin'] ?? 0}m · 辅线 ${row['secondaryBdMin'] ?? 0}m · 泄漏 ${row['leakageMin'] ?? 0}m',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 10.5),
+                                                ),
+                                              ),
+                                              MonoTag(text: '${row['verifiedDone'] ?? 0}步', color: EditorialTokens.emerald),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 10),
                             ],
+                            // PC DeepTutor & Patina Receipt Card (with pc_unknown zero-penalty fallback)
+                            MengToGlassCard(
+                              key: const ValueKey('warroom-pc-bridge-card'),
+                              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                              elevation: MengToElevation.none,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SectionHeaderRule(
+                                    index: '02B',
+                                    title: 'PC 协同 · DeepTutor / Patina',
+                                    trailing: MonoTag(
+                                      text: dtReceipts.isNotEmpty || patinaLogs.isNotEmpty ? 'PC SYNCED' : 'PC_UNKNOWN',
+                                      color: dtReceipts.isNotEmpty || patinaLogs.isNotEmpty ? EditorialTokens.emerald : EditorialTokens.inkMuted,
+                                    ),
+                                  ),
+                                  if (dtReceipts.isEmpty && patinaLogs.isEmpty)
+                                    const Text(
+                                      '电脑未开机或尚未回传回执（pc_unknown 零扣分保护生效中 · 在 PC 运行 tooling/pc-companion-sync/sync.mjs 自动同步）',
+                                      style: TextStyle(color: EditorialTokens.inkMuted, fontSize: 11.5, height: 1.4),
+                                    )
+                                  else ...[
+                                    if (dtReceipts.isNotEmpty)
+                                      Text(
+                                        'DeepTutor 最近验卷：${dtReceipts.last['score'] ?? 0} 分 · ${dtReceipts.last['focusMinutes'] ?? 0}m${dtReceipts.last['passed'] == true ? ' · 已自动点亮轨道' : ''}',
+                                        style: const TextStyle(color: EditorialTokens.ink, fontSize: 12, fontWeight: FontWeight.w700),
+                                      ),
+                                    if (patinaLogs.isNotEmpty) ...[
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        'Patina PC专注（${patinaLogs.last['day'] ?? ''}）：主线 ${patinaLogs.last['primaryMinutes'] ?? 0}m · 听课音频活跃 ${patinaLogs.last['audioActiveMinutes'] ?? 0}m',
+                                        style: const TextStyle(color: EditorialTokens.inkMuted, fontSize: 11.5),
+                                      ),
+                                    ],
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
                             if (campaigns.isNotEmpty) ...[
+                              CampaignGanttChart(campaigns: campaigns, folders: folders, todayYmd: todayYmd),
+                              const SizedBox(height: 12),
                               HillChartCard(campaigns: campaigns),
                               const SizedBox(height: 12),
                             ],
@@ -1060,6 +1298,42 @@ Step 2 | 目标：<下一步> | 需调用：<所需App> 20m | 奖励：+20m
                                     label: const Text('+ 单步入轨', style: TextStyle(fontSize: 11)),
                                     onPressed: _busy ? null : () => unawaited(_openQuickAddTaskDialog()),
                                   ),
+                                  ActionChip(
+                                    key: const ValueKey('warroom-new-folder-btn'),
+                                    avatar: const Icon(Icons.create_new_folder_outlined, size: 14, color: EditorialTokens.emerald),
+                                    label: const Text('+ 新轨道', style: TextStyle(fontSize: 11)),
+                                    onPressed: _busy ? null : () => unawaited(_openCreateFolderDialog()),
+                                  ),
+                                  if (_selectedFolderId.isNotEmpty)
+                                    ActionChip(
+                                      key: const ValueKey('warroom-clone-folder-btn'),
+                                      avatar: const Icon(Icons.copy_rounded, size: 14, color: EditorialTokens.inkMuted),
+                                      label: const Text('克隆模板', style: TextStyle(fontSize: 11)),
+                                      onPressed: _busy ? null : () => unawaited(_openCloneFolderDialog()),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text('舒时层级:', style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkSubtle, fontSize: 10)),
+                                  for (final item in const [
+                                    ('', '全部'),
+                                    ('initial', '初稿'),
+                                    ('trial', '试跑'),
+                                    ('iterate', '迭代'),
+                                  ])
+                                    ChoiceChip(
+                                      label: Text(item.$2, style: const TextStyle(fontSize: 10.5)),
+                                      visualDensity: VisualDensity.compact,
+                                      selected: _layerFilter == item.$1,
+                                      onSelected: (_) => setState(() => _layerFilter = item.$1),
+                                    ),
                                 ],
                               ),
                             ),
@@ -1097,6 +1371,7 @@ Step 2 | 目标：<下一步> | 需调用：<所需App> 20m | 奖励：+20m
                               todayYmd: todayYmd,
                               onStartTap: (t) => unawaited(_openJitLaunchSheet(t)),
                               onVerifyTap: (t) => unawaited(_openVerifySheet(t)),
+                              onEdgeTap: (t) => unawaited(_openManageEdgesSheet(t, folderTasks, rawEdges)),
                               onDropTap: (t) async {
                                 await _channel.dagOp({'action': 'drop_task', 'taskId': '${t['id']}', 'dropped': true});
                                 await _refresh();
@@ -1156,6 +1431,7 @@ Step 2 | 目标：<下一步> | 需调用：<所需App> 20m | 奖励：+20m
                     ShushiRunDock(
                       activeTask: activeTask,
                       runState: runState,
+                      onFocusTap: activeTask == null ? null : () => unawaited(_openSingleStepFocusPage(activeTask, runState)),
                       onThrowInspiration: () {
                         if (activeTask != null) unawaited(_throwInspirationQuick('${activeTask['id']}'));
                       },
@@ -1378,6 +1654,331 @@ class _QuickAddDagTaskDialogState extends State<_QuickAddDagTaskDialog> {
           child: const Text('入轨'),
         ),
       ],
+    );
+  }
+}
+
+class _CreateFolderDialog extends StatefulWidget {
+  const _CreateFolderDialog({required this.channel});
+  final ProactiveChannel channel;
+
+  @override
+  State<_CreateFolderDialog> createState() => _CreateFolderDialogState();
+}
+
+class _CreateFolderDialogState extends State<_CreateFolderDialog> {
+  final _nameCtrl = TextEditingController();
+  final _ddlCtrl = TextEditingController();
+  String _track = 'primary';
+  int _appetiteMin = 600;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _ddlCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = '请输入战役轨道名称');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final res = await widget.channel.dagOp({
+      'action': 'upsert_folder',
+      'name': name,
+      'track': _track,
+      'appetiteMinutes': _appetiteMin,
+      if (_ddlCtrl.text.trim().isNotEmpty) 'externalDeadline': _ddlCtrl.text.trim(),
+    });
+    if (!mounted) return;
+    if (res?['ok'] == true) {
+      Navigator.of(context).pop(res);
+    } else {
+      setState(() {
+        _submitting = false;
+        _error = '${res?['error'] ?? '创建轨道被 WIP 闸门拦截'}';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: EditorialTokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: EditorialTokens.hairlineStrong),
+      ),
+      title: const Text('新建 NextTodo 战役轨道', style: TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800)),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                autofocus: true,
+                style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
+                decoration: const InputDecoration(labelText: '轨道/战役名称 *', hintText: '如：国考资料分析 14 天突击'),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final tr in const [('primary', '主航道'), ('risk_desk', '风控拆弹'), ('secondary', '辅线')])
+                    ChoiceChip(
+                      label: Text(tr.$2, style: const TextStyle(fontSize: 11)),
+                      selected: _track == tr.$1,
+                      onSelected: (_) => setState(() => _track = tr.$1),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _ddlCtrl,
+                style: const TextStyle(color: EditorialTokens.ink, fontSize: 12.5),
+                decoration: const InputDecoration(labelText: '外部硬截止日期（YYYY-MM-DD，可选）'),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('食欲预算:', style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.inkMuted, fontSize: 10.5)),
+                  for (final m in const [180, 360, 600, 1200])
+                    ChoiceChip(
+                      label: Text('${m ~/ 60}h', style: EditorialTokens.monoStyle.copyWith(fontSize: 11)),
+                      selected: _appetiteMin == m,
+                      onSelected: (_) => setState(() => _appetiteMin = m),
+                    ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: EditorialTokens.crimson, fontSize: 11.5)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(null), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
+          onPressed: _submitting ? null : () => unawaited(_submit()),
+          child: const Text('创建轨道'),
+        ),
+      ],
+    );
+  }
+}
+
+class _LogOfflineSessionDialog extends StatefulWidget {
+  const _LogOfflineSessionDialog({required this.channel});
+  final ProactiveChannel channel;
+
+  @override
+  State<_LogOfflineSessionDialog> createState() => _LogOfflineSessionDialogState();
+}
+
+class _LogOfflineSessionDialogState extends State<_LogOfflineSessionDialog> {
+  final _noteCtrl = TextEditingController();
+  int _minutes = 30;
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() => _submitting = true);
+    final res = await widget.channel.selfOsOp({
+      'action': 'practice_session',
+      'domainId': 'dom-exam',
+      'minutes': _minutes,
+      'note': _noteCtrl.text.trim().isEmpty ? '离线纸质学习 ${_minutes}m' : _noteCtrl.text.trim(),
+    });
+    if (!mounted) return;
+    Navigator.of(context).pop(res);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: EditorialTokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: EditorialTokens.hairlineStrong),
+      ),
+      title: const Text('补录离线纸质学习时段', style: TextStyle(color: EditorialTokens.ink, fontSize: 15.5, fontWeight: FontWeight.w800)),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final m in const [15, 30, 45, 60, 90])
+                    ChoiceChip(
+                      label: Text('${m}m', style: EditorialTokens.monoStyle.copyWith(fontSize: 11)),
+                      selected: _minutes == m,
+                      onSelected: (_) => setState(() => _minutes = m),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _noteCtrl,
+                maxLines: 2,
+                style: const TextStyle(color: EditorialTokens.ink, fontSize: 13),
+                decoration: const InputDecoration(labelText: '客观产出记录（可选）', hintText: '如：纸质行测套卷资料分析 20 题'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(null), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: EditorialTokens.primaryCta, foregroundColor: Colors.white),
+          onPressed: _submitting ? null : () => unawaited(_submit()),
+          child: const Text('记入时间账本'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 舒时 Shushi 无干扰单步极简专注屏：仅保留当前这一步与 1 秒杂念采集。
+class _SingleStepFocusPage extends StatelessWidget {
+  const _SingleStepFocusPage({
+    required this.task,
+    required this.runState,
+    required this.onThrowInspiration,
+    required this.onStop,
+    required this.onVerify,
+  });
+
+  final Map<String, dynamic> task;
+  final Map<String, dynamic> runState;
+  final VoidCallback onThrowInspiration;
+  final VoidCallback onStop;
+  final VoidCallback onVerify;
+
+  @override
+  Widget build(BuildContext context) {
+    final allowApps = (runState['allowApps'] is List) ? (runState['allowApps'] as List).map((e) => '$e').toList() : const <String>[];
+    final revealBody = '${task['revealBody'] ?? task['description'] ?? ''}';
+    final thinkPrompt = '${task['thinkPrompt'] ?? ''}';
+    final leaseUntil = EditorialTokens.asInt(runState['leaseUntilMs']);
+    final remMin = leaseUntil > 0
+        ? ((leaseUntil - DateTime.now().millisecondsSinceEpoch) / 60000).ceil().clamp(0, 999)
+        : EditorialTokens.asInt(task['leaseMinutes'], 15);
+
+    return Theme(
+      data: EditorialTokens.lightTheme(),
+      child: Scaffold(
+        backgroundColor: EditorialTokens.bg,
+        appBar: AppBar(
+          backgroundColor: EditorialTokens.bg,
+          foregroundColor: EditorialTokens.ink,
+          elevation: 0,
+          title: Text('SHUSHI // SINGLE-STEP FOCUS', style: EditorialTokens.monoStyle.copyWith(color: EditorialTokens.goldBright, fontSize: 11, fontWeight: FontWeight.w800)),
+        ),
+        body: ContainerGuideFrame(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                MengToGlassCard(
+                  highlighted: true,
+                  showCorners: true,
+                  elevation: MengToElevation.md,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      MonoTag(text: 'JIT LEASE · REMAINING ${remMin}M', color: EditorialTokens.goldBright),
+                      const SizedBox(height: 10),
+                      Text(
+                        '${task['title'] ?? '单步聚焦'}',
+                        style: const TextStyle(color: EditorialTokens.ink, fontSize: 20, fontWeight: FontWeight.w800, height: 1.3),
+                      ),
+                      if (allowApps.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final a in allowApps) MonoTag(text: a, color: EditorialTokens.sky),
+                          ],
+                        ),
+                      ],
+                      if (revealBody.isNotEmpty) ...[
+                        const Divider(color: EditorialTokens.hairline, height: 22),
+                        Text(revealBody, style: const TextStyle(color: EditorialTokens.inkBody, fontSize: 13.5, height: 1.55)),
+                      ],
+                      if (thinkPrompt.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text('思考验收点：$thinkPrompt', style: const TextStyle(color: EditorialTokens.emerald, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      ],
+                    ],
+                  ),
+                ),
+                const Spacer(),
+                OutlinedButton.icon(
+                  onPressed: onThrowInspiration,
+                  icon: const Icon(Icons.bolt_rounded, color: EditorialTokens.sky),
+                  label: const Text('突发杂念 · 1 秒丢进中转匣（绝不切出当下）'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          onStop();
+                          Navigator.of(context).pop();
+                        },
+                        child: const Text('暂停并回砖'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: EditorialTokens.emerald, foregroundColor: Colors.white),
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          onVerify();
+                        },
+                        child: const Text('完成 · 交货验收', style: TextStyle(fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
