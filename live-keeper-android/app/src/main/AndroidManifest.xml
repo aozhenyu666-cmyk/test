@@ -28,6 +28,7 @@
         <package android:name="com.v2ray.ang" />
         <package android:name="com.github.metacubex.clash.meta" />
         <package android:name="com.github.kr328.clash" />
+        <package android:name="moe.shizuku.privileged.api" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
@@ -175,5 +176,13 @@
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_KEEPALIVE_WATCHDOG" />
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>

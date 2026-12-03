@@ -28,6 +28,7 @@ enum class AutoState {
     CLICK_LIVE,
     VERIFY_LIVE,
     CLICK_SHARE,
+    CLICK_SHARE_CONFIRM,
     CLICK_CAMERA,
     DONE,
     ABORTED,
@@ -93,12 +94,26 @@ object GeminiNodeMatcher {
     private val EXCLUDED_LIVE = listOf("end live", "结束 live", "结束live", "leave live", "退出 live", "退出live", "close live", "关闭 live", "stop live", "停止 live", "live caption", "实时字幕", "live wallpaper", "动态壁纸")
     private val LIVE_EXACT = setOf("live", "go live", "gemini live", "开启 live", "开启live", "进入 live", "进入live", "打开 live", "打开live", "start live", "talk live", "实时语音", "live 语音", "live语音")
     private val LIVE_PHRASES = listOf("gemini live", "go live", "开启 live", "开启live", "进入 live", "进入live", "start live", "talk live", "live mode", "live 模式")
-    private val ACTIVE_LIVE_DIRECT = listOf("正在聆听", "end live", "结束 live", "结束live", "结束语音", "tap to interrupt", "轻触可打断", "正在连接")
+    private val ACTIVE_LIVE_DIRECT = listOf(
+        "正在聆听", "正在收听", "与 gemini 对话", "已连接", "停止共享", "停止屏幕共享",
+        "end live", "结束 live", "结束live", "结束语音", "tap to interrupt", "轻触可打断", "正在连接", "stop sharing",
+    )
     private val ENDED_LIVE_MARKERS = listOf("实时会话已结束", "live 会话已结束", "会话已结束", "live session ended", "session ended", "ask gemini", "向 gemini 提问", "输入提示")
-    private val LIVE_CONTROL_MARKERS = listOf("静音", "取消静音", "挂断", "共享屏幕", "停止共享", "mute", "unmute", "hang up", "video", "摄像头")
+    private val LIVE_CONTROL_MARKERS = listOf(
+        "静音", "取消静音", "挂断", "共享屏幕", "停止共享", "暂停", "继续", "关闭", "结束", "麦克风",
+        "mute", "unmute", "hang up", "video", "摄像头", "pause", "resume", "hold", "close", "end", "mic",
+    )
+    private val DISTINCT_CALL_CONTROL_ANCHORS = listOf(
+        "共享屏幕", "摄像头", "静音", "取消静音", "挂断", "麦克风", "mute", "hang up", "video",
+    )
     private val EXCLUDED_SHARE = listOf("stop sharing", "stop screen", "end sharing", "停止共享", "关闭共享", "结束共享", "停止投屏", "结束投屏", "cancel", "取消")
     private val SHARE_EXACT = setOf("share screen", "screen share", "share your screen", "共享屏幕", "屏幕共享", "分享屏幕", "投屏")
     private val SHARE_PHRASES = listOf("share screen", "screen share", "share your screen", "共享屏幕", "屏幕共享", "分享屏幕")
+    private val EXCLUDED_PROJECTION_CONFIRM = listOf("取消", "cancel", "拒绝", "deny", "don't", "do not", "不允许", "停止", "stop")
+    private val PROJECTION_OPTION_EXACT = setOf("共享整个屏幕", "整个屏幕", "entire screen", "share entire screen")
+    private val PROJECTION_OPTION_PHRASES = listOf("共享整个屏幕", "整个屏幕", "entire screen", "share entire screen")
+    private val PROJECTION_START_EXACT = setOf("立即开始", "开始共享", "允许", "start now", "share screen", "allow", "start")
+    private val PROJECTION_START_PHRASES = listOf("立即开始", "开始共享", "start now", "start recording", "start casting")
     private val EXCLUDED_CAMERA = listOf("switch camera", "flip camera", "turn off camera", "stop video", "关闭摄像头", "停止视频", "翻转摄像头", "切换摄像头", "前置", "后置")
     private val CAMERA_EXACT = setOf("camera", "video", "turn on camera", "open camera", "开启摄像头", "打开摄像头", "开启视频", "摄像头", "视频通话")
     private val CAMERA_PHRASES = listOf("turn on camera", "open camera", "开启摄像头", "打开摄像头", "开启视频", "video call", "视频通话")
@@ -149,6 +164,12 @@ object GeminiNodeMatcher {
     fun findScreenShareButton(nodes: List<UiNodeSnapshot>, requireGemini: Boolean = true): UiNodeSnapshot? =
         findScoredButton(nodes, requireGemini, EXCLUDED_SHARE, SHARE_EXACT, SHARE_PHRASES, listOf("share_screen", "screen_share", "live_screen_share"))
 
+    fun findMediaProjectionOptionButton(nodes: List<UiNodeSnapshot>): UiNodeSnapshot? =
+        findScoredButton(nodes, false, EXCLUDED_PROJECTION_CONFIRM, PROJECTION_OPTION_EXACT, PROJECTION_OPTION_PHRASES, listOf("screen_share_mode", "entire_screen"), allowAnyPackage = true)
+
+    fun findMediaProjectionStartButton(nodes: List<UiNodeSnapshot>): UiNodeSnapshot? =
+        findScoredButton(nodes, false, EXCLUDED_PROJECTION_CONFIRM, PROJECTION_START_EXACT, PROJECTION_START_PHRASES, listOf("button1", "accept", "positive", "start_now"), allowAnyPackage = true)
+
     fun findCameraButton(nodes: List<UiNodeSnapshot>, requireGemini: Boolean = true): UiNodeSnapshot? =
         findScoredButton(nodes, requireGemini, EXCLUDED_CAMERA, CAMERA_EXACT, CAMERA_PHRASES, listOf("video_button", "camera_button", "live_camera"))
 
@@ -159,12 +180,13 @@ object GeminiNodeMatcher {
         exactSet: Set<String>,
         phrases: List<String>,
         idTokens: List<String>,
+        allowAnyPackage: Boolean = false,
         extraIdMatch: (String) -> Boolean = { false },
     ): UiNodeSnapshot? {
         var best: UiNodeSnapshot? = null
         var bestScore = Int.MIN_VALUE
         for (n in nodes) {
-            if (!n.isVisibleToUser || !n.isEnabled || !pkgAllowed(n, requireGemini)) continue
+            if (!n.isVisibleToUser || !n.isEnabled || (!allowAnyPackage && !pkgAllowed(n, requireGemini))) continue
             if (n.isEditable || n.className.contains("EditText", ignoreCase = true)) continue
             val t = n.text.trim().lowercase()
             val d = n.contentDescription.trim().lowercase()
@@ -210,7 +232,10 @@ object GeminiNodeMatcher {
         if (low.isEmpty()) return false
         if (ACTIVE_LIVE_DIRECT.any { low.contains(it) }) return true
         if (ENDED_LIVE_MARKERS.any { low.contains(it) }) return false
-        return low.contains("live") && LIVE_CONTROL_MARKERS.any { low.contains(it) }
+        if (low.contains("live") && LIVE_CONTROL_MARKERS.any { low.contains(it) }) return true
+        val distinctHits = LIVE_CONTROL_MARKERS.count { low.contains(it) }
+        val hasAnchor = DISTINCT_CALL_CONTROL_ANCHORS.any { low.contains(it) }
+        return distinctHits >= 2 && hasAnchor
     }
 
     fun hasReplyStarted(nodes: List<UiNodeSnapshot>, brief: String, requireGemini: Boolean = true): Boolean {
@@ -255,6 +280,14 @@ object AutomatorPolicy {
     const val LAUNCH_GRACE_ROUNDS = 8
     const val MAX_FOLLOWUP_ROUNDS = 4
 
+    private val SHARE_CONFIRM_PACKAGES = setOf(
+        "com.android.systemui",
+        "android",
+        "com.vivo.permissionmanager",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+    )
+
     fun decide(input: AutoStepInput): AutoStepOutput {
         fun stay(
             next: AutoState,
@@ -275,7 +308,10 @@ object AutomatorPolicy {
             return stay(input.state, act)
         }
 
-        val postClickState = input.state == AutoState.VERIFY_LIVE || input.state == AutoState.CLICK_SHARE || input.state == AutoState.CLICK_CAMERA
+        val postClickState = input.state == AutoState.VERIFY_LIVE ||
+            input.state == AutoState.CLICK_SHARE ||
+            input.state == AutoState.CLICK_SHARE_CONFIRM ||
+            input.state == AutoState.CLICK_CAMERA
         if (input.elapsedMs >= MAX_TIMEOUT_MS || input.round >= MAX_ROUNDS) {
             return if (postClickState && input.liveClicked) {
                 stay(AutoState.DONE, AutoAction.Finish("live_clicked_timeout_done"))
@@ -286,7 +322,9 @@ object AutomatorPolicy {
 
         val front = input.frontPackage?.trim().orEmpty()
         val isGemini = GeminiNodeMatcher.isGeminiPackage(front)
-        if (input.sawGeminiWindow && front.isNotEmpty() && !isGemini && front != input.ownPackage && front !in input.safeSystemPackages) {
+        val allowShareDialogPkg = (input.state == AutoState.CLICK_SHARE || input.state == AutoState.CLICK_SHARE_CONFIRM) &&
+            front in SHARE_CONFIRM_PACKAGES
+        if (input.sawGeminiWindow && front.isNotEmpty() && !isGemini && front != input.ownPackage && front !in input.safeSystemPackages && !allowShareDialogPkg) {
             return if (postClickState && input.liveClicked) {
                 stay(AutoState.DONE, AutoAction.Finish("live_active_window_left"))
             } else {
@@ -424,15 +462,39 @@ object AutomatorPolicy {
             AutoState.CLICK_SHARE -> {
                 val shareBtn = GeminiNodeMatcher.findScreenShareButton(input.nodes)
                 if (shareBtn != null) {
-                    stay(AutoState.DONE, AutoAction.ClickNode(shareBtn, "screen_share_semantic"), sawGemini = true, liveClicked = true)
+                    stay(AutoState.CLICK_SHARE_CONFIRM, AutoAction.ClickNode(shareBtn, "screen_share_semantic"), sawGemini = true, liveClicked = true, followWait = 0)
                 } else {
-                    val nextWait = input.followUpWaitRounds + 1
-                    if (nextWait >= 2 && input.config.hasCalibratedShare()) {
-                        stay(AutoState.DONE, AutoAction.TapCoordinate(input.config.shareBtnX, input.config.shareBtnY, "screen_share_calibrated"), sawGemini = true, liveClicked = true, followWait = nextWait)
-                    } else if (nextWait >= MAX_FOLLOWUP_ROUNDS) {
-                        stay(AutoState.DONE, AutoAction.Finish("live_active_no_share_btn"), sawGemini = true, liveClicked = true, followWait = nextWait)
+                    val startBtn = GeminiNodeMatcher.findMediaProjectionStartButton(input.nodes)
+                    if (startBtn != null) {
+                        stay(AutoState.DONE, AutoAction.ClickNode(startBtn, "share_confirm_start"), sawGemini = true, liveClicked = true)
                     } else {
-                        stay(AutoState.CLICK_SHARE, AutoAction.Wait, sawGemini = true, liveClicked = true, followWait = nextWait)
+                        val nextWait = input.followUpWaitRounds + 1
+                        if (nextWait >= 2 && input.config.hasCalibratedShare()) {
+                            stay(AutoState.CLICK_SHARE_CONFIRM, AutoAction.TapCoordinate(input.config.shareBtnX, input.config.shareBtnY, "screen_share_calibrated"), sawGemini = true, liveClicked = true, followWait = 0)
+                        } else if (nextWait >= MAX_FOLLOWUP_ROUNDS) {
+                            stay(AutoState.DONE, AutoAction.Finish("live_active_no_share_btn"), sawGemini = true, liveClicked = true, followWait = nextWait)
+                        } else {
+                            stay(AutoState.CLICK_SHARE, AutoAction.Wait, sawGemini = true, liveClicked = true, followWait = nextWait)
+                        }
+                    }
+                }
+            }
+
+            AutoState.CLICK_SHARE_CONFIRM -> {
+                val optBtn = GeminiNodeMatcher.findMediaProjectionOptionButton(input.nodes)
+                val startBtn = GeminiNodeMatcher.findMediaProjectionStartButton(input.nodes)
+                when {
+                    optBtn != null && startBtn == null ->
+                        stay(AutoState.CLICK_SHARE_CONFIRM, AutoAction.ClickNode(optBtn, "share_confirm_entire_screen"), sawGemini = true, liveClicked = true, followWait = input.followUpWaitRounds + 1)
+                    startBtn != null ->
+                        stay(AutoState.DONE, AutoAction.ClickNode(startBtn, "share_confirm_start"), sawGemini = true, liveClicked = true)
+                    else -> {
+                        val nextWait = input.followUpWaitRounds + 1
+                        if (nextWait >= MAX_FOLLOWUP_ROUNDS + 4) {
+                            stay(AutoState.DONE, AutoAction.Finish("share_confirm_timeout"), sawGemini = true, liveClicked = true, followWait = nextWait)
+                        } else {
+                            stay(AutoState.CLICK_SHARE_CONFIRM, AutoAction.Wait, sawGemini = true, liveClicked = true, followWait = nextWait)
+                        }
                     }
                 }
             }

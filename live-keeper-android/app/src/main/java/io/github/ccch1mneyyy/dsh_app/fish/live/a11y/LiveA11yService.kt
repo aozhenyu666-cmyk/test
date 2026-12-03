@@ -6,14 +6,17 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.GeminiNodeMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.HarvestedBlock
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveTamperPolicy
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.ReplyHarvester
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.SafeForegroundPolicy
+import io.github.ccch1mneyyy.dsh_app.fish.live.core.SystemWindowSignalMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.KeepAliveWatchdog
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveKeeperService
@@ -48,6 +51,10 @@ class LiveA11yService : AccessibilityService() {
                 }
             }
         }
+        if (GeminiNodeMatcher.isGeminiPackage(latestFrontPackage) || GeminiNodeMatcher.isGeminiPackage(pkg)) {
+            lastGeminiSeenElapsedMs = SystemClock.elapsedRealtime()
+        }
+        refreshWindowSignals(force = false)
         val nowWall = System.currentTimeMillis()
         if (!LiveKeeperService.isRunning && nowWall - lastKeeperReviveWallMs >= 60_000L) {
             lastKeeperReviveWallMs = nowWall
@@ -126,6 +133,108 @@ class LiveA11yService : AccessibilityService() {
         )
     }
 
+    fun refreshWindowSignals(force: Boolean = false) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && nowElapsed - lastWindowScanElapsedMs < 1_500L) return
+        lastWindowScanElapsedMs = nowElapsed
+
+        val wins = runCatching { windows }.getOrNull().orEmpty()
+        var shareChipFound = false
+        var geminiOverlayFound = false
+        val summaryList = ArrayList<String>(6)
+
+        try {
+            for (w in wins) {
+                val root = runCatching { w.root }.getOrNull() ?: continue
+                try {
+                    val rootPkg = root.packageName?.toString()?.trim().orEmpty()
+                    val type = w.type
+                    val isOverlayOrSys = type == AccessibilityWindowInfo.TYPE_SYSTEM ||
+                        type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    val isGeminiWin = GeminiNodeMatcher.isGeminiPackage(rootPkg)
+                    val isSysOrOemWin = rootPkg == "com.android.systemui" ||
+                        rootPkg == "android" ||
+                        rootPkg.startsWith("com.vivo.") ||
+                        rootPkg.startsWith("com.iqoo.")
+
+                    if (isGeminiWin) {
+                        lastGeminiSeenElapsedMs = nowElapsed
+                    }
+
+                    if (!isOverlayOrSys && !isGeminiWin && !isSysOrOemWin) {
+                        continue
+                    }
+                    if (LiveTamperPolicy.isSettingsPackage(rootPkg)) {
+                        continue
+                    }
+
+                    val texts = ArrayList<String>(24)
+                    val viewIds = ArrayList<String>(24)
+                    collectWindowSignals(root, texts, viewIds, depth = 0, maxNodes = 80)
+
+                    var matchedTag = ""
+                    if (!isGeminiWin && SystemWindowSignalMatcher.hasSystemScreenShareIndicator(texts, viewIds)) {
+                        shareChipFound = true
+                        matchedTag = "SHARE"
+                    }
+                    if (isGeminiWin) {
+                        val isFloatingWin = type == AccessibilityWindowInfo.TYPE_SYSTEM ||
+                            !GeminiNodeMatcher.isGeminiPackage(latestFrontPackage)
+                        if (isFloatingWin && SystemWindowSignalMatcher.hasGeminiFloatingLiveIndicator(texts, viewIds, isFloatingWin)) {
+                            geminiOverlayFound = true
+                            matchedTag = "GEMINI_LIVE_OVERLAY"
+                        }
+                    }
+                    if (matchedTag.isNotEmpty() || isOverlayOrSys || isGeminiWin) {
+                        val tagSuffix = if (matchedTag.isEmpty()) "" else ":$matchedTag"
+                        summaryList.add("${rootPkg.ifBlank { "?" }}:$type$tagSuffix")
+                    }
+                } finally {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
+                }
+            }
+        } finally {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) {
+                wins.forEach { runCatching { it.recycle() } }
+            }
+        }
+
+        val prevShare = latestSystemShareChipActive
+        val prevOverlay = latestGeminiOverlayActive
+        latestSystemShareChipActive = shareChipFound
+        latestGeminiOverlayActive = geminiOverlayFound
+        latestWindowDebugSummary = summaryList.take(8).joinToString(" | ")
+        if (prevShare != shareChipFound || prevOverlay != geminiOverlayFound) {
+            LiveSignalEngine.notifySignalChanged(applicationContext)
+        }
+    }
+
+    private fun collectWindowSignals(
+        node: AccessibilityNodeInfo,
+        texts: MutableList<String>,
+        viewIds: MutableList<String>,
+        depth: Int,
+        maxNodes: Int,
+    ) {
+        if (depth > 10 || texts.size >= maxNodes) return
+        val t = node.text?.toString()?.trim().orEmpty()
+        val d = node.contentDescription?.toString()?.trim().orEmpty()
+        val v = node.viewIdResourceName?.trim().orEmpty()
+        if (t.isNotEmpty()) texts.add(t.take(100))
+        if (d.isNotEmpty()) texts.add(d.take(100))
+        if (v.isNotEmpty()) viewIds.add(v.take(120))
+        val count = node.childCount.coerceAtMost(maxNodes)
+        for (i in 0 until count) {
+            if (texts.size >= maxNodes) break
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            collectWindowSignals(child, texts, viewIds, depth + 1, maxNodes)
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) runCatching { child.recycle() }
+        }
+    }
+
     private fun collectText(node: AccessibilityNodeInfo, sb: StringBuilder, depth: Int, maxLenCount: Int) {
         if (depth > 20 || sb.length >= 4000) return
         if (!node.isVisibleToUser) return
@@ -150,7 +259,18 @@ class LiveA11yService : AccessibilityService() {
         @Volatile var latestGeminiScreenText: String? = null
             private set
         @Volatile var latestHarvestedBlock: HarvestedBlock? = null
+        @Volatile var latestSystemShareChipActive: Boolean = false
+            private set
+        @Volatile var latestGeminiOverlayActive: Boolean = false
+            private set
+        @Volatile var lastGeminiSeenElapsedMs: Long = 0L
+            private set
+        @Volatile var latestWindowDebugSummary: String = ""
+            private set
+        @Volatile private var lastWindowScanElapsedMs: Long = 0L
         @Volatile private var lastKeeperReviveWallMs: Long = 0L
+
+        fun isBound(): Boolean = instance != null
 
         fun isConnected(context: Context? = null): Boolean {
             if (instance != null) return true

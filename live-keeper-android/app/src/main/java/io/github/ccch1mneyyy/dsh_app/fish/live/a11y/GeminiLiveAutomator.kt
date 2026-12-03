@@ -28,7 +28,13 @@ object GeminiLiveAutomator {
     private const val MAX_NODES = 320
     private const val MAX_DEPTH = 30
     private val SAFE_TRANSITION_PKGS = setOf(
+        "android",
         "com.android.systemui",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.vivo.permissionmanager",
+        "com.vivo.launcher",
+        "com.iqoo.launcher",
         "com.android.launcher",
         "com.android.launcher3",
         "com.bbk.launcher2",
@@ -37,6 +43,14 @@ object GeminiLiveAutomator {
         "com.sec.android.app.launcher",
         "com.google.android.apps.nexuslauncher",
     ) + ProxyGate.PROXY_PACKAGES
+
+    private val SYSTEM_DIALOG_PKGS = setOf(
+        "com.android.systemui",
+        "android",
+        "com.vivo.permissionmanager",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+    )
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var activeToken = 0
@@ -137,7 +151,8 @@ object GeminiLiveAutomator {
                     return
                 }
                 val cfg = FishLiveStore.config(app)
-                val captured = captureNodes(service)
+                val includeSystemDialogs = state == AutoState.CLICK_SHARE || state == AutoState.CLICK_SHARE_CONFIRM
+                val captured = captureNodes(service, includeSystemDialogs)
                 try {
                     val elapsed = SystemClock.elapsedRealtime() - startElapsed
                     val sigOnline = runCatching {
@@ -266,7 +281,7 @@ object GeminiLiveAutomator {
         }
     }
 
-    private fun captureNodes(service: AccessibilityService): Captured {
+    private fun captureNodes(service: AccessibilityService, includeSystemDialogs: Boolean = false): Captured {
         val natives = ArrayList<AccessibilityNodeInfo>(64)
         val snaps = ArrayList<UiNodeSnapshot>(64)
         val map = HashMap<Int, AccessibilityNodeInfo>(64)
@@ -277,14 +292,18 @@ object GeminiLiveAutomator {
         try {
             val rect = Rect()
             for (w in windows.sortedByDescending { it.layer }) {
-                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val allowedType = w.type == AccessibilityWindowInfo.TYPE_APPLICATION ||
+                    (includeSystemDialogs && w.type == AccessibilityWindowInfo.TYPE_SYSTEM && (w.isActive || w.isFocused))
+                if (!allowedType) continue
                 w.getBoundsInScreen(rect)
                 if (rect.isEmpty) continue
                 val root = w.root ?: if (w.isActive || w.isFocused) runCatching { service.rootInActiveWindow }.getOrNull() else null
                 if (root == null) continue
                 val pkg = root.packageName?.toString()
                 if (frontPkg == null && !pkg.isNullOrBlank()) frontPkg = pkg
-                if (GeminiNodeMatcher.isGeminiPackage(pkg)) {
+                val wantWindow = GeminiNodeMatcher.isGeminiPackage(pkg) ||
+                    (includeSystemDialogs && pkg in SYSTEM_DIALOG_PKGS)
+                if (wantWindow) {
                     targetRoot = root
                     break
                 } else {
@@ -304,7 +323,9 @@ object GeminiLiveAutomator {
             if (active != null) {
                 val pkg = active.packageName?.toString()
                 if (frontPkg == null && !pkg.isNullOrBlank()) frontPkg = pkg
-                if (GeminiNodeMatcher.isGeminiPackage(pkg)) targetRoot = active else release(active)
+                val wantWindow = GeminiNodeMatcher.isGeminiPackage(pkg) ||
+                    (includeSystemDialogs && pkg in SYSTEM_DIALOG_PKGS)
+                if (wantWindow) targetRoot = active else release(active)
             }
         }
 

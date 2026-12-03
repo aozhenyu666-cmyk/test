@@ -33,18 +33,55 @@ data class LiveSignalsSnapshot(
     val headsetConnected: Boolean = false,
     val frontPackage: String = "",
     val mutedIdleSuspect: Boolean = false,
+    val kernelAvailable: Boolean = false,
+    val kernelMicRunning: Boolean = false,
+    val kernelCameraRunning: Boolean = false,
+    val kernelScreenRunning: Boolean = false,
+    val geminiFgsActive: Boolean = false,
+    val geminiNetActive: Boolean = false,
+    val geminiNetBytesDelta: Long = 0L,
+    val a11yScreenShareChip: Boolean = false,
+    val a11yGeminiOverlayActive: Boolean = false,
+    val recentGeminiContext: Boolean = false,
+    val otherCommForeground: Boolean = false,
+    val notifListenerConnected: Boolean = false,
+    val usageStatsGranted: Boolean = false,
+    val a11yBound: Boolean = false,
+    val perceptionHealthy: Boolean = true,
+    val probeTier: String = "hardware_notif",
 ) {
     val screenShareActive: Boolean
-        get() = virtualDisplayActive || screenCastNotifActive || screenShareText
+        get() = kernelScreenRunning || virtualDisplayActive || screenCastNotifActive || screenShareText || a11yScreenShareChip
 
     val cameraLiveActive: Boolean
-        get() = (cameraInUse && (micRecording || voicePlayback || uiLiveActive || geminiNotifActive)) ||
+        get() = kernelCameraRunning ||
+            (cameraInUse && (micRecording || voicePlayback || uiLiveActive || geminiNotifActive || geminiFgsActive || recentGeminiContext)) ||
             cameraNotifActive
 
+    private val kernelDeniedActive: Boolean
+        get() = kernelAvailable &&
+            !kernelMicRunning &&
+            !kernelCameraRunning &&
+            !kernelScreenRunning &&
+            !voicePlayback &&
+            !screenShareActive
+
     val voiceLiveActive: Boolean
-        get() = (audioInComm && (micRecording || voicePlayback)) ||
-            geminiNotifActive ||
-            (micRecording && (voicePlayback || cameraInUse || screenShareActive || uiLiveActive || inGeminiPkg)) ||
+        get() = kernelMicRunning ||
+            (audioInComm && (micRecording || voicePlayback)) ||
+            (geminiNotifActive && !kernelDeniedActive) ||
+            a11yGeminiOverlayActive ||
+            (geminiFgsActive && (micRecording || voicePlayback || geminiNetActive)) ||
+            (micRecording && !otherCommForeground && (
+                voicePlayback ||
+                    cameraInUse ||
+                    screenShareActive ||
+                    uiLiveActive ||
+                    inGeminiPkg ||
+                    geminiFgsActive ||
+                    geminiNetActive ||
+                    recentGeminiContext
+                )) ||
             cameraLiveActive ||
             screenShareActive ||
             uiLiveActive
@@ -219,6 +256,19 @@ object LiveStateMachine {
                 accrueMutedPausedSec = 0,
                 spendTextQuotaSec = 0,
                 reason = "safe_foreground_yield",
+            )
+        }
+
+        // 6.5. 所有后台实名感知通道均未连通时熔断防瞎锁，绝不盲目弹出锁机页把手机锁成砖
+        if (!input.signals.perceptionHealthy) {
+            return LiveTickOutput(
+                state = KeeperState.DROPPED,
+                action = KeeperAction.NONE,
+                allowDropLock = false,
+                accrueEffectiveSec = 0,
+                accrueMutedPausedSec = 0,
+                spendTextQuotaSec = 0,
+                reason = "perception_channels_offline",
             )
         }
 

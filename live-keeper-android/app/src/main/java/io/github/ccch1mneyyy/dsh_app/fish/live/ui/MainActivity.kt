@@ -46,8 +46,10 @@ import io.github.ccch1mneyyy.dsh_app.fish.live.overlay.CalibrationTarget
 import io.github.ccch1mneyyy.dsh_app.fish.live.overlay.CoordinateCalibratorOverlay
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveKeeperService
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveNotifListenerService
+import io.github.ccch1mneyyy.dsh_app.fish.live.service.LiveSignalEngine
 import io.github.ccch1mneyyy.dsh_app.fish.live.service.ProxyGate
 import java.io.File
+import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
 
@@ -72,10 +74,17 @@ class MainActivity : Activity() {
         }
     }
 
+    private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
+        runOnUiThread {
+            if (!isFinishing) renderTabContent()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         FishLiveStore.init(this)
         LiveKeeperService.ensureRunning(this)
+        runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermListener) }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -116,6 +125,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        runCatching { Shizuku.removeRequestPermissionResultListener(shizukuPermListener) }
         FishLiveStore.removeListener(storeListener)
         super.onDestroy()
     }
@@ -268,17 +278,51 @@ class MainActivity : Activity() {
             if (signals.mutedIdleSuspect) append("  ⚠疑似静音挂机(已暂停计时)")
         }
         statusCard.addView(LiveTheme.makeBodyText(this, dark, sigText).apply { setPadding(0, dp(8), 0, 0) })
+        val shizukuLabel = when {
+            signals.kernelAvailable -> "✓"
+            LiveSignalEngine.isShizukuBinderAlive() -> "待授权"
+            else -> "离线"
+        }
+        val winActive = signals.a11yScreenShareChip || signals.a11yGeminiOverlayActive
+        val tierText = "探测层:${signals.probeTier} · Shizuku:$shizukuLabel · FGS:${if (signals.geminiFgsActive) "✓" else "×"} · 流量:${if (signals.geminiNetActive) "✓" else "×"} · 窗口:${if (winActive) "✓" else "×"}"
+        statusCard.addView(LiveTheme.makeBodyText(this, dark, tierText).apply { setPadding(0, dp(4), 0, 0) })
+        if (FishLiveStore.currentReason == "perception_channels_offline") {
+            statusCard.addView(
+                TextView(this).apply {
+                    text = "⚠️ 后台实名感知通道均未连通，已暂停锁机防误锁；请先在下方至少开启「使用情况访问」或重连无障碍/通知监听。"
+                    textSize = 12.5f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(LiveTheme.errColor())
+                    setPadding(0, dp(6), 0, 0)
+                },
+            )
+        }
         val hbText = "静默防断保活：${if (cfg.silenceKeepaliveEnabled) "开 (每 ${cfg.silenceKeepaliveIntervalSec}s)" else "关"} ｜ 通话防息屏：${if (cfg.keepScreenAwakeInLive) "开" else "关"} ｜ 互保白名单：语锚+大肥鱼"
         statusCard.addView(LiveTheme.makeBodyText(this, dark, hbText).apply { setPadding(0, dp(4), 0, 0) })
-        statusCard.addView(
-            LiveTheme.makeSecondaryButton(this, dark, "🔊 试播一次静默防断语音").apply {
+        val diagBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        diagBtnRow.addView(
+            LiveTheme.makeSecondaryButton(this, dark, "🔊 试播防断语音").apply {
                 setOnClickListener {
                     LiveKeeperService.playKeepaliveNoFocus(this@MainActivity, cfg.silenceKeepalivePhrase)
                     Toast.makeText(this@MainActivity, "已试播防断心跳语（不抢 Gemini 音频焦点）", Toast.LENGTH_SHORT).show()
                 }
             },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
         )
+        diagBtnRow.addView(
+            LiveTheme.makeSecondaryButton(this, dark, "🩺 复制信号 X 光").apply {
+                setOnClickListener {
+                    val report = LiveSignalEngine.formatXRayReport(this@MainActivity)
+                    GeminiLauncher.copyToClipboard(this@MainActivity, report)
+                    Toast.makeText(this@MainActivity, "已复制信号 X 光诊断报告", Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        statusCard.addView(diagBtnRow)
         contentContainer.addView(statusCard)
 
         // 2. 大数字计时仪表盘
@@ -414,11 +458,41 @@ class MainActivity : Activity() {
         // 4. 权限就绪检查卡
         val permCard = LiveTheme.makeCard(this, dark)
         permCard.addView(LiveTheme.makeSectionTitle(this, dark, "🛡 权限与保活自检"))
-        permCard.addView(permRow("无障碍服务（自动粘贴/点Live/坐标手势）", LiveA11yService.isConnected(this)) {
+        val a11yBound = LiveA11yService.isBound()
+        val a11yLabel = if (!a11yBound && LiveA11yService.isConnected(this)) {
+            "无障碍服务（开关已开但系统未绑定，请重开关一次）"
+        } else {
+            "无障碍服务（全窗口感知/自动点Live/共享屏）"
+        }
+        permCard.addView(permRow(a11yLabel, a11yBound) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
-        permCard.addView(permRow("通知使用权（实名感知 Gemini Live 通话）", LiveNotifListenerService.isEnabled(this)) {
+        val notifConnected = LiveNotifListenerService.isConnectedNow()
+        val notifLabel = if (!notifConnected && LiveNotifListenerService.isEnabled(this)) {
+            "通知使用权（已授权但未绑定，点此重连/重开）"
+        } else {
+            "通知使用权（实名感知 Gemini Live 通话）"
+        }
+        permCard.addView(permRow(notifLabel, notifConnected) {
+            LiveNotifListenerService.requestRebindIfEnabled(this, force = true)
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        })
+        permCard.addView(permRow("使用情况访问权限（出门无 Shizuku 必开：FGS+流量保底）", LiveSignalEngine.hasUsageStatsAccess(this)) {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        })
+        permCard.addView(permRow("Shizuku 内核铁证（有 Wi-Fi 自动顶格，出门流量无缝降级）", LiveSignalEngine.isShizukuPermissionGranted()) {
+            if (LiveSignalEngine.isShizukuBinderAlive()) {
+                LiveSignalEngine.requestShizukuPermission(1002)
+            } else {
+                val shizukuLaunch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (shizukuLaunch != null) {
+                    runCatching { startActivity(shizukuLaunch) }
+                } else {
+                    Toast.makeText(this, "未检测到运行中的 Shizuku；出门无 Shizuku 会自动降级走使用情况+无障碍", Toast.LENGTH_LONG).show()
+                }
+            }
         })
         permCard.addView(permRow("悬浮窗权限（侧边提词胶囊 & 坐标标定）", Settings.canDrawOverlays(this)) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
