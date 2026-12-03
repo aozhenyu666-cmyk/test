@@ -1,9 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { drawProactiveTargetCard } from '../lib/daily_os_toolkit.js'
+import {
+  distillL3PersonaBrief,
+  drawProactiveTargetCard,
+  extractObsidianChecklistGaps,
+} from '../lib/daily_os_toolkit.js'
 import { createCompanyRoutes } from '../lib/company_routes.js'
 
 test('drawProactiveTargetCard covers deterministic directional triggers', () => {
@@ -89,7 +93,75 @@ test('companyRoutes toolkitRoute supports energy_level and next_target_card', ()
     assert.equal(cRes.card.energyLevel, 'low')
     assert.equal(cRes.brief.id, cRes.card.id)
     assert.ok(cRes.card.geminiTextPrompt.includes('残血低电量'))
+
+    // Phase D: Obsidian checklist gap scanning + L3 <= 800-char profile distillation
+    const checklistDir = join(dir, '清单')
+    mkdirSync(checklistDir, { recursive: true })
+    writeFileSync(join(checklistDir, '医保报销.md'), '- [x] 带身份证\n- [ ] 核查异地就医备案截止日\n- [ ] 确认缴费累计年限\n', 'utf8')
+    const l3Res = routes.toolkitRoute({
+      action: 'distill_l3_profile',
+      vaultPath: dir,
+      analyticsSummary: { focusMin: 95, geminiMin: 22, videoMin: 40, funMin: 15 },
+      recentCaptures: ['今天完成资料分析复盘'],
+      now: 1733232000000,
+    })
+    assert.equal(l3Res.ok, true)
+    assert.ok(l3Res.charCount <= 800 && l3Res.charCount > 40)
+    assert.ok(l3Res.profileText.includes('考公上岸'))
+    assert.ok(l3Res.savedPath.endsWith('画像_L3.md'))
+    assert.ok(readFileSync(l3Res.savedPath, 'utf8').includes('L3画像'))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('Phase D: checklist gap extraction, nightly 5-bucket summary, and <=800 L3 distillation', () => {
+  const gaps = extractObsidianChecklistGaps([
+    { name: '社保清单.md', content: '- [x] 已完成项\n- [ ] 核查母亲养老补缴窗口\n* [ ] 打印参保明细\n' },
+  ])
+  assert.equal(gaps.length, 2)
+  assert.equal(gaps[0].title, '核查母亲养老补缴窗口')
+  assert.equal(gaps[0].pendingCount, 2)
+
+  let foundChecklistGap = false
+  for (let s = 0; s < 80; s += 1) {
+    const card = drawProactiveTargetCard({
+      trigger: 'unlock',
+      obsidianChecklistGaps: gaps,
+      seed: s * 0.53 + 1,
+      now: 1733232000000 + s * 1000,
+    })
+    if (card.kind === 'risk_gap' && card.body.includes('清单《社保清单.md》待查 2 项')) {
+      foundChecklistGap = true
+      break
+    }
+  }
+  assert.ok(foundChecklistGap, 'expected risk_gap card to cite Obsidian checklist gap')
+
+  const nightly = drawProactiveTargetCard({
+    trigger: 'nightly_review',
+    analyticsSummary: { focusMin: 120, geminiMin: 35, videoMin: 45, funMin: 18 },
+    dagBoard: { readyQueue: [{ id: 't-1', title: '申论立意定稿' }] },
+    now: 1733232000000,
+  })
+  assert.ok(nightly.body.includes('主线 120m'))
+  assert.ok(nightly.body.includes('Gemini共脑 35m'))
+  assert.ok(nightly.body.includes('视频提炼 45m'))
+  assert.ok(nightly.body.includes('娱乐 18m'))
+
+  const l3Long = distillL3PersonaBrief({
+    energyLevel: 'low',
+    horizons: {
+      long: Array.from({ length: 5 }, (_, i) => ({
+        title: `超长长期战役目标名称_${i}_需要大量细节支撑_${'字'.repeat(30)}`,
+        status: 'active',
+        nodes: [{ title: '下一步核心里程碑节点' }],
+      })),
+    },
+    analyticsSummary: { focusMin: 60, geminiMin: 15, videoMin: 30, funMin: 10 },
+    recentCaptures: Array.from({ length: 5 }, (_, i) => `最近记录内容_${i}_${'测'.repeat(40)}`),
+    maxChars: 800,
+  })
+  assert.ok(l3Long.length <= 800, `expected <=800 chars, got ${l3Long.length}`)
+  assert.ok(l3Long.includes('残血'))
 })

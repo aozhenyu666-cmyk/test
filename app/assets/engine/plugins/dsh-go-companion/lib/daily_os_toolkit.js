@@ -754,6 +754,32 @@ function pickHorizonNode(horizons = {}) {
   return null
 }
 
+/** 从 Obsidian 大肥鱼/清单/*.md 中扫描未勾选待查项 `[ ]`，忽视已勾选 `[x]` */
+export function extractObsidianChecklistGaps(markdownFiles = []) {
+  const out = []
+  for (const file of Array.isArray(markdownFiles) ? markdownFiles : []) {
+    const sourceFile = clip(file?.name || file?.fileName || '现实核查清单.md', 64) || '现实核查清单.md'
+    const lines = String(file?.content || '').split(/\r?\n/)
+    const unchecked = []
+    for (const line of lines) {
+      const m = /^\s*[-*]\s*\[\s\]\s+(.+)$/.exec(line)
+      if (!m) continue
+      const item = clip(m[1], 90)
+      if (item) unchecked.push(item)
+    }
+    for (const title of unchecked) {
+      out.push({
+        title,
+        sourceFile,
+        pendingCount: unchecked.length,
+        firstCheckQuestion: `清单《${sourceFile}》待查 ${unchecked.length} 项：先核实「${title}」`,
+      })
+      if (out.length >= 12) return out
+    }
+  }
+  return out
+}
+
 /** 受控随机靶子泵：为全屏白纸统一主动对话页生成自带具体视觉靶子的单卡 */
 export function drawProactiveTargetCard({
   dagBoard = {},
@@ -761,6 +787,8 @@ export function drawProactiveTargetCard({
   ebbinghaus = {},
   horizons = {},
   toolkit = {},
+  obsidianChecklistGaps = [],
+  analyticsSummary = null,
   trigger = 'unlock',
   targetPkg = '',
   liveDurationSec = 0,
@@ -858,11 +886,21 @@ export function drawProactiveTargetCard({
     const doneToday = (dagBoard?.tasks || []).filter((t) => t.doneAt && dayString(Number(t.doneAt), tz) === today).length
     const topTwo = readyQueue.slice(0, 2).map((t, i) => `${i + 1}. ${t.title}`).join('；')
     const anchorHint = horizonAnchor ? `长期战役节点「${horizonAnchor.node.title}」` : ''
+    const hasBuckets = analyticsSummary && typeof analyticsSummary === 'object' &&
+      ['focusMin', 'mainlineMin', 'geminiMin', 'videoMin', 'videoStudyMin', 'funMin']
+        .some((k) => Number.isFinite(Number(analyticsSummary[k])))
+    const fMin = Math.round(Number(analyticsSummary?.focusMin ?? analyticsSummary?.mainlineMin ?? 0) || 0)
+    const gMin = Math.round(Number(analyticsSummary?.geminiMin ?? 0) || 0)
+    const vMin = Math.round(Number(analyticsSummary?.videoMin ?? analyticsSummary?.videoStudyMin ?? 0) || 0)
+    const uMin = Math.round(Number(analyticsSummary?.funMin ?? 0) || 0)
+    const bucketSummary = hasBuckets
+      ? `今日 5 桶：主线 ${fMin}m · Gemini共脑 ${gMin}m · 视频提炼 ${vMin}m · 娱乐 ${uMin}m；实推完 ${doneToday} 步。`
+      : `今日实打实推完 ${doneToday} 步。`
     return finalize({
       kind: 'nightly_summary',
       speaker: 'strategist',
       headline: `${today} 晚间战绩核对 × 明日锚点确认`,
-      body: `今日实打实推完 ${doneToday} 步。明日优先锚点：${topTwo || anchorHint || '一键生成明日前 2 步'}。确认后写入 Obsidian 并预装明早第一靶。`,
+      body: `${bucketSummary}明日优先锚点：${topTwo || anchorHint || '一键生成明日前 2 步'}。确认后写入 Obsidian 并预装明早第一靶。`,
       nextStepLabel: '确认明日锚点并落盘',
       mandatory: false,
       quickActions: [
@@ -899,9 +937,16 @@ export function drawProactiveTargetCard({
 
   if (chosenKind === 'risk_gap') {
     const unresolved = (selfOs?.lifeRiskDesk?.risks || []).filter((r) => !r.linkedFolderId)
-    const risk = unresolved[0] || BIWEEKLY_RADAR_ITEMS[0] || null
+    const gaps = Array.isArray(obsidianChecklistGaps) ? obsidianChecklistGaps.filter((g) => g && (g.title || g.firstCheckQuestion)) : []
+    const combined = [...unresolved, ...gaps]
+    const risk = gaps.length && unresolved.length && seed !== null && Math.abs(Math.round(Number(seed))) % 2 === 1
+      ? gaps[0]
+      : (combined[0] || BIWEEKLY_RADAR_ITEMS[0] || null)
     const rTitle = risk?.title || '高危社会事务前置核查（社保 / 就医）'
-    const rPrompt = risk?.firstCheckQuestion || risk?.nextCheckHint || '先花 2 分钟核清 1 个一手硬参数（截止时间/经办规则/所需材料），不要拖到现场签字爆雷。'
+    const basePrompt = risk?.firstCheckQuestion || risk?.nextCheckHint || '先花 2 分钟核清 1 个一手硬参数（截止时间/经办规则/所需材料），不要拖到现场签字爆雷。'
+    const rPrompt = risk?.sourceFile && !String(basePrompt).includes(`清单《${risk.sourceFile}》`)
+      ? `清单《${risk.sourceFile}》待查 ${risk.pendingCount || 1} 项：${basePrompt}`
+      : basePrompt
     return finalize({
       kind: 'risk_gap',
       speaker: 'strategist',
@@ -966,4 +1011,64 @@ export function drawProactiveTargetCard({
       { id: 'qa-break-gemini', label: '🧠 卡住了·让 Gemini 再拆细', action: 'launch_gemini_text', payload: `${stepTitle}\n${stepDesc}` },
     ],
   })
+}
+
+/** 压缩蒸馏 L3 个人画像底稿（严格控制在 <= 800 字，供双鱼与 Gemini 低 Token 常驻共脑） */
+export function distillL3PersonaBrief({
+  selfOs = {},
+  horizons = {},
+  analyticsSummary = null,
+  recentCaptures = [],
+  energyLevel = 'normal',
+  now = Date.now(),
+  tz = 'Asia/Shanghai',
+  maxChars = 800,
+} = {}) {
+  const cap = clampInt(maxChars, 200, 800, 800)
+  const today = dayString(now, tz)
+  const level = cleanEnergyLevel(energyLevel)
+  const energyLabel = level === 'high' ? '高能' : (level === 'low' ? '残血' : '常规')
+
+  const activeHorizons = [...(horizons?.long || []), ...(horizons?.medium || [])]
+    .filter((h) => h && h.status !== 'done' && h.status !== 'archived')
+    .slice(0, 3)
+    .map((h) => {
+      const nextNode = (h.nodes || []).find((n) => n && n.status !== 'passed')
+      return nextNode ? `${clip(h.title, 26)}→${clip(nextNode.title, 26)}` : clip(h.title, 32)
+    })
+
+  const risks = (selfOs?.lifeRiskDesk?.risks || [])
+    .filter((r) => r && !r.linkedFolderId)
+    .slice(0, 3)
+    .map((r) => clip(r.title || r.summary, 32))
+
+  const hasAnalytics = analyticsSummary && typeof analyticsSummary === 'object' &&
+    ['focusMin', 'mainlineMin', 'geminiMin', 'videoMin', 'videoStudyMin', 'funMin']
+      .some((k) => Number.isFinite(Number(analyticsSummary[k])))
+  const analyticsLine = hasAnalytics
+    ? `4. 用时5桶：主线${Math.round(Number(analyticsSummary.focusMin ?? analyticsSummary.mainlineMin ?? 0) || 0)}m / Gemini${Math.round(Number(analyticsSummary.geminiMin ?? 0) || 0)}m / 视频${Math.round(Number(analyticsSummary.videoMin ?? analyticsSummary.videoStudyMin ?? 0) || 0)}m / 娱乐${Math.round(Number(analyticsSummary.funMin ?? 0) || 0)}m`
+    : ''
+
+  const captureHighlights = (Array.isArray(recentCaptures) ? recentCaptures : [])
+    .map((c) => clip(typeof c === 'string' ? c : (c?.text || c?.summary || c?.title || ''), 48))
+    .filter(Boolean)
+    .slice(0, 3)
+
+  const footer = '约束：禁止说教，单步≤2分钟破冰起手。'
+  const sections = [
+    `【L3画像 ${today}｜${energyLabel}】`,
+    `1. 精力基线：当前${energyLabel}，防宏大叙事逃避，先动再调优。`,
+    activeHorizons.length ? `2. 北极星与战役：${activeHorizons.join('；')}` : '2. 北极星与战役：聚焦当日已解锁第一微步',
+    risks.length ? `3. 高危待核清：${risks.join('；')}` : '3. 高危待核清：无未入轨高危爆雷',
+    analyticsLine,
+    captureHighlights.length ? `5. 近期收集摘要：${captureHighlights.join('｜')}` : '',
+    footer,
+  ].filter(Boolean)
+
+  let out = sections.join('\n')
+  if (out.length > cap) {
+    const keepBody = Math.max(40, cap - footer.length - 2)
+    out = `${out.slice(0, keepBody)}\n${footer}`.slice(0, cap)
+  }
+  return out
 }

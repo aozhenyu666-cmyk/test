@@ -2,6 +2,9 @@
  * dsh-go-companion · 公司制、NextTodo DAG、SELF OS 内阁、JIT 点对点租约 & PC DeepTutor/Patina 路由组装层
  */
 
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { buildAnalyticsOverview } from './analytics_center.js'
 import {
   addDagEdge,
   cleanDagState,
@@ -84,9 +87,11 @@ import {
   computeDeadlineBackwardsPlan,
   computeEnergyChronotype,
   defaultToolkitState,
+  distillL3PersonaBrief,
   drawProactiveTargetCard,
   endControlledHoliday,
   evaluateHolidayStatus,
+  extractObsidianChecklistGaps,
   gradeFeynmanDrill,
   pickNextFeynmanDrill,
   requestControlledHoliday,
@@ -985,12 +990,55 @@ export function createCompanyRoutes({
       const selfOs = loadSelfOs(now)
       const eb = loadEbbinghaus(now)
       const horizons = loadHorizons?.() || {}
+      const vaultRoot = String(b.vaultPath || PINNED_OBSIDIAN_VAULT || '').trim()
+      const checklistDir = vaultRoot ? join(vaultRoot, '清单') : ''
+      const obsidianChecklistGaps = (() => {
+        try {
+          if (!checklistDir || !existsSync(checklistDir)) return []
+          const mdFiles = readdirSync(checklistDir)
+            .filter((n) => n.toLowerCase().endsWith('.md'))
+            .slice(0, 10)
+            .map((name) => ({ name, content: readFileSync(join(checklistDir, name), 'utf8') }))
+          return extractObsidianChecklistGaps(mdFiles)
+        } catch {
+          return []
+        }
+      })()
+      const resolveAnalytics = () => {
+        if (b.analyticsSummary && typeof b.analyticsSummary === 'object') return b.analyticsSummary
+        try {
+          const hist = readState(stateFile('history-365.json'), null)
+          const eps = readState(stateFile('episodes.json'), null)
+          if (!hist && !eps) return null
+          const ov = buildAnalyticsOverview({
+            day: dayString(now, tz),
+            rangeDays: 7,
+            episodesState: eps,
+            historyStore: hist,
+            now,
+            tz,
+          })
+          const bk = ov?.today?.buckets
+          if (!bk) return null
+          return {
+            focusMin: Number(bk.mainlineMin) || 0,
+            geminiMin: Number(bk.geminiMin) || 0,
+            videoMin: Number(bk.videoStudyMin) || 0,
+            funMin: Number(bk.funMin) || 0,
+          }
+        } catch {
+          return null
+        }
+      }
+      const analyticsSummary = String(b.trigger || '') === 'nightly_review' ? resolveAnalytics() : null
       const card = drawProactiveTargetCard({
         dagBoard: dag,
         selfOs,
         ebbinghaus: eb,
         horizons,
         toolkit: tk,
+        obsidianChecklistGaps,
+        analyticsSummary,
         trigger: b.trigger || 'unlock',
         targetPkg: b.targetPkg || '',
         liveDurationSec: Number(b.liveDurationSec) || 0,
@@ -1001,6 +1049,53 @@ export function createCompanyRoutes({
         tz,
       })
       return { v: 1, ok: true, card, brief: card, energyLevel: tk.energyLevel }
+    }
+    if (action === 'distill_l3_profile') {
+      const selfOs = loadSelfOs(now)
+      const horizons = loadHorizons?.() || {}
+      const dc = loadDailyCapture(now)
+      const recentCaptures = Array.isArray(b.recentCaptures)
+        ? b.recentCaptures
+        : (dc?.captures || dc?.entries || []).slice(-5)
+      let analyticsSummary = b.analyticsSummary && typeof b.analyticsSummary === 'object' ? b.analyticsSummary : null
+      if (!analyticsSummary) {
+        try {
+          const hist = readState(stateFile('history-365.json'), null)
+          const eps = readState(stateFile('episodes.json'), null)
+          if (hist || eps) {
+            const ov = buildAnalyticsOverview({ day: dayString(now, tz), rangeDays: 7, episodesState: eps, historyStore: hist, now, tz })
+            const bk = ov?.today?.buckets
+            if (bk) {
+              analyticsSummary = {
+                focusMin: Number(bk.mainlineMin) || 0,
+                geminiMin: Number(bk.geminiMin) || 0,
+                videoMin: Number(bk.videoStudyMin) || 0,
+                funMin: Number(bk.funMin) || 0,
+              }
+            }
+          }
+        } catch {}
+      }
+      const profileText = distillL3PersonaBrief({
+        selfOs,
+        horizons,
+        analyticsSummary,
+        recentCaptures,
+        energyLevel: b.energyLevel ?? tk.energyLevel,
+        now,
+        tz,
+        maxChars: b.maxChars ?? 800,
+      })
+      let savedPath = ''
+      const vaultRoot = String(b.vaultPath || PINNED_OBSIDIAN_VAULT || '').trim()
+      try {
+        if (b.save !== false && vaultRoot && existsSync(vaultRoot)) {
+          const outFile = join(vaultRoot, '画像_L3.md')
+          writeFileSync(outFile, `${profileText}\n`, 'utf8')
+          savedPath = outFile
+        }
+      } catch {}
+      return { v: 1, ok: true, profileText, charCount: profileText.length, savedPath }
     }
     return { v: 1, ok: false, error: `unknown toolkit action: ${action}` }
   }
