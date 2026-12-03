@@ -321,6 +321,59 @@ object ProactiveTriggerGate {
         }.take(300)
     }
 
+    const val YUMAO_LIVE_ACTIVE = "LIVE_ACTIVE"
+    const val YUMAO_LIVE_CO_PILOT = "LIVE_CO_PILOT"
+    const val YUMAO_LIVE_HOT_STANDBY = "LIVE_HOT_STANDBY"
+    const val YUMAO_TEXT_DEEP_DIVE = "TEXT_DEEP_DIVE"
+
+    data class YumaoScheduleDecision(
+        val mode: String,
+        val untilWall: Long = 0L,
+        val reason: String = "",
+    )
+
+    fun resolveYumaoScheduleMode(
+        nowMs: Long,
+        textDeepDiveUntilMs: Long = 0L,
+        emergencyUntilMs: Long = 0L,
+        targetedPassUntilMs: Long = 0L,
+        blackoutUntilMs: Long = 0L,
+        holidayActive: Boolean = false,
+        blackoutActive: Boolean = false,
+        contractMode: String = "",
+        contractPhase: String = "",
+        restActive: Boolean = false,
+    ): YumaoScheduleDecision {
+        if (textDeepDiveUntilMs > nowMs) {
+            return YumaoScheduleDecision(YUMAO_TEXT_DEEP_DIVE, textDeepDiveUntilMs, "gemini_text_deep_dive")
+        }
+        val cleanMode = contractMode.trim().lowercase()
+        val cleanPhase = contractPhase.trim().lowercase()
+        if (holidayActive) {
+            return YumaoScheduleDecision(YUMAO_LIVE_HOT_STANDBY, 0L, "controlled_holiday")
+        }
+        if (blackoutActive) {
+            return YumaoScheduleDecision(YUMAO_LIVE_HOT_STANDBY, blackoutUntilMs.coerceAtLeast(0L), "exam_blackout")
+        }
+        if (emergencyUntilMs > nowMs) {
+            return YumaoScheduleDecision(YUMAO_LIVE_HOT_STANDBY, emergencyUntilMs, "emergency_pass")
+        }
+        if (targetedPassUntilMs > nowMs) {
+            return YumaoScheduleDecision(YUMAO_LIVE_HOT_STANDBY, targetedPassUntilMs, "targeted_or_rest_pass")
+        }
+        if (restActive || cleanMode == "rest" || cleanMode == "video_extract") {
+            val rsn = if (cleanMode == "video_extract") "video_extract" else "rest_window"
+            return YumaoScheduleDecision(YUMAO_LIVE_HOT_STANDBY, 0L, rsn)
+        }
+        if (isNightSilence(nowMs)) {
+            return YumaoScheduleDecision(YUMAO_LIVE_HOT_STANDBY, 0L, "night_silence")
+        }
+        if (cleanPhase == "running" && (cleanMode == "focus" || cleanMode == "output" || cleanMode == "deliver")) {
+            return YumaoScheduleDecision(YUMAO_LIVE_ACTIVE, 0L, "contract_$cleanMode")
+        }
+        return YumaoScheduleDecision(YUMAO_LIVE_CO_PILOT, 0L, "co_pilot_default")
+    }
+
     fun buildOfflineFallbackSpec(
         trigger: String,
         targetPkg: String = "",

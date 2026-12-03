@@ -741,6 +741,9 @@ object ProactiveRuntime {
 
     fun launchGeminiTextDeepDive(topic: String, brief: String) {
         if (!::app.isInitialized) return
+        val now = System.currentTimeMillis()
+        geminiTextDeepDiveUntilAt = now + 15 * 60_000L
+        syncYumaoScheduleState(nowMs = now, cueTitle = topic, force = true)
         GeminiAutoLauncher.launchAndAutomateLive(
             app = app,
             topic = topic.ifBlank { "深度思考与脱困" },
@@ -807,7 +810,17 @@ object ProactiveRuntime {
             pulseCooldownMs = nextPulseDelayMs,
             lastMorningDay = lastMorningDialogueDay,
         )
-        if (!allowed) return
+        if (!allowed) {
+            if (liveOnline && !manual && !interceptHeld && !holidayActive && !targetedActive && !emergencyActive &&
+                trigger in setOf("unlock", "periodic_pulse", "restless", "morning_boot", "nightly_review")
+            ) {
+                val prefs = runCatching { app.getSharedPreferences(TARGET_CACHE_PREFS, Context.MODE_PRIVATE) }.getOrNull()
+                val cachedTitle = prefs?.getString("title", "").orEmpty().ifBlank { "Live 同频靶子" }
+                val cachedBody = prefs?.getString("body", "").orEmpty()
+                syncYumaoScheduleState(nowMs = now, cueTitle = cachedTitle, cueBody = cachedBody, force = true)
+            }
+            return
+        }
         when (trigger) {
             "unlock" -> lastUnlockDialogueAt = now
             "fun_intercept" -> lastFunDialogueAt = now
@@ -922,6 +935,7 @@ object ProactiveRuntime {
                         val ok = res["ok"] == true
                         if (ok) {
                             targetedPassUntilAt = System.currentTimeMillis() + 10 * 60_000L
+                            syncYumaoScheduleState(System.currentTimeMillis(), force = true)
                             consultPlanSoon(minGapMs = 0L)
                             if (pkg.isNotBlank()) runCatching { InterceptRuntime.openTarget(app, pkg) }
                             fb(true, "已批 10 分钟定向通行证，到期自动回锁", true)
@@ -943,6 +957,7 @@ object ProactiveRuntime {
             }
             "bonus_rest_10m" -> {
                 targetedPassUntilAt = maxOf(targetedPassUntilAt, System.currentTimeMillis() + 10 * 60_000L)
+                syncYumaoScheduleState(System.currentTimeMillis(), force = true)
                 fetchPluginRoute(
                     ignoreResult,
                     "POST",
@@ -2323,6 +2338,13 @@ object ProactiveRuntime {
     @Volatile private var lastUnifiedBriefAt: Long = 0L
     @Volatile private var holidayActiveState: Boolean = false
     @Volatile private var targetedPassUntilAt: Long = 0L
+    @Volatile private var emergencyPassUntilAt: Long = 0L
+    @Volatile private var geminiTextDeepDiveUntilAt: Long = 0L
+    @Volatile private var dafeiyuContractMode: String = ""
+    @Volatile private var dafeiyuContractPhase: String = ""
+    @Volatile private var dafeiyuBlackoutActive: Boolean = false
+    @Volatile private var dafeiyuBlackoutUntilAt: Long = 0L
+    @Volatile private var dafeiyuRestActive: Boolean = false
     @Volatile private var lastUnlockDialogueAt: Long = 0L
     @Volatile private var lastFunDialogueAt: Long = 0L
     @Volatile private var lastRestlessDialogueAt: Long = 0L
@@ -2345,6 +2367,38 @@ object ProactiveRuntime {
         }.getOrDefault(20).coerceIn(10, 120)
         dialogueUnlockCooldownMin = stored
         return stored
+    }
+
+    private fun syncYumaoScheduleState(
+        nowMs: Long = System.currentTimeMillis(),
+        cueTitle: String = "",
+        cueBody: String = "",
+        energyLevel: String = "",
+        force: Boolean = false,
+    ) {
+        if (!::app.isInitialized) return
+        val decision = ProactiveTriggerGate.resolveYumaoScheduleMode(
+            nowMs = nowMs,
+            textDeepDiveUntilMs = geminiTextDeepDiveUntilAt,
+            emergencyUntilMs = if (hasUnifiedRelease(nowMs)) maxOf(emergencyPassUntilAt, nowMs + 60_000L) else emergencyPassUntilAt,
+            targetedPassUntilMs = targetedPassUntilAt,
+            blackoutUntilMs = dafeiyuBlackoutUntilAt,
+            holidayActive = holidayActiveState,
+            blackoutActive = dafeiyuBlackoutActive,
+            contractMode = dafeiyuContractMode,
+            contractPhase = dafeiyuContractPhase,
+            restActive = dafeiyuRestActive,
+        )
+        FishLiveRelay.syncScheduleMode(
+            context = app,
+            mode = decision.mode,
+            untilWall = decision.untilWall,
+            reason = decision.reason,
+            cueTitle = cueTitle,
+            cueBody = cueBody,
+            energyLevel = energyLevel,
+            force = force,
+        )
     }
 
     fun configureDialogueCadence(unlockCooldownMin: Int? = null): Map<String, Any?> {
@@ -3289,6 +3343,23 @@ object ProactiveRuntime {
         } else {
             0L
         }
+        emergencyPassUntilAt = epUntil
+        val contractMap = map["contract"] as? Map<*, *>
+        val v6Cad = v6Map?.get("cadence") as? Map<*, *>
+        val v6Blackout = v6Map?.get("blackout") as? Map<*, *>
+        dafeiyuBlackoutActive = v6Blackout?.get("active") == true
+        dafeiyuBlackoutUntilAt = if (dafeiyuBlackoutActive) {
+            (v6Blackout?.get("untilAt") as? Number)?.toLong()
+                ?: (v6Blackout?.get("until") as? Number)?.toLong()
+                ?: 0L
+        } else 0L
+        dafeiyuContractMode = ((contractMap?.get("mode") as? String)
+            ?: (v6Cad?.get("mode") as? String)).orEmpty()
+        dafeiyuContractPhase = ((contractMap?.get("phase") as? String)
+            ?: (v6Cad?.get("phase") as? String)).orEmpty()
+        dafeiyuRestActive = (stateName == "rest")
+        syncYumaoScheduleState(nowMs = stamp)
+        FishLiveRelay.pingKeepAlive(app)
         val briefSpec = UnifiedInterventionPolicy.parseSpec(map["unifiedBrief"])
         if (!autoPulledNow && !ProactiveOverlay.isPlanModalShowing() && UnifiedInterventionPolicy.shouldPresent(
                 spec = briefSpec,

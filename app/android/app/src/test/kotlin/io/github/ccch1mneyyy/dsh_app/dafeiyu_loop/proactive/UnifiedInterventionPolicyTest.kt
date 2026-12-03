@@ -423,4 +423,65 @@ class UnifiedInterventionPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun resolveYumaoScheduleModeCoversAllFourStatesAndPrecedence() {
+        val dayMs = 1767240000000L // Asia/Shanghai 12:00:00 (2026-01-01 12:00 CST)
+
+        // 1. Gemini Text Deep Dive overrides everything
+        val textDeep = ProactiveTriggerGate.resolveYumaoScheduleMode(
+            nowMs = dayMs,
+            textDeepDiveUntilMs = dayMs + 900_000L,
+            contractMode = "focus",
+            contractPhase = "running",
+        )
+        assertEquals(ProactiveTriggerGate.YUMAO_TEXT_DEEP_DIVE, textDeep.mode)
+        assertEquals(dayMs + 900_000L, textDeep.untilWall)
+
+        // 2. Controlled holiday / blackout / targeted pass yield to LIVE_HOT_STANDBY
+        val holiday = ProactiveTriggerGate.resolveYumaoScheduleMode(
+            nowMs = dayMs,
+            holidayActive = true,
+            contractMode = "focus",
+            contractPhase = "running",
+        )
+        assertEquals(ProactiveTriggerGate.YUMAO_LIVE_HOT_STANDBY, holiday.mode)
+        assertEquals("controlled_holiday", holiday.reason)
+
+        val blackout = ProactiveTriggerGate.resolveYumaoScheduleMode(
+            nowMs = dayMs,
+            blackoutActive = true,
+            blackoutUntilMs = dayMs + 3_600_000L,
+        )
+        assertEquals(ProactiveTriggerGate.YUMAO_LIVE_HOT_STANDBY, blackout.mode)
+        assertEquals("exam_blackout", blackout.reason)
+
+        val restPass = ProactiveTriggerGate.resolveYumaoScheduleMode(
+            nowMs = dayMs,
+            targetedPassUntilMs = dayMs + 600_000L,
+        )
+        assertEquals(ProactiveTriggerGate.YUMAO_LIVE_HOT_STANDBY, restPass.mode)
+        assertEquals("targeted_or_rest_pass", restPass.reason)
+
+        val videoStudy = ProactiveTriggerGate.resolveYumaoScheduleMode(
+            nowMs = dayMs,
+            contractMode = "video_extract",
+            contractPhase = "running",
+        )
+        assertEquals(ProactiveTriggerGate.YUMAO_LIVE_HOT_STANDBY, videoStudy.mode)
+        assertEquals("video_extract", videoStudy.reason)
+
+        // 3. Running output/focus contract maps to LIVE_ACTIVE
+        val focusActive = ProactiveTriggerGate.resolveYumaoScheduleMode(
+            nowMs = dayMs,
+            contractMode = "focus",
+            contractPhase = "running",
+        )
+        assertEquals(ProactiveTriggerGate.YUMAO_LIVE_ACTIVE, focusActive.mode)
+        assertEquals("contract_focus", focusActive.reason)
+
+        // 4. Daytime default maps to LIVE_CO_PILOT
+        val coPilot = ProactiveTriggerGate.resolveYumaoScheduleMode(nowMs = dayMs)
+        assertEquals(ProactiveTriggerGate.YUMAO_LIVE_CO_PILOT, coPilot.mode)
+    }
 }

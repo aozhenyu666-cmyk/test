@@ -16,6 +16,7 @@ object FishLiveRelay {
     const val ACTION_FEED_TARGET = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_FEED_TARGET"
     const val ACTION_KEEPALIVE_WATCHDOG = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_KEEPALIVE_WATCHDOG"
     const val ACTION_LIVE_STATS_BROADCAST = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_LIVE_STATS_BROADCAST"
+    const val ACTION_SYNC_SCHEDULE_MODE = "io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_SYNC_SCHEDULE_MODE"
 
     data class RemoteLiveStats(
         val todayEffectiveSec: Int = 0,
@@ -28,6 +29,8 @@ object FishLiveRelay {
     @Volatile var latestStats: RemoteLiveStats = RemoteLiveStats()
         internal set
     @Volatile private var lastKeepAlivePingMs: Long = 0L
+    @Volatile private var lastScheduleSig: String = ""
+    @Volatile private var lastScheduleSyncAtMs: Long = 0L
 
     fun isStandaloneInstalled(context: Context?): Boolean {
         val ctx = context ?: return false
@@ -77,6 +80,48 @@ object FishLiveRelay {
         return runCatching {
             val intent = Intent(ACTION_KEEPALIVE_WATCHDOG).apply {
                 setPackage(FISH_LIVE_PKG)
+            }
+            ctx.applicationContext.sendBroadcast(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 向语锚 Live 同步大肥鱼 4 态调度指令及视觉靶子（带 30 秒同签名去重）。
+     */
+    fun syncScheduleMode(
+        context: Context?,
+        mode: String,
+        untilWall: Long = 0L,
+        reason: String = "",
+        cueTitle: String = "",
+        cueBody: String = "",
+        energyLevel: String = "",
+        force: Boolean = false,
+    ): Boolean {
+        val ctx = context ?: return false
+        if (!isStandaloneInstalled(ctx)) return false
+        val cleanMode = mode.trim().ifBlank { "LIVE_CO_PILOT" }
+        val cleanReason = reason.trim()
+        val cleanTitle = cueTitle.trim().take(80)
+        val cleanBody = cueBody.trim().take(180)
+        val cleanEnergy = energyLevel.trim()
+        val sig = "$cleanMode|$untilWall|$cleanReason|$cleanTitle|$cleanBody|$cleanEnergy"
+        val now = System.currentTimeMillis()
+        if (!force && sig == lastScheduleSig && now - lastScheduleSyncAtMs < 30_000L) {
+            return false
+        }
+        lastScheduleSig = sig
+        lastScheduleSyncAtMs = now
+        return runCatching {
+            val intent = Intent(ACTION_SYNC_SCHEDULE_MODE).apply {
+                setPackage(FISH_LIVE_PKG)
+                putExtra("mode", cleanMode)
+                putExtra("untilWall", untilWall)
+                putExtra("reason", cleanReason)
+                putExtra("cueTitle", cleanTitle)
+                putExtra("cueBody", cleanBody)
+                putExtra("energyLevel", cleanEnergy)
             }
             ctx.applicationContext.sendBroadcast(intent)
             true
