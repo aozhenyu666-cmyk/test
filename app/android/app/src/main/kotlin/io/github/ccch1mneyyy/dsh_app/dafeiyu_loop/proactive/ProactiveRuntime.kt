@@ -403,6 +403,7 @@ object ProactiveRuntime {
         val s = scheduler ?: return
         watchTasks()
         maybeGentleDiceIntervene()
+        checkScheduledDialogueWindows(System.currentTimeMillis())
         applySwitches()
         dispatch(c.setGate(gate()))
         // P2: while the companion answers /plan, its answer is the whole schedule. The local
@@ -784,6 +785,7 @@ object ProactiveRuntime {
         val liveOnline = latestLiveSignals.liveOnline || FishLiveRelay.latestStats.liveOnline
         val targetedActive = targetedPassUntilAt > now
         val emergencyActive = hasUnifiedRelease(now) || LockSafety.disarmed(app, now)
+        val unlockCooldownMs = resolveDialogueUnlockCooldownMin() * 60_000L
         val allowed = ProactiveTriggerGate.shouldFireTrigger(
             trigger = trigger,
             nowMs = now,
@@ -799,15 +801,29 @@ object ProactiveRuntime {
             lastFunShownAtMs = lastFunDialogueAt,
             lastRestlessShownAtMs = lastRestlessDialogueAt,
             lastNightlyDay = lastNightlyDialogueDay,
+            unlockCooldownMs = unlockCooldownMs,
             manual = manual,
+            lastPulseShownAtMs = lastPulseDialogueAt,
+            pulseCooldownMs = nextPulseDelayMs,
+            lastMorningDay = lastMorningDialogueDay,
         )
         if (!allowed) return
         when (trigger) {
             "unlock" -> lastUnlockDialogueAt = now
             "fun_intercept" -> lastFunDialogueAt = now
             "restless" -> lastRestlessDialogueAt = now
+            "periodic_pulse" -> {
+                lastPulseDialogueAt = now
+                nextPulseDelayMs = ProactiveTriggerGate.nextPeriodicPulseDelayMs(Math.random())
+            }
+            "morning_boot" -> lastMorningDialogueDay = ProactiveTriggerGate.shanghaiDay(now)
             "nightly_review" -> lastNightlyDialogueDay = ProactiveTriggerGate.shanghaiDay(now)
         }
+        if (trigger != "periodic_pulse") {
+            lastPulseDialogueAt = now
+            nextPulseDelayMs = ProactiveTriggerGate.nextPeriodicPulseDelayMs(Math.random())
+        }
+        scheduleNextPeriodicPulse()
         val prefs = runCatching { app.getSharedPreferences(TARGET_CACHE_PREFS, Context.MODE_PRIVATE) }.getOrNull()
         val cachedTitle = prefs?.getString("title", "").orEmpty()
         val cachedBody = prefs?.getString("body", "").orEmpty()
@@ -2311,10 +2327,85 @@ object ProactiveRuntime {
     @Volatile private var lastFunDialogueAt: Long = 0L
     @Volatile private var lastRestlessDialogueAt: Long = 0L
     @Volatile private var lastNightlyDialogueDay: String = ""
+    @Volatile private var lastMorningDialogueDay: String = ""
+    @Volatile private var lastPulseDialogueAt: Long = 0L
+    @Volatile private var nextPulseDelayMs: Long = ProactiveTriggerGate.PERIODIC_PULSE_MIN_MS
+    @Volatile private var dialogueUnlockCooldownMin: Int = -1
+    private val periodicPulseRunnable = Runnable { onPeriodicPulseDue() }
     @Volatile private var latestLiveSignals: LiveSignalSnapshot = LiveSignalSnapshot()
     private val shownSparkIds = LinkedHashSet<String>()
     private const val AUTO_PULL_COOLDOWN_MS = 5 * 60_000L
     private const val TARGET_CACHE_PREFS = "dsh_proactive_target_cache"
+
+    private fun resolveDialogueUnlockCooldownMin(): Int {
+        if (dialogueUnlockCooldownMin in 10..120) return dialogueUnlockCooldownMin
+        if (!::app.isInitialized) return 20
+        val stored = runCatching {
+            app.getSharedPreferences(TARGET_CACHE_PREFS, Context.MODE_PRIVATE).getInt("unlock_cooldown_min", 20)
+        }.getOrDefault(20).coerceIn(10, 120)
+        dialogueUnlockCooldownMin = stored
+        return stored
+    }
+
+    fun configureDialogueCadence(unlockCooldownMin: Int? = null): Map<String, Any?> {
+        if (::app.isInitialized && unlockCooldownMin != null) {
+            val clamped = unlockCooldownMin.coerceIn(10, 120)
+            dialogueUnlockCooldownMin = clamped
+            runCatching {
+                app.getSharedPreferences(TARGET_CACHE_PREFS, Context.MODE_PRIVATE)
+                    .edit().putInt("unlock_cooldown_min", clamped).apply()
+            }
+        }
+        return linkedMapOf(
+            "unlockCooldownMin" to resolveDialogueUnlockCooldownMin(),
+            "funInterceptCooldownMin" to 5,
+            "restlessCooldownMin" to 15,
+            "pulseMinMin" to 25,
+            "pulseMaxMin" to 40,
+            "morningWindow" to "07:30-10:30",
+            "nightlyWindow" to "21:30-22:15",
+            "lastUnlockAt" to lastUnlockDialogueAt,
+            "lastPulseAt" to lastPulseDialogueAt,
+        )
+    }
+
+    private fun scheduleNextPeriodicPulse() {
+        if (!::app.isInitialized) return
+        main.removeCallbacks(periodicPulseRunnable)
+        val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (power?.isInteractive == false) return
+        val delay = nextPulseDelayMs.coerceIn(ProactiveTriggerGate.PERIODIC_PULSE_MIN_MS, ProactiveTriggerGate.PERIODIC_PULSE_MAX_MS)
+        main.postDelayed(periodicPulseRunnable, delay)
+    }
+
+    private fun onPeriodicPulseDue() {
+        if (!::app.isInitialized) return
+        val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val kg = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (power?.isInteractive == false || kg?.isKeyguardLocked == true) return
+        triggerProactiveDialogue(trigger = "periodic_pulse")
+        scheduleNextPeriodicPulse()
+    }
+
+    private fun checkScheduledDialogueWindows(nowMs: Long) {
+        if (!::app.isInitialized) return
+        val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val kg = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (power?.isInteractive == false || kg?.isKeyguardLocked == true) return
+        when {
+            ProactiveTriggerGate.isNightlyReviewWindow(nowMs) &&
+                ProactiveTriggerGate.shanghaiDay(nowMs) != lastNightlyDialogueDay -> {
+                triggerProactiveDialogue(trigger = "nightly_review")
+            }
+            ProactiveTriggerGate.isMorningBootWindow(nowMs) &&
+                ProactiveTriggerGate.shanghaiDay(nowMs) != lastMorningDialogueDay -> {
+                triggerProactiveDialogue(trigger = "morning_boot")
+            }
+            lastPulseDialogueAt > 0L && nowMs - lastPulseDialogueAt >= nextPulseDelayMs -> {
+                triggerProactiveDialogue(trigger = "periodic_pulse")
+            }
+        }
+    }
 
     private fun rememberSparkId(id: String) {
         if (id.isBlank()) return
@@ -3210,10 +3301,8 @@ object ProactiveRuntime {
             )
         ) {
             main.post { presentUnifiedBrief(briefSpec!!) }
-        } else if (!autoPulledNow && ProactiveTriggerGate.isNightlyReviewWindow(stamp) &&
-            ProactiveTriggerGate.shanghaiDay(stamp) != lastNightlyDialogueDay
-        ) {
-            triggerProactiveDialogue(trigger = "nightly_review")
+        } else if (!autoPulledNow) {
+            checkScheduledDialogueWindows(stamp)
         }
         // 同步伴侣插件下发的内核时钟任务（Cron / 循环计时 / 循环闹钟）
         val stubbornSpec = StubbornGatePolicy.parseSpec(v6Map?.get("stubbornGate"))
@@ -4510,6 +4599,7 @@ object ProactiveRuntime {
                             updateShakeSensor(false)
                             cancelSessionActiveTick()
                             main.removeCallbacks(highFreqClockTick)
+                            main.removeCallbacks(periodicPulseRunnable)
                         }
                         Intent.ACTION_SCREEN_ON -> {
                             updateShakeSensor(true)
@@ -4519,7 +4609,9 @@ object ProactiveRuntime {
                         Intent.ACTION_USER_PRESENT -> {
                             updateShakeSensor(true)
                             if (sessionActive()) scheduleSessionActiveTick()
-                            triggerProactiveDialogue(trigger = "unlock")
+                            if (lastPulseDialogueAt <= 0L) lastPulseDialogueAt = System.currentTimeMillis()
+                            scheduleNextPeriodicPulse()
+                            main.postDelayed({ triggerProactiveDialogue(trigger = "unlock") }, 650L)
                             if (::app.isInitialized) {
                                 Thread({
                                     runCatching {

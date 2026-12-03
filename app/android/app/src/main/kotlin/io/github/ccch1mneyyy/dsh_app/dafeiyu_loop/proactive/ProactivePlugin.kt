@@ -681,6 +681,16 @@ class ProactivePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventCha
                     result.success(ProactiveRuntime.presentUnifiedBrief(spec))
                 }
             }
+            "triggerProactiveDialogue" -> {
+                val trig = call.argument<String>("trigger")?.trim().orEmpty().ifBlank { "manual" }
+                val manual = call.argument<Boolean>("manual") ?: true
+                ProactiveRuntime.triggerProactiveDialogue(trigger = trig, manual = manual)
+                result.success(true)
+            }
+            "dialogueCadenceConfig" -> {
+                val min = call.argument<Number>("unlockCooldownMin")?.toInt()
+                result.success(ProactiveRuntime.configureDialogueCadence(min))
+            }
             "launchApp" -> {
                 val pkg = call.argument<String>("packageName")?.trim().orEmpty()
                 if (pkg.isEmpty()) {

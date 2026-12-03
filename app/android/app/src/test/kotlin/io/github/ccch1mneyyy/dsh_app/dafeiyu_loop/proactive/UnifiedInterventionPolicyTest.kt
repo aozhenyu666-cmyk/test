@@ -314,5 +314,113 @@ class UnifiedInterventionPolicyTest {
         val gPrompt = ProactiveTriggerGate.buildGeminiTextBrief(fb)
         assertTrue(gPrompt.contains("【脱困落地】"))
         assertTrue(gPrompt.length <= 300)
+
+        // SystemUI & selfPkg must NOT swallow unlock trigger; real WeChat still exempt
+        assertFalse(ProactiveTriggerGate.isUnlockExempt("com.android.systemui", "io.github.ccch1mneyyy.dsh_app"))
+        assertTrue(ProactiveTriggerGate.isUnlockExempt("com.tencent.mm", "io.github.ccch1mneyyy.dsh_app"))
+        assertTrue(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "unlock",
+                nowMs = noonMs,
+                frontPkg = "com.android.systemui",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+
+        // Periodic pulse jitter (25-40m) & cooldown
+        assertEquals(ProactiveTriggerGate.PERIODIC_PULSE_MIN_MS, ProactiveTriggerGate.nextPeriodicPulseDelayMs(0.0))
+        assertEquals(ProactiveTriggerGate.PERIODIC_PULSE_MAX_MS, ProactiveTriggerGate.nextPeriodicPulseDelayMs(1.0))
+        assertTrue(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "periodic_pulse",
+                nowMs = noonMs,
+                frontPkg = "com.bbk.launcher2",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+                lastPulseShownAtMs = noonMs - 26 * 60_000L,
+                pulseCooldownMs = ProactiveTriggerGate.PERIODIC_PULSE_MIN_MS,
+            ),
+        )
+        assertFalse(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "periodic_pulse",
+                nowMs = noonMs,
+                frontPkg = "com.bbk.launcher2",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+                lastPulseShownAtMs = noonMs - 10 * 60_000L,
+                pulseCooldownMs = ProactiveTriggerGate.PERIODIC_PULSE_MIN_MS,
+            ),
+        )
+
+        // Morning boot window (07:30-10:30, e.g. 09:00 Asia/Shanghai) fires once per day
+        val morningMs = noonMs - 4 * 3600_000L
+        val morningDay = ProactiveTriggerGate.shanghaiDay(morningMs)
+        assertTrue(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "morning_boot",
+                nowMs = morningMs,
+                frontPkg = "com.bbk.launcher2",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+                lastMorningDay = "",
+            ),
+        )
+        assertFalse(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "morning_boot",
+                nowMs = morningMs,
+                frontPkg = "com.bbk.launcher2",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+                lastMorningDay = morningDay,
+            ),
+        )
     }
 }

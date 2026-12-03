@@ -153,11 +153,13 @@ object UnifiedInterventionPolicy {
  * 纯 JVM 可测：4 大系统级主动触发锚点门禁 + 民生永久豁免 + 冷却防疲劳 + Native-First 离线靶子兜底。
  */
 object ProactiveTriggerGate {
-    const val DEFAULT_UNLOCK_COOLDOWN_MS = 30 * 60_000L
+    const val DEFAULT_UNLOCK_COOLDOWN_MS = 20 * 60_000L
     const val FUN_INTERCEPT_COOLDOWN_MS = 5 * 60_000L
     const val RESTLESS_COOLDOWN_MS = 15 * 60_000L
     const val RESTLESS_WINDOW_MS = 90_000L
     const val RESTLESS_SWITCH_THRESHOLD = 4
+    const val PERIODIC_PULSE_MIN_MS = 25 * 60_000L
+    const val PERIODIC_PULSE_MAX_MS = 40 * 60_000L
 
     private val SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai")
     private val YMD_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd")
@@ -171,7 +173,6 @@ object ProactiveTriggerGate {
         "com.android.contacts",
         "com.android.camera",
         "com.android.settings",
-        "com.android.systemui",
         "com.tencent.mm",
         "com.tencent.mobileqq",
         "com.eg.android.AlipayGphone",
@@ -217,6 +218,14 @@ object ProactiveTriggerGate {
         return LIVELIHOOD_KEYWORDS.any { lower.contains(it) }
     }
 
+    /** 解锁瞬间只放过真实活跃民生应用，不因残留 systemui 或自身/桌面包名误吞解锁触发。 */
+    fun isUnlockExempt(pkg: String?, selfPkg: String = ""): Boolean {
+        val clean = pkg?.trim().orEmpty()
+        if (clean.isEmpty() || clean == "com.android.systemui" || clean.startsWith("com.android.systemui.")) return false
+        if (selfPkg.isNotBlank() && clean == selfPkg) return false
+        return isLivelihoodExempt(clean, selfPkg = "")
+    }
+
     fun isFunPackage(pkg: String?): Boolean {
         val clean = pkg?.trim().orEmpty()
         if (clean.isEmpty()) return false
@@ -238,9 +247,20 @@ object ProactiveTriggerGate {
         return mod < 7 * 60 || mod >= 23 * 60
     }
 
+    fun isMorningBootWindow(nowMs: Long): Boolean {
+        val mod = shanghaiMinuteOfDay(nowMs)
+        return mod in (7 * 60 + 30)..(10 * 60 + 30)
+    }
+
     fun isNightlyReviewWindow(nowMs: Long): Boolean {
         val mod = shanghaiMinuteOfDay(nowMs)
         return mod in (21 * 60 + 30)..(22 * 60 + 15)
+    }
+
+    fun nextPeriodicPulseDelayMs(seed: Double): Long {
+        val clamped = seed.coerceIn(0.0, 1.0)
+        val span = PERIODIC_PULSE_MAX_MS - PERIODIC_PULSE_MIN_MS
+        return PERIODIC_PULSE_MIN_MS + (span * clamped).toLong()
     }
 
     fun shouldFireTrigger(
@@ -260,16 +280,26 @@ object ProactiveTriggerGate {
         lastNightlyDay: String,
         unlockCooldownMs: Long = DEFAULT_UNLOCK_COOLDOWN_MS,
         manual: Boolean = false,
+        lastPulseShownAtMs: Long = 0L,
+        pulseCooldownMs: Long = PERIODIC_PULSE_MIN_MS,
+        lastMorningDay: String = "",
     ): Boolean {
         if (interceptHeld || alreadyShowing) return false
         if (manual) return true
         if (liveOnline || holidayActive || targetedPassActive || emergencyActive) return false
-        if (trigger != "alarm" && isLivelihoodExempt(frontPkg, selfPkg)) return false
+        val exempt = if (trigger == "unlock") {
+            isUnlockExempt(frontPkg, selfPkg)
+        } else {
+            isLivelihoodExempt(frontPkg, selfPkg)
+        }
+        if (trigger != "alarm" && exempt) return false
         if (trigger != "alarm" && isNightSilence(nowMs)) return false
         return when (trigger) {
             "unlock" -> lastUnlockShownAtMs <= 0L || nowMs - lastUnlockShownAtMs >= unlockCooldownMs.coerceIn(60_000L, 180 * 60_000L)
             "fun_intercept" -> isFunPackage(frontPkg) && (lastFunShownAtMs <= 0L || nowMs - lastFunShownAtMs >= FUN_INTERCEPT_COOLDOWN_MS)
             "restless" -> lastRestlessShownAtMs <= 0L || nowMs - lastRestlessShownAtMs >= RESTLESS_COOLDOWN_MS
+            "periodic_pulse" -> lastPulseShownAtMs <= 0L || nowMs - lastPulseShownAtMs >= pulseCooldownMs.coerceIn(PERIODIC_PULSE_MIN_MS, PERIODIC_PULSE_MAX_MS)
+            "morning_boot" -> isMorningBootWindow(nowMs) && shanghaiDay(nowMs) != lastMorningDay
             "nightly_review" -> isNightlyReviewWindow(nowMs) && shanghaiDay(nowMs) != lastNightlyDay
             "alarm", "post_live" -> true
             else -> true
@@ -336,6 +366,36 @@ object ProactiveTriggerGate {
                     QuickActionSpec("qa-c15", "▶ 立刻开 15m 执行契约", "start_contract_15m", liveClosingNote.ifBlank { baseTitle }),
                     QuickActionSpec("qa-obs", "📝 写入 Obsidian 沉淀", "save_obsidian", liveClosingNote.ifBlank { baseTitle }),
                     QuickActionSpec("qa-live", "🎙️ 再续 10m 语锚 Live", "launch_live", baseTitle),
+                ),
+            )
+            "nightly_review" -> UnifiedBriefSpec(
+                id = "offline-nightly-$nowMs",
+                speaker = "strategist",
+                title = "${shanghaiDay(nowMs)} 晚间战绩复盘 × 明日锚点",
+                body = "检查今日已推完的 **核心节点** 与娱乐分布，顺手定死明早第一件 **2 分钟破冰微步**，防止明早醒来空转。",
+                nextStepLabel = "确认明日锚点并落盘",
+                nextStepTaskId = cachedTaskId,
+                kind = "nightly_summary",
+                trigger = cleanTrigger,
+                quickActions = listOf(
+                    QuickActionSpec("qa-n-ok", "确认明日锚点并落盘", "retro_log", "晚间复盘：明早第一步已锁定「$baseTitle」"),
+                    QuickActionSpec("qa-n-gem", "让 Gemini 深复盘 3 分钟", "launch_gemini_text", baseTitle),
+                    QuickActionSpec("qa-n-live", "语锚口述睡前收尾", "launch_live", "睡前 3 分钟复盘收尾"),
+                ),
+            )
+            "morning_boot" -> UnifiedBriefSpec(
+                id = "offline-morning-$nowMs",
+                speaker = "strategist",
+                title = "早安启动 · 今日只推前 2 步",
+                body = "先别看杂乱消息。当下最值钱的第一步是「$baseTitle」，用 **2 分钟** 打开材料动起来即可。",
+                nextStepLabel = "立刻开干 2 分钟破冰",
+                nextStepTaskId = cachedTaskId,
+                kind = "micro_break",
+                trigger = cleanTrigger,
+                quickActions = listOf(
+                    QuickActionSpec("qa-m-2m", "立刻开干 2 分钟破冰", "start_2m", cachedTaskId),
+                    QuickActionSpec("qa-m-live", "低电量·拉语锚破冰", "launch_live", baseTitle),
+                    QuickActionSpec("qa-m-gem", "让 Gemini 排今日前 2 步", "launch_gemini_text", baseTitle),
                 ),
             )
             else -> UnifiedBriefSpec(

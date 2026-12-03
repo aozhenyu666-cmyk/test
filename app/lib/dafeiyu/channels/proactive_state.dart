@@ -1395,6 +1395,35 @@ class ProactiveChannel {
     }
   }
 
+  /// 一键呼出全屏白纸统一主动对话页（由受控随机靶子泵供卡，支持 manual/unlock/nightly_review）。
+  Future<bool> triggerProactiveDialogue({String trigger = 'manual', bool manual = true}) async {
+    try {
+      return await _methods.invokeMethod<bool>('triggerProactiveDialogue', {
+            'trigger': trigger,
+            'manual': manual,
+          }) ??
+          false;
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// 读取或设置主动对话页触发频率（如解锁冷却分钟）。
+  Future<Map<String, dynamic>?> dialogueCadenceConfig({int? unlockCooldownMin}) async {
+    try {
+      final args = <String, Object?>{};
+      if (unlockCooldownMin != null) args['unlockCooldownMin'] = unlockCooldownMin;
+      final raw = await _methods.invokeMethod<Object?>('dialogueCadenceConfig', args);
+      if (raw is! Map) return null;
+      return {
+        for (final e in raw.entries)
+          if (e.key is String) e.key as String: e.value,
+      };
+    } on Exception {
+      return null;
+    }
+  }
+
   /// 点对点 JIT 变砖底态开关与双池奖励兑换（`GET / POST /jit-lease`）。
   Future<Map<String, dynamic>?> jitLeaseOp([Map<String, Object?>? body]) async {
     try {

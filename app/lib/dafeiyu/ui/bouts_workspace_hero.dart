@@ -273,12 +273,23 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
               ),
             );
           }),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Text(
+            '触发节律：解锁 20m · 亮屏随机 25–40m · 娱乐 5m · 早 07:30 / 晚 21:30 总览',
+            style: const TextStyle(fontSize: 12, color: EditorialTokens.inkMuted),
+          ),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               FilledButton.icon(
+                key: const ValueKey('today-open-white-dialogue-btn'),
+                onPressed: () => unawaited(_channel.triggerProactiveDialogue(trigger: 'manual', manual: true)),
+                icon: const Icon(Icons.auto_awesome, size: 17),
+                label: const Text('白纸主动页', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              ),
+              FilledButton.tonalIcon(
                 key: const ValueKey('today-open-thinking-btn'),
                 onPressed: () => unawaited(ThinkingBriefingPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
                 icon: const Icon(Icons.forum_outlined, size: 17),
