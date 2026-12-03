@@ -87,12 +87,26 @@ object FishLiveRelay {
 class FishLiveStatsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != FishLiveRelay.ACTION_LIVE_STATS_BROADCAST) return
-        FishLiveRelay.latestStats = FishLiveRelay.RemoteLiveStats(
-            todayEffectiveSec = intent.getIntExtra("todayEffectiveSec", 0).coerceAtLeast(0),
-            longestStreakSec = intent.getIntExtra("longestStreakSec", 0).coerceAtLeast(0),
-            liveOnline = intent.getBooleanExtra("liveOnline", false),
-            closingNote = intent.getStringExtra("closingNote").orEmpty().take(300),
+        val prev = FishLiveRelay.latestStats
+        val nowOnline = intent.getBooleanExtra("liveOnline", false)
+        val todaySec = intent.getIntExtra("todayEffectiveSec", 0).coerceAtLeast(0)
+        val longestSec = intent.getIntExtra("longestStreakSec", 0).coerceAtLeast(0)
+        val note = intent.getStringExtra("closingNote").orEmpty().take(300)
+        val next = FishLiveRelay.RemoteLiveStats(
+            todayEffectiveSec = todaySec,
+            longestStreakSec = longestSec,
+            liveOnline = nowOnline,
+            closingNote = note,
             updatedAtWall = intent.getLongExtra("updatedAtWall", System.currentTimeMillis()),
         )
+        FishLiveRelay.latestStats = next
+        val deltaSec = (todaySec - prev.todayEffectiveSec).coerceAtLeast(0)
+        if ((prev.liveOnline && !nowOnline) || note.isNotBlank()) {
+            val sessionSec = if (deltaSec > 0) deltaSec else longestSec
+            runCatching {
+                ProactiveRuntime.ensure(context)
+                ProactiveRuntime.onFishLiveEnded(sessionSec.toLong(), note)
+            }
+        }
     }
 }

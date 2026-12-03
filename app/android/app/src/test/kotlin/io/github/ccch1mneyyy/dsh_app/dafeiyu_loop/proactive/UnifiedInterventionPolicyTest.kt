@@ -93,4 +93,226 @@ class UnifiedInterventionPolicyTest {
             sanitized,
         )
     }
+
+    @Test
+    fun parseSpecParsesTargetPumpQuickActionsAndEnergy() {
+        val spec = UnifiedInterventionPolicy.parseSpec(
+            mapOf(
+                "id" to "pt-fun-1",
+                "speaker" to "scheduler",
+                "kind" to "fun_negotiate",
+                "trigger" to "fun_intercept",
+                "targetPkg" to "tv.danmaku.bili",
+                "energyLevel" to "low",
+                "headline" to "准备打开 B站？",
+                "body" to "先做3分钟破冰换15分钟娱乐",
+                "geminiTextPrompt" to "[状态:残血] 视觉靶子",
+                "quickActions" to listOf(
+                    mapOf("id" to "q1", "label" to "⚡ 破冰3m", "action" to "start_2m", "payload" to "t-1"),
+                    mapOf("id" to "q2", "label" to "🎫 10m通行证", "action" to "request_pass_10m", "payload" to "tv.danmaku.bili"),
+                ),
+            ),
+        )
+        assertNotNull(spec)
+        assertEquals("scheduler", spec!!.speaker)
+        assertEquals("fun_negotiate", spec.kind)
+        assertEquals("fun_intercept", spec.trigger)
+        assertEquals("tv.danmaku.bili", spec.targetPkg)
+        assertEquals("low", spec.energyLevel)
+        assertEquals("[状态:残血] 视觉靶子", spec.geminiTextPrompt)
+        assertEquals(2, spec.quickActions.size)
+        assertEquals("start_2m", spec.quickActions[0].action)
+    }
+
+    @Test
+    fun proactiveTriggerGateEnforcesCooldownLivelihoodNightAndLiveSuppression() {
+        val noonMs = 1733202000000L // 2024-12-03 13:00 Asia/Shanghai
+        val lateNightMs = 1733241600000L // 2024-12-04 00:00 Asia/Shanghai
+        val nightlyMs = 1733233200000L // 2024-12-03 21:40 Asia/Shanghai
+
+        // Unlock allows after 30m, blocks within 30m
+        assertTrue(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "unlock",
+                nowMs = noonMs,
+                frontPkg = "com.bbk.launcher2",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = noonMs - 31 * 60_000L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+        assertFalse(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "unlock",
+                nowMs = noonMs,
+                frontPkg = "com.bbk.launcher2",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = noonMs - 10 * 60_000L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+
+        // Livelihood exempt & Live online suppression
+        assertTrue(ProactiveTriggerGate.isLivelihoodExempt("com.tencent.mm", "io.github.ccch1mneyyy.dsh_app"))
+        assertFalse(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "unlock",
+                nowMs = noonMs,
+                frontPkg = "com.tencent.mm",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+        assertFalse(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "fun_intercept",
+                nowMs = noonMs,
+                frontPkg = "tv.danmaku.bili",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = true,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+        assertTrue(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "fun_intercept",
+                nowMs = noonMs,
+                frontPkg = "tv.danmaku.bili",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = noonMs - 6 * 60_000L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+
+        // Night silence vs alarm
+        assertFalse(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "unlock",
+                nowMs = lateNightMs,
+                frontPkg = "tv.danmaku.bili",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+        assertTrue(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "alarm",
+                nowMs = lateNightMs,
+                frontPkg = "com.tencent.mm",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+
+        // Nightly 21:30 review fires once per day
+        val nightlyDay = ProactiveTriggerGate.shanghaiDay(nightlyMs)
+        assertTrue(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "nightly_review",
+                nowMs = nightlyMs,
+                frontPkg = "com.bbk.launcher2",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = "",
+            ),
+        )
+        assertFalse(
+            ProactiveTriggerGate.shouldFireTrigger(
+                trigger = "nightly_review",
+                nowMs = nightlyMs,
+                frontPkg = "com.bbk.launcher2",
+                selfPkg = "io.github.ccch1mneyyy.dsh_app",
+                interceptHeld = false,
+                liveOnline = false,
+                holidayActive = false,
+                targetedPassActive = false,
+                emergencyActive = false,
+                alreadyShowing = false,
+                lastUnlockShownAtMs = 0L,
+                lastFunShownAtMs = 0L,
+                lastRestlessShownAtMs = 0L,
+                lastNightlyDay = nightlyDay,
+            ),
+        )
+
+        // Offline fallback & Gemini structured prompt
+        val fb = ProactiveTriggerGate.buildOfflineFallbackSpec(
+            trigger = "fun_intercept",
+            targetPkg = "tv.danmaku.bili",
+            cachedTitle = "资料分析15题",
+            cachedTaskId = "t-1",
+            nowMs = noonMs,
+        )
+        assertEquals(3, fb.quickActions.size)
+        val gPrompt = ProactiveTriggerGate.buildGeminiTextBrief(fb)
+        assertTrue(gPrompt.contains("【脱困落地】"))
+        assertTrue(gPrompt.length <= 300)
+    }
 }

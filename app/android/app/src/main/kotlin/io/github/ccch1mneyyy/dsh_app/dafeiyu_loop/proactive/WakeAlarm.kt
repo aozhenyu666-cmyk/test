@@ -110,6 +110,7 @@ class ProactiveWakeReceiver : BroadcastReceiver() {
                 }
                 WakeAlarm.ACTION_URGENT -> {
                     PersistentAlarmStore.onUrgentFired(context)
+                    ProactiveRuntime.onUrgentAlarmFired()
                     ProactiveRuntime.tick(action.substringAfterLast('.'))
                 }
                 else -> ProactiveRuntime.tick(action.substringAfterLast('.'))

@@ -699,6 +699,7 @@ object ProactiveOverlay {
         dismissPostLiveRelay()
         dismissStubbornDeclare()
         dismissLiveDropGuard()
+        dismissUnifiedBrief()
     }
 
     /** The accessibility service's own window context when it is on; else the overlay permission. */

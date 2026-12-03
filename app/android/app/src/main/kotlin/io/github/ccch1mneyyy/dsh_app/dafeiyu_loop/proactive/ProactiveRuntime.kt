@@ -613,7 +613,7 @@ object ProactiveRuntime {
         )
     }
 
-    /** 统一主动介入中枢浮窗：双鱼汇报 + 唯一必推动作 + 语锚 Live + 受控临时放假。 */
+    /** 统一主动介入中枢全屏白纸对话页：靶子视觉卡 + 三频道实时白框聊天 + 1 秒决策 + Gemini/语锚双出口。 */
     fun presentUnifiedBrief(spec: UnifiedBriefSpec): Boolean {
         if (!::app.isInitialized) return false
         fun ackBrief(id: String) {
@@ -677,6 +677,46 @@ object ProactiveRuntime {
                 onDismiss = {
                     ackBrief(spec.id)
                 },
+                onChatSend = { role, text, fb ->
+                    say(text, role) { reply, err ->
+                        if (!reply.isNullOrBlank()) {
+                            ackBrief(spec.id)
+                            fb(true, reply)
+                        } else {
+                            val out = OfflineCaptureOutbox.enqueue(
+                                app,
+                                "thought",
+                                "[$role] ${spec.title} -> $text",
+                                listOf("白纸对话"),
+                            )
+                            val fallbackTip = if (out["obsidianWritten"] == true) {
+                                "引擎离线/忙（$err）· 已记入原生 Outbox 并直写 Obsidian"
+                            } else {
+                                "引擎离线/忙（$err）· 已记入原生 Outbox"
+                            }
+                            fb(false, fallbackTip)
+                        }
+                    }
+                },
+                onQuickAction = { qa, fb ->
+                    ackBrief(spec.id)
+                    handleUnifiedQuickAction(spec, qa, fb)
+                },
+                onLaunchGeminiText = {
+                    ackBrief(spec.id)
+                    launchGeminiTextDeepDive(
+                        topic = spec.title,
+                        brief = ProactiveTriggerGate.buildGeminiTextBrief(spec),
+                    )
+                },
+                onEnergyChange = { level ->
+                    fetchPluginRoute(
+                        ignoreResult,
+                        "POST",
+                        "/toolkit",
+                        linkedMapOf("action" to "energy_level", "level" to level, "timeZone" to BeijingClock.ZONE.id),
+                    )
+                },
             )
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -696,6 +736,250 @@ object ProactiveRuntime {
         }
         main.post { presentUnifiedBrief(spec) }
         return true
+    }
+
+    fun launchGeminiTextDeepDive(topic: String, brief: String) {
+        if (!::app.isInitialized) return
+        GeminiAutoLauncher.launchAndAutomateLive(
+            app = app,
+            topic = topic.ifBlank { "深度思考与脱困" },
+            brief = brief,
+            voiceLine = "",
+            mode = "instant",
+            autoClickLive = false,
+            requestScreenShare = false,
+            requestCamera = false,
+            directLive = false,
+        ) {}
+    }
+
+    fun onUrgentAlarmFired() {
+        if (!::app.isInitialized) return
+        triggerProactiveDialogue(trigger = "alarm", manual = false)
+    }
+
+    fun onFishLiveEnded(durationSec: Long, closingNote: String = "") {
+        if (!::app.isInitialized) return
+        if (durationSec < 15L && closingNote.isBlank()) return
+        triggerProactiveDialogue(
+            trigger = "post_live",
+            liveDurationSec = durationSec,
+            liveClosingNote = closingNote,
+            manual = false,
+        )
+    }
+
+    fun triggerProactiveDialogue(
+        trigger: String,
+        targetPkg: String = "",
+        liveDurationSec: Long = 0L,
+        liveClosingNote: String = "",
+        manual: Boolean = false,
+    ) {
+        if (!::app.isInitialized) return
+        val now = System.currentTimeMillis()
+        val front = targetPkg.ifBlank { NowFeed.snapshot(SystemClock.elapsedRealtime()).app.orEmpty() }
+        val interceptHeld = VisibleSurface.isHeldBy(VisibleSurface.OWNER_INTERCEPT) ||
+            VisibleSurface.isHeldBy(VisibleSurface.OWNER_FOCUS)
+        val liveOnline = latestLiveSignals.liveOnline || FishLiveRelay.latestStats.liveOnline
+        val targetedActive = targetedPassUntilAt > now
+        val emergencyActive = hasUnifiedRelease(now) || LockSafety.disarmed(app, now)
+        val allowed = ProactiveTriggerGate.shouldFireTrigger(
+            trigger = trigger,
+            nowMs = now,
+            frontPkg = front,
+            selfPkg = app.packageName,
+            interceptHeld = interceptHeld,
+            liveOnline = liveOnline,
+            holidayActive = holidayActiveState,
+            targetedPassActive = targetedActive,
+            emergencyActive = emergencyActive,
+            alreadyShowing = ProactiveOverlay.isUnifiedBriefShowing() || ProactiveOverlay.isPlanModalShowing(),
+            lastUnlockShownAtMs = lastUnlockDialogueAt,
+            lastFunShownAtMs = lastFunDialogueAt,
+            lastRestlessShownAtMs = lastRestlessDialogueAt,
+            lastNightlyDay = lastNightlyDialogueDay,
+            manual = manual,
+        )
+        if (!allowed) return
+        when (trigger) {
+            "unlock" -> lastUnlockDialogueAt = now
+            "fun_intercept" -> lastFunDialogueAt = now
+            "restless" -> lastRestlessDialogueAt = now
+            "nightly_review" -> lastNightlyDialogueDay = ProactiveTriggerGate.shanghaiDay(now)
+        }
+        val prefs = runCatching { app.getSharedPreferences(TARGET_CACHE_PREFS, Context.MODE_PRIVATE) }.getOrNull()
+        val cachedTitle = prefs?.getString("title", "").orEmpty()
+        val cachedBody = prefs?.getString("body", "").orEmpty()
+        val cachedTaskId = prefs?.getString("taskId", "").orEmpty()
+        val doneFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        val fallbackTask = Runnable {
+            if (doneFlag.compareAndSet(false, true)) {
+                val fb = ProactiveTriggerGate.buildOfflineFallbackSpec(
+                    trigger = trigger,
+                    targetPkg = front,
+                    cachedTitle = cachedTitle,
+                    cachedBody = cachedBody,
+                    cachedTaskId = cachedTaskId,
+                    liveDurationSec = liveDurationSec,
+                    liveClosingNote = liveClosingNote,
+                    nowMs = System.currentTimeMillis(),
+                )
+                presentUnifiedBrief(fb)
+            }
+        }
+        main.postDelayed(fallbackTask, 1800L)
+        fetchPluginRoute(
+            routeCallback { res ->
+                main.removeCallbacks(fallbackTask)
+                if (!doneFlag.compareAndSet(false, true)) return@routeCallback
+                val rawCard = res["card"] ?: res["brief"]
+                val spec = UnifiedInterventionPolicy.parseSpec(rawCard)
+                    ?: ProactiveTriggerGate.buildOfflineFallbackSpec(
+                        trigger = trigger,
+                        targetPkg = front,
+                        cachedTitle = cachedTitle,
+                        cachedBody = cachedBody,
+                        cachedTaskId = cachedTaskId,
+                        liveDurationSec = liveDurationSec,
+                        liveClosingNote = liveClosingNote,
+                        nowMs = System.currentTimeMillis(),
+                    )
+                if (rawCard != null && trigger != "fun_intercept" && trigger != "post_live") {
+                    prefs?.edit()
+                        ?.putString("title", spec.title)
+                        ?.putString("body", spec.body)
+                        ?.putString("taskId", spec.nextStepTaskId)
+                        ?.apply()
+                }
+                presentUnifiedBrief(spec)
+            },
+            "POST",
+            "/toolkit",
+            linkedMapOf(
+                "action" to "next_target_card",
+                "trigger" to trigger,
+                "targetPkg" to front,
+                "liveDurationSec" to liveDurationSec,
+                "liveClosingNote" to liveClosingNote,
+                "timeZone" to BeijingClock.ZONE.id,
+            ),
+        )
+    }
+
+    private fun handleUnifiedQuickAction(
+        spec: UnifiedBriefSpec,
+        qa: QuickActionSpec,
+        fb: (ok: Boolean, msg: String, closePage: Boolean) -> Unit,
+    ) {
+        when (qa.action) {
+            "start_2m", "start_15m", "primary_step" -> {
+                val mins = if (qa.action == "start_2m") 5 else 15
+                fetchPluginRoute(
+                    routeCallback { res ->
+                        val ok = res["ok"] != false
+                        if (ok) consultPlanSoon(minGapMs = 0L)
+                        if (spec.targetPkg.isNotBlank() && !ProactiveTriggerGate.isFunPackage(spec.targetPkg)) {
+                            runCatching { InterceptRuntime.openTarget(app, spec.targetPkg) }
+                        }
+                        fb(ok, if (ok) "已开 ${mins}m 破冰推进局" else "已切离线破冰（可先动手 2 分钟）", true)
+                    },
+                    "POST",
+                    "/today/start",
+                    linkedMapOf(
+                        "goal" to (qa.payload.ifBlank { spec.title }).take(80),
+                        "minutes" to mins,
+                        "strict" to false,
+                        "timeZone" to BeijingClock.ZONE.id,
+                    ),
+                )
+            }
+            "start_contract_15m" -> {
+                commitLiveRelay(mode = "checkpoint_25m", minutes = 15, nextTitle = qa.payload.ifBlank { spec.title }) { ok, msg ->
+                    fb(ok, msg ?: "已开启 15m 接力契约", ok)
+                }
+            }
+            "request_pass_10m" -> {
+                val pkg = qa.payload.ifBlank { spec.targetPkg }
+                fetchPluginRoute(
+                    routeCallback { res ->
+                        val ok = res["ok"] == true
+                        if (ok) {
+                            targetedPassUntilAt = System.currentTimeMillis() + 10 * 60_000L
+                            consultPlanSoon(minGapMs = 0L)
+                            if (pkg.isNotBlank()) runCatching { InterceptRuntime.openTarget(app, pkg) }
+                            fb(true, "已批 10 分钟定向通行证，到期自动回锁", true)
+                        } else {
+                            val err = (res["error"] as? String).orEmpty().ifBlank { "通行证额度受限，建议改走 3 分钟破冰" }
+                            fb(false, err, false)
+                        }
+                    },
+                    "POST",
+                    "/toolkit",
+                    linkedMapOf(
+                        "action" to "request_targeted_pass",
+                        "app" to pkg,
+                        "minutes" to 10,
+                        "reason" to "白纸谈判申请10分钟定向放行",
+                        "timeZone" to BeijingClock.ZONE.id,
+                    ),
+                )
+            }
+            "bonus_rest_10m" -> {
+                targetedPassUntilAt = maxOf(targetedPassUntilAt, System.currentTimeMillis() + 10 * 60_000L)
+                fetchPluginRoute(
+                    ignoreResult,
+                    "POST",
+                    "/capture",
+                    linkedMapOf("action" to "capture", "kind" to "thought", "text" to "领取随机 10m 合法放风券", "timeZone" to BeijingClock.ZONE.id),
+                )
+                fb(true, "已领 10 分钟合法休息，期间静音不打扰", true)
+            }
+            "retro_log" -> {
+                val txt = qa.payload.ifBlank { spec.title }
+                fetchPluginRoute(
+                    routeCallback { res ->
+                        val ok = res["ok"] == true
+                        if (!ok) OfflineCaptureOutbox.enqueue(app, "retro_log", txt, listOf("白纸补录"))
+                        fb(true, if (ok) "已补录有效推进并写入 Obsidian" else "引擎离线 · 已存原生 Outbox 并写 Obsidian", true)
+                    },
+                    "POST",
+                    "/capture",
+                    linkedMapOf(
+                        "action" to "retro_log",
+                        "title" to txt.take(80),
+                        "minutes" to 15,
+                        "evidence" to "白纸主动页快捷确认：$txt",
+                        "timeZone" to BeijingClock.ZONE.id,
+                    ),
+                )
+            }
+            "save_obsidian" -> {
+                val txt = qa.payload.ifBlank { spec.body }
+                fetchPluginRoute(
+                    routeCallback { res ->
+                        val ok = res["ok"] == true
+                        if (!ok) OfflineCaptureOutbox.enqueue(app, "thought", txt, listOf("白纸沉淀"))
+                        fb(true, if (ok) "已存入 Obsidian L1 日流" else "已存原生 Outbox 并直写 Obsidian", true)
+                    },
+                    "POST",
+                    "/capture",
+                    linkedMapOf("action" to "capture", "kind" to "thought", "text" to txt, "timeZone" to BeijingClock.ZONE.id),
+                )
+            }
+            "launch_gemini_text" -> {
+                launchGeminiTextDeepDive(spec.title, ProactiveTriggerGate.buildGeminiTextBrief(spec))
+                fb(true, "已切入 Gemini 文字深思", true)
+            }
+            "launch_live" -> {
+                markLiveConnecting(20_000L)
+                if (!FishLiveRelay.forwardBrief(app, spec.liveTopic, spec.liveBrief, directLive = true)) {
+                    launchGeminiLiveNow(topic = spec.liveTopic)
+                }
+                fb(true, "已切入语锚 Live", true)
+            }
+            else -> fb(true, "已确认", true)
+        }
     }
 
     fun launchGeminiLiveNow(
@@ -909,13 +1193,22 @@ object ProactiveRuntime {
      * own words), then long-poll /result until 大肥鱼 has answered. [done] runs on the main thread
      * with the reply, or with an error code (agent-busy, timeout, no_transport…).
      */
-    fun say(text: String, done: (reply: String?, error: String?) -> Unit) {
+    fun say(text: String, done: (reply: String?, error: String?) -> Unit) = say(text, null, done)
+
+    fun say(text: String, role: String?, done: (reply: String?, error: String?) -> Unit) {
         val id = "say-" + UUID.randomUUID().toString().replace("-", "").take(16)
         val deadline = System.currentTimeMillis() + SAY_DEADLINE_MS
+        val body = linkedMapOf<String, Any?>(
+            "v" to 1,
+            "requestId" to id,
+            "text" to text,
+            "timeZone" to BeijingClock.ZONE.id,
+        )
+        if (!role.isNullOrBlank()) body["role"] = role
         fetchPluginRoute(routeCallback { m ->
             val error = ((m["error"] as? Map<*, *>)?.get("code") as? String)
             if (error != null) done(null, error) else pollSay(id, deadline, done)
-        }, "POST", "/say", linkedMapOf("v" to 1, "requestId" to id, "text" to text, "timeZone" to BeijingClock.ZONE.id))
+        }, "POST", "/say", body)
     }
 
     private fun pollSay(id: String, deadline: Long, done: (String?, String?) -> Unit) {
@@ -2012,9 +2305,16 @@ object ProactiveRuntime {
     @Volatile private var lastLiveDropGuardAt: Long = 0L
     @Volatile private var lastUnifiedBriefId: String = ""
     @Volatile private var lastUnifiedBriefAt: Long = 0L
+    @Volatile private var holidayActiveState: Boolean = false
+    @Volatile private var targetedPassUntilAt: Long = 0L
+    @Volatile private var lastUnlockDialogueAt: Long = 0L
+    @Volatile private var lastFunDialogueAt: Long = 0L
+    @Volatile private var lastRestlessDialogueAt: Long = 0L
+    @Volatile private var lastNightlyDialogueDay: String = ""
     @Volatile private var latestLiveSignals: LiveSignalSnapshot = LiveSignalSnapshot()
     private val shownSparkIds = LinkedHashSet<String>()
     private const val AUTO_PULL_COOLDOWN_MS = 5 * 60_000L
+    private const val TARGET_CACHE_PREFS = "dsh_proactive_target_cache"
 
     private fun rememberSparkId(id: String) {
         if (id.isBlank()) return
@@ -2148,9 +2448,14 @@ object ProactiveRuntime {
         }
         if (coordinator == null) return
         // App switches come in bursts; 15 s is enough to not hammer the plugin and still feel immediate.
-        // But a restless burst (5 switches in 90 s) is exactly the moment to ask now.
-        val restless = synchronized(switches) { switches.count { tNow - it.first <= 90_000L } >= 5 }
-        if (restless) consultPlanSoon(minGapMs = 5_000L)
+        // But a restless burst (4+ switches in 90 s) triggers the white-paper focus collector now.
+        val restless = synchronized(switches) {
+            switches.count { tNow - it.first <= ProactiveTriggerGate.RESTLESS_WINDOW_MS } >= ProactiveTriggerGate.RESTLESS_SWITCH_THRESHOLD
+        }
+        if (restless) {
+            consultPlanSoon(minGapMs = 5_000L)
+            triggerProactiveDialogue(trigger = "restless", targetPkg = packageName)
+        }
         val now = System.currentTimeMillis()
         if (hasUnifiedRelease(now)) {
             consultPlanSoon(minGapMs = 15_000L)
@@ -2253,6 +2558,9 @@ object ProactiveRuntime {
                 }
                 else -> {
                     if (force?.app == packageName) force = null
+                    if (ProactiveTriggerGate.isFunPackage(packageName)) {
+                        triggerProactiveDialogue(trigger = "fun_intercept", targetPkg = packageName)
+                    }
                 }
             }
             consultPlanSoon(minGapMs = 15_000L)
@@ -2260,12 +2568,17 @@ object ProactiveRuntime {
         }
         // 拒绝模式: lock now, at the door; the /plan answer would come a second later.
         // C2: also with the engine dead — this reads only the cached rules and the local clock.
+        var lockedNow = false
         if (now < lockUntil(now) && listed(packageName)) {
+            lockedNow = true
             val f = Force(4, packageName, lockWhy(now, packageName) ?: "拒绝模式", now + FORCE_HOLD_MS, refuse = true)
             force = f
             enforce(f, fresh = true)
             // 打开被拦的 App = 插件再问义务那一次机会（只问一次；重复开关不会每次都堵）。
             onBlockedOpen(packageName)
+        }
+        if (!lockedNow && ProactiveTriggerGate.isFunPackage(packageName)) {
+            triggerProactiveDialogue(trigger = "fun_intercept", targetPkg = packageName)
         }
         consultPlanSoon(minGapMs = 15_000L)
         val f = force ?: return
@@ -2878,6 +3191,13 @@ object ProactiveRuntime {
         // 统一主动介入中枢：双鱼通过 /toolkit proactiveQueue 推来的未 ack 强汇报卡片。
         val holidayMap = map["controlledHoliday"] as? Map<*, *>
         val holidayActiveNow = holidayMap?.get("active") == true
+        holidayActiveState = holidayActiveNow
+        val tpMap = map["targetedPass"] as? Map<*, *>
+        targetedPassUntilAt = if (tpMap?.get("active") == true) {
+            (tpMap["untilAt"] as? Number)?.toLong() ?: (stamp + 10 * 60_000L)
+        } else {
+            0L
+        }
         val briefSpec = UnifiedInterventionPolicy.parseSpec(map["unifiedBrief"])
         if (!autoPulledNow && !ProactiveOverlay.isPlanModalShowing() && UnifiedInterventionPolicy.shouldPresent(
                 spec = briefSpec,
@@ -2890,6 +3210,10 @@ object ProactiveRuntime {
             )
         ) {
             main.post { presentUnifiedBrief(briefSpec!!) }
+        } else if (!autoPulledNow && ProactiveTriggerGate.isNightlyReviewWindow(stamp) &&
+            ProactiveTriggerGate.shanghaiDay(stamp) != lastNightlyDialogueDay
+        ) {
+            triggerProactiveDialogue(trigger = "nightly_review")
         }
         // 同步伴侣插件下发的内核时钟任务（Cron / 循环计时 / 循环闹钟）
         val stubbornSpec = StubbornGatePolicy.parseSpec(v6Map?.get("stubbornGate"))
@@ -3858,23 +4182,10 @@ object ProactiveRuntime {
                 consultPlanSoon(minGapMs = 0L)
             } else if (earlyBailout || promptRelay) {
                 lastPostLiveRelayPromptAt = wall
-                main.post {
-                    if (!ProactiveOverlay.isPlanModalShowing() &&
-                        !VisibleSurface.isHeldBy(VisibleSurface.OWNER_INTERCEPT) &&
-                        !VisibleSurface.isHeldBy(VisibleSurface.OWNER_FOCUS)
-                    ) {
-                        ProactiveOverlay.showPostLiveRelay(
-                            durationSec = durationJustEnded,
-                            onCheckpoint25m = { commitLiveRelay(mode = "checkpoint_25m", minutes = 25, nextTitle = "Live 接力 25m 产出") },
-                            onQuizCapsule20m = { commitLiveRelay(mode = "quiz_only", minutes = 20, nextTitle = "Live 接力 · 纯考公刷题舱") },
-                            onRecapOnly = { commitLiveRelay(mode = "recap_only", minutes = 25, nextTitle = "Live 口头对练已复盘闭环") },
-                            earlyBailout = earlyBailout,
-                            onReturnToLive = { triggerLiveCoreRoll() },
-                            onSwitchToText = { switchLiveMode(mode = "text", minutes = 15) },
-                            onPauseKeeper15m = { pauseLiveCore(minutes = 15) },
-                        )
-                    }
-                }
+                triggerProactiveDialogue(
+                    trigger = "post_live",
+                    liveDurationSec = durationJustEnded,
+                )
             } else if (screenShareLikely) {
                 Log.d(TAG, "screenShareLikely active on hangup boundary")
             }
@@ -4208,7 +4519,7 @@ object ProactiveRuntime {
                         Intent.ACTION_USER_PRESENT -> {
                             updateShakeSensor(true)
                             if (sessionActive()) scheduleSessionActiveTick()
-                            triggerWakeMicroQuizNow(manual = false)
+                            triggerProactiveDialogue(trigger = "unlock")
                             if (::app.isInitialized) {
                                 Thread({
                                     runCatching {

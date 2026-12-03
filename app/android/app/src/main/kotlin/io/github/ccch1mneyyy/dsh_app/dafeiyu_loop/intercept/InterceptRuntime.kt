@@ -604,6 +604,7 @@ object InterceptRuntime {
      * the lock page can prove it is on screen. The conversation is kept.
      */
     private fun takeScreen(eventId: String): Boolean {
+        runCatching { io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ProactiveOverlay.dismissUnifiedBrief() }
         if (VisibleSurface.isHeldBy(VisibleSurface.OWNER_PROACTIVE)) {
             runCatching { io.github.ccch1mneyyy.dsh_app.dafeiyu_loop.proactive.ProactiveOverlay.yieldForLock() }
                 .onFailure { Log.w(TAG, "overlay yield", it) }
