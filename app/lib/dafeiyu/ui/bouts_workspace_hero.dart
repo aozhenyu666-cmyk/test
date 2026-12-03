@@ -274,6 +274,34 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
             );
           }),
           const SizedBox(height: 10),
+          Wrap(
+            key: const ValueKey('today-energy-selector'),
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('此刻精力档', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: EditorialTokens.inkMuted)),
+              CapsuleChoiceChip(
+                key: const ValueKey('today-energy-high'),
+                label: '🔥 高能',
+                selected: _energyLevel == 'high',
+                onSelected: _busy ? () {} : () => unawaited(_setEnergyLevel('high')),
+              ),
+              CapsuleChoiceChip(
+                key: const ValueKey('today-energy-normal'),
+                label: '⚡ 常规',
+                selected: _energyLevel == 'normal',
+                onSelected: _busy ? () {} : () => unawaited(_setEnergyLevel('normal')),
+              ),
+              CapsuleChoiceChip(
+                key: const ValueKey('today-energy-low'),
+                label: '🪫 残血',
+                selected: _energyLevel == 'low',
+                onSelected: _busy ? () {} : () => unawaited(_setEnergyLevel('low')),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           Text(
             '触发节律：解锁 20m · 亮屏随机 25–40m · 娱乐 5m · 早 07:30 / 晚 21:30 总览',
             style: const TextStyle(fontSize: 12, color: EditorialTokens.inkMuted),
@@ -542,10 +570,23 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
         children: [
           SectionHeaderRule(
             index: 'OS',
-            title: '核心控制台（4 个入口管全部）',
+            title: '8 大独立全屏专页（分层防挤）',
             trailing: TextButton(
               onPressed: () => unawaited(LocksBalancePage.open(context, channel: _channel)),
               child: const Text('锁与防绕过', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: SegmentedPill<String>(
+              key: const ValueKey('today-density-selector'),
+              segments: const [
+                PillSegment('minimal', '极简'),
+                PillSegment('standard', '标准'),
+                PillSegment('full', '全能'),
+              ],
+              selected: _homeDensity,
+              onChanged: (v) => unawaited(_setHomeDensity(v)),
             ),
           ),
           Row(
@@ -563,12 +604,12 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
               const SizedBox(width: 10),
               Expanded(
                 child: gridTile(
-                  key: const ValueKey('today-entry-self-os-cabinet'),
-                  tag: unresolvedRisks.isNotEmpty ? '02 // RISK ${unresolvedRisks.length}' : '02 // CABINET',
-                  title: '个人内阁与推进台',
-                  subtitle: unresolvedRisks.isNotEmpty ? '高危风控 ${unresolvedRisks.length} 项未拆' : '推进问题树 · 微习惯 · 技能',
-                  accent: unresolvedRisks.isNotEmpty ? EditorialTokens.crimson : EditorialTokens.sky,
-                  onTap: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                  key: const ValueKey('today-entry-horizons'),
+                  tag: '02 // HORIZONS',
+                  title: '长期计划与三层战役',
+                  subtitle: '长期北极星 · 中期战役 · 断点',
+                  accent: EditorialTokens.sky,
+                  onTap: () => unawaited(StrategyHorizonsPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
                 ),
               ),
             ],
@@ -580,8 +621,8 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
                 child: gridTile(
                   key: const ValueKey('today-tile-plan'),
                   tag: '03 // PLAN MODAL',
-                  title: '今日计划模态',
-                  subtitle: '精力分档 · 晨间对齐 · Live',
+                  title: '今日计划模态契约',
+                  subtitle: '精力分档 · 网课提炼 · 严锁',
                   accent: EditorialTokens.emerald,
                   onTap: () => unawaited(PlanModalityPage.open(context, channel: _channel, loopChannel: _loop).then((_) => _refresh(silent: true))),
                 ),
@@ -589,27 +630,117 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
               const SizedBox(width: 10),
               Expanded(
                 child: gridTile(
-                  key: const ValueKey('today-tile-toolkit'),
-                  tag: '04 // 12 SKILLS',
-                  title: '12 项内阁工具箱',
-                  subtitle: '双鱼可直调 · 12 种实战模块',
-                  accent: EditorialTokens.ink,
-                  onTap: () => unawaited(_openToolkitSheet()),
+                  key: const ValueKey('today-entry-analytics'),
+                  tag: '04 // 365D ANALYTICS',
+                  title: '365 天统计与晚报',
+                  subtitle: '5 桶用时 · 90 天热力 · 21:30 报告',
+                  accent: EditorialTokens.goldBright,
+                  onTap: () => unawaited(UsageAnalyticsPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          gridTile(
-            key: const ValueKey('today-entry-journal-capture'),
-            tag: _ebbinghausDue > 0 ? '05 // DUE $_ebbinghausDue' : '05 // JOURNAL',
-            title: '日记 · 信息收集与艾宾浩斯复习',
-            subtitle: _ebbinghausDue > 0
-                ? '到期口头复习 $_ebbinghausDue 项 · 3 秒体征 · 离线直写 Obsidian'
-                : 'Mnemo 曲线复习 · SELF_OS 零表单收集 · 事后补录挣时',
-            accent: EditorialTokens.emerald,
-            onTap: () => unawaited(JournalCapturePage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
-          ),
+          if (_homeDensity != 'minimal') ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: gridTile(
+                    key: const ValueKey('today-entry-journal-capture'),
+                    tag: _ebbinghausDue > 0 ? '05 // DUE $_ebbinghausDue' : '05 // JOURNAL',
+                    title: '日记 · 信息收集与复习',
+                    subtitle: _ebbinghausDue > 0 ? '到期复习 $_ebbinghausDue 项 · Obsidian' : 'Mnemo 曲线 · 3 秒体征 · 补工时',
+                    accent: EditorialTokens.emerald,
+                    onTap: () => unawaited(JournalCapturePage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: gridTile(
+                    key: const ValueKey('today-entry-self-os-cabinet'),
+                    tag: unresolvedRisks.isNotEmpty ? '06 // RISK ${unresolvedRisks.length}' : '06 // CABINET',
+                    title: '高危风控与个人内阁',
+                    subtitle: unresolvedRisks.isNotEmpty ? '高危风控 ${unresolvedRisks.length} 项未拆' : '社会风控 · 微习惯 · 能力树',
+                    accent: unresolvedRisks.isNotEmpty ? EditorialTokens.crimson : EditorialTokens.sky,
+                    onTap: () => unawaited(SelfOsCabinetPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: gridTile(
+                    key: const ValueKey('today-entry-locks-bank'),
+                    tag: '07 // LOCKS & BANK',
+                    title: '锁机防线与考公题库',
+                    subtitle: '6 只手 · 通行证 · 18 题保底',
+                    accent: EditorialTokens.crimson,
+                    onTap: () => unawaited(LocksBalancePage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: gridTile(
+                    key: const ValueKey('today-entry-bridge-health'),
+                    tag: '08 // BRIDGE & PC',
+                    title: '跨端协同与系统健康',
+                    subtitle: 'Gemini MCP · PC 同锁 · 语锚互保',
+                    accent: EditorialTokens.ink,
+                    onTap: () => unawaited(
+                      Navigator.of(context)
+                          .push(MaterialPageRoute<void>(builder: (_) => GeminiBridgePage(channel: _channel)))
+                          .then((_) => _refresh(silent: true)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            gridTile(
+              key: const ValueKey('today-tile-toolkit'),
+              tag: 'TOOLKIT // 12 SKILLS',
+              title: '12 项内阁工具箱',
+              subtitle: '双鱼可直调 · 晨间排程 / 红旗快检 / 清单核查 / 晚间复盘',
+              accent: EditorialTokens.ink,
+              onTap: () => unawaited(_openToolkitSheet()),
+            ),
+          ],
+          if (_homeDensity == 'full') ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                CapsuleChoiceChip(
+                  key: const ValueKey('today-entry-bank-direct'),
+                  icon: AppIcons.verified,
+                  label: '题库导入与自检',
+                  selected: false,
+                  onSelected: () => unawaited(BankManagerPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                ),
+                CapsuleChoiceChip(
+                  key: const ValueKey('today-entry-health-direct'),
+                  icon: AppIcons.lock,
+                  label: 'Obsidian 挂载与 Outbox 健康',
+                  selected: false,
+                  onSelected: () => unawaited(HealthPage.open(context, channel: _channel).then((_) => _refresh(silent: true))),
+                ),
+                CapsuleChoiceChip(
+                  key: const ValueKey('today-entry-fish-dialogue'),
+                  icon: AppIcons.chat,
+                  label: '双鱼长对话与指令剧本',
+                  selected: false,
+                  onSelected: () => unawaited(
+                    Navigator.of(context)
+                        .push(MaterialPageRoute<void>(builder: (_) => ProactivePage(channel: _channel)))
+                        .then((_) => _refresh(silent: true)),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../plugins/native/native_model.dart' show NativePanel;
 import '../../ui/common/app_sheet.dart' show groupTitleStyle;
@@ -25,6 +26,7 @@ import 'bout_voice_page.dart';
 import 'companion_hub_page.dart';
 import 'company_war_room_page.dart';
 import 'gemini_bridge_page.dart';
+import 'health_page.dart';
 import 'horizon_dossier_page.dart';
 import 'journal_capture_page.dart';
 import 'locks_balance_page.dart';
@@ -33,6 +35,7 @@ import 'plan_modality_page.dart';
 import 'proactive_page.dart';
 import 'records_page.dart';
 import 'self_os_cabinet_page.dart';
+import 'strategy_horizons_page.dart';
 import 'thinking_briefing_page.dart';
 import 'usage_analytics_page.dart';
 import 'v6_command_page.dart';
@@ -116,6 +119,9 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   final bool _strictMode = true;
   _HorizonTab _horizonTab = _HorizonTab.today;
   final _horizonCtrl = TextEditingController();
+  String _energyLevel = 'normal';
+  String _homeDensity = 'standard';
+  static const _homeDensityPrefKey = 'dafeiyu_home_density_v1';
 
   static const _fallbackPromptScripts = <Map<String, String>>[
     {
@@ -174,9 +180,57 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadHomeDensity());
     unawaited(_refresh());
     unawaited(_loadAppLabels());
     _startPoller();
+  }
+
+  Future<void> _loadHomeDensity() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_homeDensityPrefKey);
+      if (saved == 'minimal' || saved == 'standard' || saved == 'full') {
+        _mutate(() => _homeDensity = saved!);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setHomeDensity(String density) async {
+    if (density != 'minimal' && density != 'standard' && density != 'full') return;
+    _mutate(() => _homeDensity = density);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_homeDensityPrefKey, density);
+    } catch (_) {}
+  }
+
+  Future<void> _setEnergyLevel(String level) async {
+    final clean = switch (level) {
+      'high' => 'high',
+      'low' => 'low',
+      _ => 'normal',
+    };
+    _mutate(() {
+      _energyLevel = clean;
+      _busy = true;
+    });
+    try {
+      final res = await _channel.toolkitOp({'action': 'energy_level', 'energyLevel': clean});
+      final resolved = '${res?['energyLevel'] ?? clean}';
+      if (!mounted) return;
+      _mutate(() {
+        _energyLevel = (resolved == 'high' || resolved == 'low' || resolved == 'normal') ? resolved : clean;
+        _banner = switch (_energyLevel) {
+          'high' => '🔥 已切至高能档 · 调度切片与靶子池按攻坚密度供给',
+          'low' => '🪫 已切至残血低电量 · 自动降为 2 分钟破冰与语锚陪伴',
+          _ => '⚡ 已切至常规均衡档',
+        };
+      });
+      await _refresh(silent: true);
+    } finally {
+      _mutate(() => _busy = false);
+    }
   }
 
   void _startPoller() {
@@ -260,7 +314,13 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
       }).catchError((_) {}));
       unawaited(_channel.toolkitOp().then((tk) {
         if (mounted && tk != null && tk['ok'] == true) {
-          setState(() => _toolkit = tk);
+          final el = '${tk['energyLevel'] ?? ''}';
+          setState(() {
+            _toolkit = tk;
+            if (el == 'high' || el == 'normal' || el == 'low') {
+              _energyLevel = el;
+            }
+          });
         }
       }).catchError((_) {}));
       unawaited(_channel.vaultHealth().then((vh) {
