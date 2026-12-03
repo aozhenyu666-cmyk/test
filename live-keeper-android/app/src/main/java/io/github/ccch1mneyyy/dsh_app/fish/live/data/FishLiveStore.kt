@@ -50,6 +50,12 @@ object FishLiveStore {
     @Volatile var lastSniffedClipboard: String = ""
     @Volatile var activeScalpelIndex: Int = 2 // default ③ 变更要素预测结果
     @Volatile var activeCueFragIndex: Int = 0
+    @Volatile var dafeiyuScheduleMode: String = io.github.ccch1mneyyy.dsh_app.fish.live.core.FishLiveProtocol.MODE_LIVE_ACTIVE
+    @Volatile var dafeiyuScheduleUntilMs: Long = 0L
+    @Volatile var dafeiyuScheduleReason: String = ""
+    @Volatile var dafeiyuCueTitle: String = ""
+    @Volatile var dafeiyuCueBody: String = ""
+    @Volatile var dafeiyuEnergyLevel: String = ""
     @Volatile var latestDafeiyuStatus: DafeiyuEngineStatus = DafeiyuEngineStatus()
     val recentEngineHealWalls = ArrayList<Long>(8)
 

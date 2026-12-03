@@ -121,6 +121,9 @@ data class LiveTickInput(
     val lastHeadsetRecallMs: Long,
     val automatorRunning: Boolean,
     val isSafeForeground: Boolean,
+    val scheduleMode: String = FishLiveProtocol.MODE_LIVE_ACTIVE,
+    val scheduleModeUntilMs: Long = 0L,
+    val scheduleModeReason: String = "",
 )
 
 data class LiveTickOutput(
@@ -192,6 +195,41 @@ object LiveStateMachine {
                 clearTextWindow = exhaustedAfter,
                 reason = if (exhaustedAfter) "text_quota_exhausted" else "text_quota_active",
             )
+        }
+
+        // 3b. Dafeiyu 外部 4 态调度让行（休战/夜间/视频学/Gemini 深问窗口）
+        val activeScheduleMode = if (input.scheduleModeUntilMs <= 0L || input.nowMs < input.scheduleModeUntilMs) {
+            input.scheduleMode
+        } else {
+            FishLiveProtocol.MODE_LIVE_ACTIVE
+        }
+        when (activeScheduleMode) {
+            FishLiveProtocol.MODE_TEXT_DEEP_DIVE -> {
+                val reasonSuffix = input.scheduleModeReason.trim().takeIf { it.isNotEmpty() }?.let { ":$it" }.orEmpty()
+                return LiveTickOutput(
+                    state = KeeperState.TEXT_QUOTA,
+                    action = KeeperAction.NONE,
+                    allowDropLock = false,
+                    accrueEffectiveSec = 0,
+                    accrueMutedPausedSec = 0,
+                    spendTextQuotaSec = 0,
+                    clearTextWindow = false,
+                    reason = "dafeiyu_text_deep_dive$reasonSuffix",
+                )
+            }
+            FishLiveProtocol.MODE_LIVE_HOT_STANDBY -> {
+                val reasonSuffix = input.scheduleModeReason.trim().takeIf { it.isNotEmpty() }?.let { ":$it" }.orEmpty()
+                return LiveTickOutput(
+                    state = KeeperState.OFF_SCHEDULE,
+                    action = KeeperAction.NONE,
+                    allowDropLock = false,
+                    accrueEffectiveSec = 0,
+                    accrueMutedPausedSec = 0,
+                    spendTextQuotaSec = 0,
+                    clearTextWindow = false,
+                    reason = "dafeiyu_hot_standby$reasonSuffix",
+                )
+            }
         }
 
         // 4. 非严控时段 / 休战放行 / 关停：待命，不拉不锁

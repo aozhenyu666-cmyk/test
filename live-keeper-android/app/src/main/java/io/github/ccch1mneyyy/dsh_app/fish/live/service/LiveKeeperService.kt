@@ -183,6 +183,9 @@ class LiveKeeperService : Service() {
                 lastHeadsetRecallMs = FishLiveStore.lastHeadsetRecallWallMs,
                 automatorRunning = GeminiLiveAutomator.isRunning(),
                 isSafeForeground = safeFront,
+                scheduleMode = FishLiveStore.dafeiyuScheduleMode,
+                scheduleModeUntilMs = FishLiveStore.dafeiyuScheduleUntilMs,
+                scheduleModeReason = FishLiveStore.dafeiyuScheduleReason,
             ),
         )
 
@@ -256,8 +259,10 @@ class LiveKeeperService : Service() {
                 val sess = ended
                 if (sess != null && sess.effectiveSec >= cfg.postLiveMinSessionSec) {
                     val harvested = LiveA11yService.latestHarvestedBlock?.rawText
-                    PostLiveHarvestOverlay.show(this, sess, harvested)
                     FishLiveStatsSender.broadcastNow(this, closingNote = harvested.orEmpty(), force = true)
+                    if (!FishLiveStore.latestDafeiyuStatus.reachable) {
+                        PostLiveHarvestOverlay.show(this, sess, harvested)
+                    }
                 } else {
                     FishLiveStatsSender.broadcastNow(this)
                 }

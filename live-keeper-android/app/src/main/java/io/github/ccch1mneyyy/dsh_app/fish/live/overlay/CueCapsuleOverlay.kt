@@ -35,6 +35,12 @@ object CueCapsuleOverlay {
 
     fun isShowing(): Boolean = rootView != null
 
+    fun refreshIfShowing(context: Context) {
+        if (rootView != null && expanded) {
+            refreshExpandedContent(context.applicationContext ?: context)
+        }
+    }
+
     fun showOrUpdate(context: Context, keepScreenOn: Boolean = false) {
         val host = resolveHost(context) ?: return
         val existing = rootView
@@ -271,13 +277,29 @@ object CueCapsuleOverlay {
 
     private fun refreshExpandedContent(app: Context) {
         val openList = FishLiveStore.openFragmentsSorted(app)
-        fragTextView?.text = if (openList.isEmpty()) {
+        val fragLine = if (openList.isEmpty()) {
             "📌 投喂仓暂无待聊碎片（可用系统分享或首页随时塞入）"
         } else {
             val idx = FishLiveStore.activeCueFragIndex.mod(openList.size)
             val item = openList[idx]
             "📌 碎片 (${idx + 1}/${openList.size})：${item.text}"
         }
+        val cueTitle = FishLiveStore.dafeiyuCueTitle.trim()
+        val cueBody = FishLiveStore.dafeiyuCueBody.trim()
+        val cueEnergy = FishLiveStore.dafeiyuEnergyLevel.trim()
+        val cueHeader = if (cueTitle.isNotEmpty() || cueBody.isNotEmpty()) {
+            buildString {
+                append("🎯 大肥鱼此刻靶子")
+                if (cueEnergy.isNotEmpty()) append(" [").append(cueEnergy).append("]")
+                append("：")
+                if (cueTitle.isNotEmpty()) append(cueTitle)
+                if (cueBody.isNotEmpty()) {
+                    if (cueTitle.isNotEmpty()) append(" — ")
+                    append(cueBody)
+                }
+            }
+        } else ""
+        fragTextView?.text = if (cueHeader.isNotEmpty()) "$cueHeader\n$fragLine" else fragLine
         val scalpel = BriefBuilder.SCALPELS[FishLiveStore.activeScalpelIndex.mod(BriefBuilder.SCALPELS.size)]
         scalpelTextView?.text = "🔪 ${scalpel.name}：${scalpel.prompt}"
         val rem = FishLiveStore.ledger(app).summaryFor(FishLiveStore.todayKey()).remainingTextSec

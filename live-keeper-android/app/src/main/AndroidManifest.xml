@@ -175,6 +175,7 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_FEED_TARGET" />
                 <action android:name="io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_KEEPALIVE_WATCHDOG" />
+                <action android:name="io.github.ccch1mneyyy.dsh_app.fish.live.ACTION_SYNC_SCHEDULE_MODE" />
             </intent-filter>
         </receiver>
 

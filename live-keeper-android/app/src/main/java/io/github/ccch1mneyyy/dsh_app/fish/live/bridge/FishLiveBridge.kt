@@ -70,6 +70,30 @@ class FishLiveReceiver : BroadcastReceiver() {
                     GeminiLauncher.launch(app, directLive = directLive)
                 }
             }
+            FishLiveProtocol.ACTION_SYNC_SCHEDULE_MODE -> {
+                val mode = intent.getStringExtra(FishLiveProtocol.EXTRA_MODE)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: FishLiveProtocol.MODE_LIVE_ACTIVE
+                val untilWall = intent.getLongExtra(FishLiveProtocol.EXTRA_UNTIL_WALL, 0L)
+                val reason = intent.getStringExtra(FishLiveProtocol.EXTRA_REASON).orEmpty().trim()
+                val cueTitle = intent.getStringExtra(FishLiveProtocol.EXTRA_CUE_TITLE).orEmpty().trim()
+                val cueBody = intent.getStringExtra(FishLiveProtocol.EXTRA_CUE_BODY).orEmpty().trim()
+                val energy = intent.getStringExtra(FishLiveProtocol.EXTRA_ENERGY_LEVEL).orEmpty().trim()
+                FishLiveStore.dafeiyuScheduleMode = mode
+                FishLiveStore.dafeiyuScheduleUntilMs = untilWall
+                FishLiveStore.dafeiyuScheduleReason = reason
+                if (cueTitle.isNotEmpty() || cueBody.isNotEmpty()) {
+                    FishLiveStore.dafeiyuCueTitle = cueTitle
+                    FishLiveStore.dafeiyuCueBody = cueBody
+                }
+                if (energy.isNotEmpty()) {
+                    FishLiveStore.dafeiyuEnergyLevel = energy
+                }
+                io.github.ccch1mneyyy.dsh_app.fish.live.overlay.CueCapsuleOverlay.refreshIfShowing(app)
+                FishLiveStore.notifyChanged()
+                LiveKeeperService.ensureRunning(app)
+            }
         }
     }
 }

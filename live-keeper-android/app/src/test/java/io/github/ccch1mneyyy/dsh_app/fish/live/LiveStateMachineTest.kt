@@ -155,4 +155,57 @@ class LiveStateMachineTest {
         assertEquals("missing_visual_share_or_camera", out.reason)
         assertEquals(KeeperAction.PULL_LIVE, out.action)
     }
+
+    @Test
+    fun dafeiyuHotStandbyYieldsEvenDuringStrictScheduleUntilExpired() {
+        val yielding = LiveStateMachine.evaluate(
+            baseInput(
+                nowMs = 100_000L,
+                lastLiveOnlineMs = 50_000L,
+                signals = LiveSignalsSnapshot(inGeminiPkg = false),
+            ).copy(
+                scheduleMode = "LIVE_HOT_STANDBY",
+                scheduleModeUntilMs = 200_000L,
+                scheduleModeReason = "bonus_rest_10m",
+            ),
+        )
+        assertEquals(KeeperState.OFF_SCHEDULE, yielding.state)
+        assertEquals(KeeperAction.NONE, yielding.action)
+        assertFalse(yielding.allowDropLock)
+        assertEquals("dafeiyu_hot_standby:bonus_rest_10m", yielding.reason)
+
+        val expired = LiveStateMachine.evaluate(
+            baseInput(
+                nowMs = 200_001L,
+                lastLiveOnlineMs = 50_000L,
+                signals = LiveSignalsSnapshot(inGeminiPkg = false),
+            ).copy(
+                scheduleMode = "LIVE_HOT_STANDBY",
+                scheduleModeUntilMs = 200_000L,
+                scheduleModeReason = "bonus_rest_10m",
+            ),
+        )
+        assertEquals(KeeperState.DROPPED, expired.state)
+        assertEquals(KeeperAction.PULL_LIVE, expired.action)
+    }
+
+    @Test
+    fun dafeiyuTextDeepDiveReturnsTextQuotaWithoutSpendingUserQuota() {
+        val out = LiveStateMachine.evaluate(
+            baseInput(
+                nowMs = 100_000L,
+                textQuotaRemainingSec = 180,
+                signals = LiveSignalsSnapshot(inGeminiPkg = true, screenOn = true),
+            ).copy(
+                scheduleMode = "TEXT_DEEP_DIVE",
+                scheduleModeUntilMs = 200_000L,
+                scheduleModeReason = "gemini_text_deep_dive",
+            ),
+        )
+        assertEquals(KeeperState.TEXT_QUOTA, out.state)
+        assertEquals(KeeperAction.NONE, out.action)
+        assertEquals(0, out.spendTextQuotaSec)
+        assertFalse(out.allowDropLock)
+        assertEquals("dafeiyu_text_deep_dive:gemini_text_deep_dive", out.reason)
+    }
 }
