@@ -583,6 +583,7 @@ object ProactiveOverlay {
         dismissWakeMicroQuiz()
         dismissStubbornDeclare()
         dismissLiveDropGuard()
+        dismissUnifiedBrief()
     }
 
     fun showPostLiveRelay(
@@ -2365,13 +2366,17 @@ object ProactiveOverlay {
         liveDropGuard = null
     }
 
-    /** 统一白纸大字主动介入中枢浮窗：双鱼汇报 + 唯一必推下一步 + 防敷衍回复 + 语锚 Live + 受控放假。 */
+    /** 统一全屏白纸主动对话页：靶子视觉卡 + 三频道实时白框对话 + 1 秒快捷决策 + Gemini 文字/语锚 Live 双出口。 */
     fun showUnifiedBrief(
         spec: UnifiedBriefSpec,
         onStepDone: () -> Unit,
         onReplySubmit: (replyText: String, feedback: (Boolean, String) -> Unit) -> Unit,
         onLaunchLive: () -> Unit,
         onDismiss: () -> Unit = {},
+        onChatSend: ((role: String, text: String, feedback: (ok: Boolean, replyOrErr: String) -> Unit) -> Unit)? = null,
+        onQuickAction: ((action: QuickActionSpec, feedback: (ok: Boolean, msg: String, closePage: Boolean) -> Unit) -> Unit)? = null,
+        onLaunchGeminiText: (() -> Unit)? = null,
+        onEnergyChange: ((level: String) -> Unit)? = null,
     ): Boolean {
         val context = app ?: return false
         dismissUnifiedBrief()
@@ -2385,6 +2390,10 @@ object ProactiveOverlay {
             onReplySubmit = onReplySubmit,
             onLaunchLive = onLaunchLive,
             onDismiss = onDismiss,
+            onChatSend = onChatSend,
+            onQuickAction = onQuickAction,
+            onLaunchGeminiText = onLaunchGeminiText,
+            onEnergyChange = onEnergyChange,
         )
         return try {
             card.attach()
@@ -2943,14 +2952,25 @@ object ProactiveOverlay {
         private val onReplySubmit: (replyText: String, feedback: (Boolean, String) -> Unit) -> Unit,
         private val onLaunchLive: () -> Unit,
         private val onDismiss: () -> Unit,
+        private val onChatSend: ((role: String, text: String, feedback: (ok: Boolean, replyOrErr: String) -> Unit) -> Unit)? = null,
+        private val onQuickAction: ((action: QuickActionSpec, feedback: (ok: Boolean, msg: String, closePage: Boolean) -> Unit) -> Unit)? = null,
+        private val onLaunchGeminiText: (() -> Unit)? = null,
+        private val onEnergyChange: ((level: String) -> Unit)? = null,
     ) {
         private val wm = context.getSystemService(WindowManager::class.java)
         private var root: View? = null
         private var statusView: TextView? = null
         private var replyInput: EditText? = null
+        private var chatContainer: LinearLayout? = null
+        private var chatScroller: ScrollView? = null
         private var repliedOk = false
         private var stepConfirmed = false
         private var holidayActive = false
+        private var sending = false
+        private var activeRole: String = if (spec.speaker == "companion") "companion" else "strategist"
+        private var activeEnergy: String = spec.energyLevel
+        private val roleButtons = LinkedHashMap<String, TextView>()
+        private val energyButtons = LinkedHashMap<String, TextView>()
 
         fun attach() {
             val view = buildView()
@@ -2962,7 +2982,8 @@ object ProactiveOverlay {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.CENTER
-                title = "大肥鱼统一主动介入"
+                title = "大肥鱼统一白纸主动对话页"
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 if (Build.VERSION.SDK_INT >= 28) {
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
@@ -2974,6 +2995,11 @@ object ProactiveOverlay {
 
         private fun setStatus(msg: String, isError: Boolean) {
             val tv = statusView ?: return
+            if (msg.isBlank()) {
+                tv.visibility = View.GONE
+                tv.text = ""
+                return
+            }
             tv.visibility = View.VISIBLE
             tv.setTextColor(Color.parseColor(if (isError) "#DC2626" else "#059669"))
             tv.text = msg
@@ -2981,16 +3007,157 @@ object ProactiveOverlay {
 
         private fun tryClose() {
             if (!UnifiedInterventionPolicy.canDismissDirectly(spec, repliedOk, stepConfirmed, holidayActive)) {
-                setStatus("当前是强制推进节点：请点完成推进或回复真实进展（如确需临时放行某 App，请向 🐋 大鱼·鲸澜 申请定向通行证）", isError = true)
+                setStatus("当前是必推节点：请先完成 1 项快捷推进或向双鱼发 1 句真实回复", isError = true)
                 return
             }
             destroy()
             onDismiss()
         }
 
+        private fun roleLabel(role: String): String = when (role) {
+            "companion" -> "🐠 小鱼·鱼丸"
+            "scheduler" -> "📋 调度总控"
+            else -> "🐋 大鱼·鲸澜"
+        }
+
+        private fun kindBadgeLabel(kind: String): String = when (kind) {
+            "fun_negotiate" -> "🛑 娱乐意图谈判"
+            "post_live_handoff" -> "🎙️ Live 挂断承接"
+            "nightly_summary" -> "🌙 晚间战绩复盘"
+            "ebbinghaus_drill" -> "🧠 艾宾浩斯/变式抽查"
+            "risk_gap" -> "🚨 高危情报 1 缺口"
+            "daily_capture" -> "📊 3 秒体征 & 补录"
+            "bonus_rest" -> "🎁 合法放风奖励券"
+            "micro_break" -> "⚡ 2 分钟傻瓜破冰"
+            else -> "📋 主动推进靶子"
+        }
+
+        private fun appendChatMessage(sender: String, text: String, fromUser: Boolean) {
+            val list = chatContainer ?: return
+            val bubbleBg = if (fromUser) Color.parseColor("#FF18181B") else Color.parseColor("#FFFFFFFF")
+            val bubbleText = if (fromUser) Color.WHITE else Color.parseColor("#FF18181B")
+            val bubbleStroke = if (fromUser) Color.parseColor("#FF18181B") else Color.parseColor("#FFE5E2DA")
+            val metaColor = if (fromUser) Color.parseColor("#FFD4D4D8") else Color.parseColor("#FFEA580C")
+
+            val wrap = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                val lp = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = context.dp(8f)
+                    if (fromUser) marginStart = context.dp(36f) else marginEnd = context.dp(24f)
+                }
+                layoutParams = lp
+                setPadding(context.dp(12f), context.dp(9f), context.dp(12f), context.dp(9f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(14f).toFloat()
+                    setColor(bubbleBg)
+                    setStroke(1, bubbleStroke)
+                }
+            }
+            wrap.addView(TextView(context).apply {
+                this.text = sender
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(metaColor)
+            })
+            wrap.addView(TextView(context).apply {
+                this.text = text
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                setTextColor(bubbleText)
+                setLineSpacing(context.dp(3f).toFloat(), 1.05f)
+                setPadding(0, context.dp(3f), 0, 0)
+            })
+            list.addView(wrap)
+            chatScroller?.post { chatScroller?.fullScroll(ScrollView.FOCUS_DOWN) }
+        }
+
+        private fun refreshRolePills() {
+            val orange = Color.parseColor("#FFEA580C")
+            val inkMuted = Color.parseColor("#FF52525B")
+            val insetBg = Color.parseColor("#FFF4F2EC")
+            val hairline = Color.parseColor("#FFE5E2DA")
+            for ((role, btn) in roleButtons) {
+                val active = role == activeRole
+                btn.setTextColor(if (active) Color.WHITE else inkMuted)
+                btn.background = GradientDrawable().apply {
+                    cornerRadius = context.dp(999f).toFloat()
+                    setColor(if (active) orange else insetBg)
+                    if (!active) setStroke(1, hairline)
+                }
+            }
+        }
+
+        private fun refreshEnergyPills() {
+            val emerald = Color.parseColor("#FF059669")
+            val amber = Color.parseColor("#FFD97706")
+            val crimson = Color.parseColor("#FFDC2626")
+            val inkMuted = Color.parseColor("#FF52525B")
+            val insetBg = Color.parseColor("#FFF4F2EC")
+            val hairline = Color.parseColor("#FFE5E2DA")
+            for ((lvl, btn) in energyButtons) {
+                val active = lvl == activeEnergy
+                val tone = when (lvl) {
+                    "high" -> emerald
+                    "low" -> crimson
+                    else -> amber
+                }
+                btn.setTextColor(if (active) Color.WHITE else inkMuted)
+                btn.background = GradientDrawable().apply {
+                    cornerRadius = context.dp(999f).toFloat()
+                    setColor(if (active) tone else insetBg)
+                    if (!active) setStroke(1, hairline)
+                }
+            }
+        }
+
+        private fun submitChat() {
+            if (sending) return
+            val box = replyInput ?: return
+            val txt = box.text?.toString()?.trim().orEmpty()
+            val verdict = ReplyGatePolicy.check(txt, strict = spec.mandatory && spec.requireReply, prompt = spec.body)
+            if (!verdict.ok) {
+                setStatus("${verdict.reason}（${verdict.hint}）", isError = true)
+                return
+            }
+            sending = true
+            repliedOk = true
+            box.setText("")
+            appendChatMessage("你", txt, fromUser = true)
+            setStatus("${roleLabel(activeRole)} 正在回复…", isError = false)
+            val targetRole = if (activeRole == "scheduler") "strategist" else activeRole
+            val chatSender = onChatSend
+            if (chatSender != null) {
+                chatSender(targetRole, txt) { ok, replyOrErr ->
+                    main.post {
+                        sending = false
+                        if (root == null) return@post
+                        if (ok) {
+                            setStatus("", isError = false)
+                            if (replyOrErr.isNotBlank()) {
+                                appendChatMessage(roleLabel(activeRole), replyOrErr, fromUser = false)
+                            }
+                        } else {
+                            setStatus(replyOrErr.ifBlank { "发送失败，已写入本地待同步队列" }, isError = true)
+                        }
+                    }
+                }
+            } else {
+                onReplySubmit(txt) { ok, msg ->
+                    main.post {
+                        sending = false
+                        if (root == null) return@post
+                        setStatus(msg.ifBlank { if (ok) "已同步" else "发送失败" }, isError = !ok)
+                    }
+                }
+            }
+        }
+
         private fun buildView(): View {
-            val paperBg = Color.parseColor("#FFFFFFFF")
-            val insetBg = Color.parseColor("#FFF7F6F2")
+            val paperBg = Color.parseColor("#FFFFFDFB")
+            val insetBg = Color.parseColor("#FFF5F3ED")
+            val chatSurfaceBg = Color.parseColor("#FFF9F8F4")
             val ink = Color.parseColor("#FF18181B")
             val inkBody = Color.parseColor("#FF27272A")
             val inkMuted = Color.parseColor("#FF52525B")
@@ -2998,7 +3165,7 @@ object ProactiveOverlay {
             val orange = Color.parseColor("#FFEA580C")
             val sky = Color.parseColor("#FF2563EB")
 
-            val scrim = object : FrameLayout(context) {
+            val page = object : LinearLayout(context) {
                 override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                     if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                         if (event.action == KeyEvent.ACTION_UP) tryClose()
@@ -3007,202 +3174,308 @@ object ProactiveOverlay {
                     return super.dispatchKeyEvent(event)
                 }
             }.apply {
-                setBackgroundColor(Color.argb(150, 24, 24, 27))
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(paperBg)
+                val hPad = context.dp(16f)
+                setPadding(hPad, context.dp(38f), hPad, context.dp(14f))
                 isClickable = true
                 isFocusable = true
                 isFocusableInTouchMode = true
-                setOnClickListener { tryClose() }
             }
 
-            val card = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                val pad = context.dp(18f)
-                setPadding(pad, context.dp(18f), pad, context.dp(16f))
-                isClickable = true
-                background = GradientDrawable().apply {
-                    cornerRadius = context.dp(20f).toFloat()
-                    setColor(paperBg)
-                    setStroke(context.dp(1.2f).coerceAtLeast(1), hairline)
-                }
-            }
-
-            // Role badge + optional close
+            // 1. 顶栏：三频道切换 + 收起按钮
             val topRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val speakerBadge = if (spec.speaker == "companion") "🐠 小鱼·鱼丸（陪跑与提醒）" else "🐋 大鱼·鲸澜（总控调度）"
+            for ((roleKey, label) in listOf("strategist" to "🐋 大鱼", "companion" to "🐠 小鱼", "scheduler" to "📋 调度")) {
+                val pill = TextView(context).apply {
+                    text = label
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(context.dp(10f), context.dp(5f), context.dp(10f), context.dp(5f))
+                    isClickable = true
+                    setOnClickListener {
+                        activeRole = roleKey
+                        refreshRolePills()
+                    }
+                }
+                roleButtons[roleKey] = pill
+                topRow.addView(pill, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginEnd = context.dp(6f) })
+            }
+            refreshRolePills()
+            topRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
             topRow.addView(TextView(context).apply {
-                text = if (spec.mandatory) "$speakerBadge · 必推节点" else speakerBadge
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                text = if (spec.mandatory) "必推锁定" else "先收起"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(if (spec.mandatory) orange else inkMuted)
+                setPadding(context.dp(10f), context.dp(5f), context.dp(4f), context.dp(5f))
+                isClickable = true
+                setOnClickListener { tryClose() }
+            })
+            page.addView(topRow)
+
+            // 1.5 精力三档快切条
+            val energyRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, context.dp(8f), 0, context.dp(8f))
+            }
+            energyRow.addView(TextView(context).apply {
+                text = "当前精力："
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(inkMuted)
+            })
+            for ((lvlKey, lvlLabel) in listOf("high" to "高能", "normal" to "常规", "low" to "残血")) {
+                val ePill = TextView(context).apply {
+                    text = lvlLabel
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(context.dp(9f), context.dp(3f), context.dp(9f), context.dp(3f))
+                    isClickable = true
+                    setOnClickListener {
+                        activeEnergy = lvlKey
+                        refreshEnergyPills()
+                        onEnergyChange?.invoke(lvlKey)
+                        setStatus("精力档已切至「$lvlLabel」，后续靶子自动适配颗粒度", isError = false)
+                    }
+                }
+                energyButtons[lvlKey] = ePill
+                energyRow.addView(ePill, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginEnd = context.dp(6f) })
+            }
+            refreshEnergyPills()
+            page.addView(energyRow)
+
+            // 2. 上部具体视觉靶子卡
+            val targetCard = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(context.dp(14f), context.dp(12f), context.dp(14f), context.dp(12f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(16f).toFloat()
+                    setColor(insetBg)
+                    setStroke(context.dp(1f).coerceAtLeast(1), hairline)
+                }
+            }
+            targetCard.addView(TextView(context).apply {
+                text = kindBadgeLabel(spec.kind) + if (spec.mandatory) " · 必推节点" else ""
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(orange)
-                setPadding(context.dp(10f), context.dp(4f), context.dp(10f), context.dp(4f))
-                background = GradientDrawable().apply {
-                    cornerRadius = context.dp(999f).toFloat()
-                    setColor(Color.parseColor("#18EA580C"))
-                    setStroke(1, Color.parseColor("#55EA580C"))
-                }
             })
-            topRow.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            if (!spec.mandatory) {
-                topRow.addView(TextView(context).apply {
-                    text = "收起"
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-                    setTextColor(inkMuted)
-                    setPadding(context.dp(8f), context.dp(4f), context.dp(4f), context.dp(4f))
-                    isClickable = true
-                    setOnClickListener { tryClose() }
-                })
-            }
-            card.addView(topRow)
-
-            // Large white-paper headline + body
-            card.addView(TextView(context).apply {
+            targetCard.addView(TextView(context).apply {
                 text = spec.title
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18.5f)
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(ink)
-                setPadding(0, context.dp(12f), 0, context.dp(6f))
+                setPadding(0, context.dp(4f), 0, context.dp(5f))
             })
-            val bodyScroll = ScrollView(context).apply {
-                isVerticalScrollBarEnabled = true
-            }
-            bodyScroll.addView(TextView(context).apply {
+            targetCard.addView(TextView(context).apply {
                 text = spec.body
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                setLineSpacing(context.dp(4f).toFloat(), 1.05f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                setLineSpacing(context.dp(3f).toFloat(), 1.05f)
                 setTextColor(inkBody)
             })
-            card.addView(
-                bodyScroll,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = context.dp(14f)
-                },
-            )
+            page.addView(targetCard, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = context.dp(10f) })
+
+            // 3. 中部实时双鱼白框流式对话区（自动撑满剩余高度）
+            val chatBoxWrap = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(context.dp(10f), context.dp(10f), context.dp(10f), context.dp(8f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(16f).toFloat()
+                    setColor(chatSurfaceBg)
+                    setStroke(1, hairline)
+                }
+            }
+            val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            chatContainer = list
+            val scroller = ScrollView(context).apply {
+                isVerticalScrollBarEnabled = true
+                addView(list)
+            }
+            chatScroller = scroller
+            chatBoxWrap.addView(scroller, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+            ))
+            appendChatMessage(roleLabel(activeRole), spec.body, fromUser = false)
+            page.addView(chatBoxWrap, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            ).apply { bottomMargin = context.dp(8f) })
 
             // Status line
             statusView = TextView(context).apply {
                 visibility = View.GONE
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTypeface(typeface, Typeface.BOLD)
-                setPadding(0, 0, 0, context.dp(8f))
+                setPadding(0, 0, 0, context.dp(6f))
             }
-            card.addView(statusView)
+            page.addView(statusView)
 
-            // Primary Next Step CTA
-            card.addView(TextView(context).apply {
-                text = "▶ ${spec.nextStepLabel}"
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                setPadding(context.dp(14f), context.dp(13f), context.dp(14f), context.dp(13f))
-                background = GradientDrawable().apply {
-                    cornerRadius = context.dp(12f).toFloat()
-                    setColor(ink)
-                }
-                isClickable = true
-                setOnClickListener {
-                    stepConfirmed = true
-                    onStepDone()
-                    destroy()
-                }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = context.dp(10f)
-            })
-
-            // Optional inline reply box with ReplyGatePolicy anti-perfunctory guard
-            if (spec.requireReply) {
-                val replyBox = EditText(context).apply {
-                    hint = "写一句真实推进情况或卡点（拒绝嗯啊/还行）…"
-                    setHintTextColor(inkMuted)
-                    setTextColor(ink)
+            // 4. 底部 1 秒快捷决策按钮区
+            val actions = if (spec.quickActions.isNotEmpty()) {
+                spec.quickActions
+            } else {
+                listOf(QuickActionSpec("qa-primary", "▶ ${spec.nextStepLabel}", "primary_step", spec.nextStepTaskId))
+            }
+            actions.forEachIndexed { index, qa ->
+                val isPrimary = index == 0
+                page.addView(TextView(context).apply {
+                    text = qa.label
+                    gravity = Gravity.CENTER
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    minLines = 2
-                    maxLines = 4
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(if (isPrimary) Color.WHITE else ink)
                     setPadding(context.dp(12f), context.dp(10f), context.dp(12f), context.dp(10f))
                     background = GradientDrawable().apply {
                         cornerRadius = context.dp(12f).toFloat()
-                        setColor(insetBg)
-                        setStroke(1, hairline)
-                    }
-                }
-                replyInput = replyBox
-                card.addView(replyBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = context.dp(8f)
-                })
-                card.addView(TextView(context).apply {
-                    text = "💬 提交真实回复并同步双鱼"
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(ink)
-                    setPadding(context.dp(12f), context.dp(10f), context.dp(12f), context.dp(10f))
-                    background = GradientDrawable().apply {
-                        cornerRadius = context.dp(10f).toFloat()
-                        setColor(insetBg)
-                        setStroke(1, hairline)
-                    }
-                    isClickable = true
-                    setOnClickListener {
-                        val txt = replyBox.text?.toString()?.trim().orEmpty()
-                        val verdict = ReplyGatePolicy.check(txt, strict = spec.mandatory, prompt = spec.body)
-                        if (!verdict.ok) {
-                            setStatus("${verdict.reason}（${verdict.hint}）", isError = true)
-                            return@setOnClickListener
-                        }
-                        repliedOk = true
-                        setStatus("正在提交回复…", isError = false)
-                        onReplySubmit(txt) { ok, msg ->
-                            main.post {
-                                if (ok) {
-                                    destroy()
-                                } else {
-                                    repliedOk = false
-                                    setStatus(msg.ifBlank { "发送失败，请重试" }, isError = true)
-                                }
-                            }
-                        }
-                    }
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = context.dp(10f)
-                })
-            }
-
-            // Secondary row: Yuma Live + Jinglan targeted-pass hint (no instant shortcut bypass)
-            if (spec.allowLiveRelay) {
-                card.addView(TextView(context).apply {
-                    text = "🎙️ 语锚 Live 陪伴"
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(sky)
-                    setPadding(context.dp(10f), context.dp(10f), context.dp(10f), context.dp(10f))
-                    background = GradientDrawable().apply {
-                        cornerRadius = context.dp(10f).toFloat()
-                        setColor(Color.parseColor("#142563EB"))
-                        setStroke(1, Color.parseColor("#442563EB"))
+                        setColor(if (isPrimary) ink else insetBg)
+                        if (!isPrimary) setStroke(1, hairline)
                     }
                     isClickable = true
                     setOnClickListener {
                         stepConfirmed = true
-                        onLaunchLive()
-                        destroy()
+                        val handler = onQuickAction
+                        if (handler != null) {
+                            setStatus("正在执行：${qa.label}…", isError = false)
+                            handler(qa) { ok, msg, closePage ->
+                                main.post {
+                                    if (root == null) return@post
+                                    if (closePage) {
+                                        destroy()
+                                        onDismiss()
+                                    } else {
+                                        setStatus(msg.ifBlank { if (ok) "已处理" else "执行异常" }, isError = !ok)
+                                    }
+                                }
+                            }
+                        } else {
+                            onStepDone()
+                            destroy()
+                        }
                     }
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = context.dp(8f)
-                })
+                }, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = context.dp(6f) })
             }
-            card.addView(TextView(context).apply {
-                text = "急事放行请向「🐋 大鱼·鲸澜」申请单 App 定向限时通行证（15–30 分钟到期自锁）"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setTextColor(inkMuted)
-            })
 
-            val maxW = minOf((context.resources.displayMetrics.widthPixels * 0.94f).toInt(), context.dp(430f))
-            scrim.addView(card, FrameLayout.LayoutParams(maxW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-            return scrim
+            // 5. Gemini 文字深思 / 语锚 Live 双外脑发射条
+            if (spec.allowGeminiText || spec.allowLiveRelay) {
+                val brainRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                if (spec.allowGeminiText) {
+                    brainRow.addView(TextView(context).apply {
+                        text = "🧠 Gemini 文字深思"
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(ink)
+                        setPadding(context.dp(8f), context.dp(9f), context.dp(8f), context.dp(9f))
+                        background = GradientDrawable().apply {
+                            cornerRadius = context.dp(10f).toFloat()
+                            setColor(insetBg)
+                            setStroke(1, hairline)
+                        }
+                        isClickable = true
+                        setOnClickListener {
+                            stepConfirmed = true
+                            val cb = onLaunchGeminiText
+                            if (cb != null) {
+                                cb()
+                            } else {
+                                onLaunchLive()
+                            }
+                            destroy()
+                        }
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (spec.allowLiveRelay) marginEnd = context.dp(6f)
+                    })
+                }
+                if (spec.allowLiveRelay) {
+                    brainRow.addView(TextView(context).apply {
+                        text = "🎙️ 语锚 Live 破冰"
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(sky)
+                        setPadding(context.dp(8f), context.dp(9f), context.dp(8f), context.dp(9f))
+                        background = GradientDrawable().apply {
+                            cornerRadius = context.dp(10f).toFloat()
+                            setColor(Color.parseColor("#142563EB"))
+                            setStroke(1, Color.parseColor("#442563EB"))
+                        }
+                        isClickable = true
+                        setOnClickListener {
+                            stepConfirmed = true
+                            onLaunchLive()
+                            destroy()
+                        }
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                page.addView(brainRow, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = context.dp(8f) })
+            }
+
+            // 6. 底部常驻实时对话输入框
+            val inputRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+            }
+            val replyBox = EditText(context).apply {
+                hint = "直接跟${roleLabel(activeRole)}聊（支持连续对话，离线自动写 Outbox）…"
+                setHintTextColor(inkMuted)
+                setTextColor(ink)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                maxLines = 3
+                setPadding(context.dp(12f), context.dp(9f), context.dp(12f), context.dp(9f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(12f).toFloat()
+                    setColor(insetBg)
+                    setStroke(1, hairline)
+                }
+                setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == EditorInfo.IME_ACTION_SEND) { submitChat(); true } else false
+                }
+            }
+            replyInput = replyBox
+            inputRow.addView(replyBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = context.dp(8f)
+            })
+            inputRow.addView(TextView(context).apply {
+                text = "发送"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(context.dp(16f), context.dp(10f), context.dp(16f), context.dp(10f))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dp(12f).toFloat()
+                    setColor(orange)
+                }
+                isClickable = true
+                setOnClickListener { submitChat() }
+            })
+            page.addView(inputRow)
+
+            return page
         }
 
         fun destroy() {
