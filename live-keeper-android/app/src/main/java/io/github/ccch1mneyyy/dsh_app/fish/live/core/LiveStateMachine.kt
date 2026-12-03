@@ -220,7 +220,7 @@ object LiveStateMachine {
             FishLiveProtocol.MODE_LIVE_HOT_STANDBY -> {
                 val reasonSuffix = input.scheduleModeReason.trim().takeIf { it.isNotEmpty() }?.let { ":$it" }.orEmpty()
                 return LiveTickOutput(
-                    state = KeeperState.OFF_SCHEDULE,
+                    state = KeeperState.STANDBY,
                     action = KeeperAction.NONE,
                     allowDropLock = false,
                     accrueEffectiveSec = 0,

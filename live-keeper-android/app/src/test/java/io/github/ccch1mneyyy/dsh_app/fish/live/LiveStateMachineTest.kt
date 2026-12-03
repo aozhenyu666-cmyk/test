@@ -169,7 +169,7 @@ class LiveStateMachineTest {
                 scheduleModeReason = "bonus_rest_10m",
             ),
         )
-        assertEquals(KeeperState.OFF_SCHEDULE, yielding.state)
+        assertEquals(KeeperState.STANDBY, yielding.state)
         assertEquals(KeeperAction.NONE, yielding.action)
         assertFalse(yielding.allowDropLock)
         assertEquals("dafeiyu_hot_standby:bonus_rest_10m", yielding.reason)

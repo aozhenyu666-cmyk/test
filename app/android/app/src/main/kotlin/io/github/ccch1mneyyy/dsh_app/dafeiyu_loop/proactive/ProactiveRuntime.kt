@@ -811,7 +811,7 @@ object ProactiveRuntime {
             lastMorningDay = lastMorningDialogueDay,
         )
         if (!allowed) {
-            if (liveOnline && !manual && !interceptHeld && !holidayActive && !targetedActive && !emergencyActive &&
+            if (liveOnline && !manual && !interceptHeld && !holidayActiveState && !targetedActive && !emergencyActive &&
                 trigger in setOf("unlock", "periodic_pulse", "restless", "morning_boot", "nightly_review")
             ) {
                 val prefs = runCatching { app.getSharedPreferences(TARGET_CACHE_PREFS, Context.MODE_PRIVATE) }.getOrNull()
