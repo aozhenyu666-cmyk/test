@@ -15,7 +15,7 @@ class EngineHealPolicyTest {
     private fun baseInput(
         nowWall: Long = 10_000_000L,
         minuteOfDay: Int = 10 * 60,
-        config: LiveConfig = LiveConfig(),
+        config: LiveConfig = LiveConfig(fishEngineAutoHeal = true),
         keeperState: KeeperState = KeeperState.DROPPED,
         screenOn: Boolean = true,
         status: DafeiyuEngineStatus = DafeiyuEngineStatus(
@@ -74,7 +74,7 @@ class EngineHealPolicyTest {
         val coolDec = EngineHealPolicy.decide(
             baseInput(
                 nowWall = 10_000_000L,
-                config = LiveConfig(fishEngineHealCooldownMin = 10),
+                config = LiveConfig(fishEngineAutoHeal = true, fishEngineHealCooldownMin = 10),
                 recent = listOf(10_000_000L - 3 * 60_000L),
             ),
         )
@@ -84,7 +84,7 @@ class EngineHealPolicyTest {
         val capDec = EngineHealPolicy.decide(
             baseInput(
                 nowWall = 10_000_000L,
-                config = LiveConfig(fishEngineHealCooldownMin = 2, fishEngineHealMaxPerHour = 3),
+                config = LiveConfig(fishEngineAutoHeal = true, fishEngineHealCooldownMin = 2, fishEngineHealMaxPerHour = 3),
                 recent = listOf(10_000_000L - 50 * 60_000L, 10_000_000L - 30 * 60_000L, 10_000_000L - 12 * 60_000L),
             ),
         )
@@ -106,5 +106,15 @@ class EngineHealPolicyTest {
         assertEquals(15, restored.fishEngineHoldSec)
         assertEquals(12, restored.fishEngineHealCooldownMin)
         assertEquals(4, restored.fishEngineHealMaxPerHour)
+    }
+
+    @Test
+    fun safeDefaultsDisableAutoHealAndCueCapsule() {
+        val defaults = LiveConfig()
+        assertFalse(defaults.fishEngineAutoHeal)
+        assertFalse(defaults.cueCapsuleEnabled)
+        val fromEmptyMap = LiveConfig.fromMap(emptyMap<String, Any?>())
+        assertFalse(fromEmptyMap.fishEngineAutoHeal)
+        assertFalse(fromEmptyMap.cueCapsuleEnabled)
     }
 }

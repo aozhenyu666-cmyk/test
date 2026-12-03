@@ -31,6 +31,7 @@ object CueCapsuleOverlay {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var expanded = false
     private var pillY = 260
+    private var lastPillTapMs: Long = 0L
 
     fun isShowing(): Boolean = rootView != null
 
@@ -213,6 +214,12 @@ object CueCapsuleOverlay {
                 panel.visibility = View.GONE
                 pill.visibility = View.VISIBLE
             },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(ctx, 6) },
+        )
+        row2.addView(
+            smallBtn("✕ 隐藏", Color.parseColor("#475569")) {
+                dismiss()
+            },
         )
         panel.addView(row2)
 
@@ -237,10 +244,16 @@ object CueCapsuleOverlay {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        expanded = true
-                        pill.visibility = View.GONE
-                        panel.visibility = View.VISIBLE
-                        refreshExpandedContent(app)
+                        val now = System.currentTimeMillis()
+                        if (now - lastPillTapMs <= 350L) {
+                            lastPillTapMs = 0L
+                            expanded = true
+                            pill.visibility = View.GONE
+                            panel.visibility = View.VISIBLE
+                            refreshExpandedContent(app)
+                        } else {
+                            lastPillTapMs = now
+                        }
                     }
                     true
                 }

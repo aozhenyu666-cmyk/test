@@ -280,7 +280,11 @@ class LiveKeeperService : Service() {
                 handleScreenOffSilenceDrop(out.reason)
             }
             KeeperAction.SHOW_DROP_LOCK -> {
-                if (nowWall - lastDropLockShownWallMs >= 8_000L && !FishLiveStore.isInConnectingWindow()) {
+                if (!FishLiveStore.ownUiResumed &&
+                    !signals.inGeminiPkg &&
+                    nowWall - lastDropLockShownWallMs >= 30_000L &&
+                    !FishLiveStore.isInConnectingWindow()
+                ) {
                     lastDropLockShownWallMs = nowWall
                     val i = Intent(this, DropLockActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

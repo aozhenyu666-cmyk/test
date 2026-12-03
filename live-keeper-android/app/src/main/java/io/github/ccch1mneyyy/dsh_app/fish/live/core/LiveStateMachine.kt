@@ -41,6 +41,7 @@ data class LiveSignalsSnapshot(
     val geminiNetActive: Boolean = false,
     val geminiNetBytesDelta: Long = 0L,
     val a11yScreenShareChip: Boolean = false,
+    val a11yCameraChip: Boolean = false,
     val a11yGeminiOverlayActive: Boolean = false,
     val recentGeminiContext: Boolean = false,
     val otherCommForeground: Boolean = false,
@@ -49,13 +50,15 @@ data class LiveSignalsSnapshot(
     val a11yBound: Boolean = false,
     val perceptionHealthy: Boolean = true,
     val probeTier: String = "hardware_notif",
+    val kernelSourceSummary: String = "",
 ) {
     val screenShareActive: Boolean
         get() = kernelScreenRunning || virtualDisplayActive || screenCastNotifActive || screenShareText || a11yScreenShareChip
 
     val cameraLiveActive: Boolean
         get() = kernelCameraRunning ||
-            (cameraInUse && (micRecording || voicePlayback || uiLiveActive || geminiNotifActive || geminiFgsActive || recentGeminiContext)) ||
+            (cameraInUse && (micRecording || voicePlayback || uiLiveActive || geminiNotifActive || geminiFgsActive || recentGeminiContext || inGeminiPkg)) ||
+            (a11yCameraChip && (micRecording || voicePlayback || geminiNotifActive || geminiFgsActive || recentGeminiContext || inGeminiPkg)) ||
             cameraNotifActive
 
     private val kernelDeniedActive: Boolean
@@ -291,6 +294,17 @@ object LiveStateMachine {
         }
 
         // 8. 严控期真实掉线且不在冷却期 -> 静默退回 Gemini 文字页优先直冲 Live（不改剪贴板/不重贴大段文字）；否则走标准拉回或柔和锁屏
+        if (input.signals.inGeminiPkg && input.signals.voiceLiveActive) {
+            return LiveTickOutput(
+                state = KeeperState.DROPPED,
+                action = KeeperAction.NONE,
+                allowDropLock = false,
+                accrueEffectiveSec = 0,
+                accrueMutedPausedSec = 0,
+                spendTextQuotaSec = 0,
+                reason = "in_gemini_awaiting_visual",
+            )
+        }
         val directReconnectReady = inGeminiTextAutoDrop &&
             (input.lastAutoPullMs <= 0L || (input.nowMs - input.lastAutoPullMs) >= 20_000L)
         val cooldownReady = input.lastAutoPullMs <= 0L || (input.nowMs - input.lastAutoPullMs) >= cfg.autoPullCooldownSec * 1000L

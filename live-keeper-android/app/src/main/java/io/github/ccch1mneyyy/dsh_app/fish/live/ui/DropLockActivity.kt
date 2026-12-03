@@ -29,7 +29,7 @@ class DropLockActivity : Activity() {
         }
         FishLiveStore.init(this)
         if (FishLiveStore.isInConnectingWindow() || FishLiveStore.currentState == KeeperState.LIVE_ONLINE || FishLiveStore.ownUiResumed) {
-            finish()
+            finishAndRemoveTask()
             return
         }
         val dark = LiveTheme.isDark(this)
@@ -69,7 +69,7 @@ class DropLockActivity : Activity() {
             LiveTheme.makePrimaryButton(this, "⚡ 立即切回 Gemini Live", LiveTheme.accent()).apply {
                 setOnClickListener {
                     GeminiLauncher.launch(this@DropLockActivity, directLive = true)
-                    finish()
+                    finishAndRemoveTask()
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
@@ -79,7 +79,7 @@ class DropLockActivity : Activity() {
             LiveTheme.makePrimaryButton(this, "📋 打包投喂仓碎片并回 Live", LiveTheme.okColor()).apply {
                 setOnClickListener {
                     GeminiLauncher.launch(this@DropLockActivity, directLive = false)
-                    finish()
+                    finishAndRemoveTask()
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
@@ -91,7 +91,7 @@ class DropLockActivity : Activity() {
                     setOnClickListener {
                         FishLiveStore.textWindowUntilWallMs = System.currentTimeMillis() + minOf(15 * 60_000L, remText * 1000L)
                         Toast.makeText(this@DropLockActivity, "已开启限时文字窗", Toast.LENGTH_SHORT).show()
-                        finish()
+                        finishAndRemoveTask()
                     }
                 },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
@@ -106,7 +106,7 @@ class DropLockActivity : Activity() {
                         is EmergencyPassOutcome.Granted -> {
                             FishLiveStore.updateConfig(this@DropLockActivity) { res.updatedConfig }
                             Toast.makeText(this@DropLockActivity, "已放行 10 分钟，今日剩余 ${res.remainingToday} 次", Toast.LENGTH_SHORT).show()
-                            finish()
+                            finishAndRemoveTask()
                         }
                         is EmergencyPassOutcome.Refused -> {
                             Toast.makeText(this@DropLockActivity, res.reason, Toast.LENGTH_LONG).show()
@@ -127,7 +127,7 @@ class DropLockActivity : Activity() {
                             putExtra("openTab", 3)
                         },
                     )
-                    finish()
+                    finishAndRemoveTask()
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
@@ -140,7 +140,7 @@ class DropLockActivity : Activity() {
                     if (launch != null) {
                         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         runCatching { startActivity(launch) }
-                        finish()
+                        finishAndRemoveTask()
                     } else {
                         Toast.makeText(this@DropLockActivity, "未检测到已安装大肥鱼", Toast.LENGTH_SHORT).show()
                     }

@@ -14,6 +14,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveSignalsSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveStateMachine
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveTickInput
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.ShizukuAppOpsParser
+import io.github.ccch1mneyyy.dsh_app.fish.live.core.ShizukuDumpsysParser
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.SystemWindowSignalMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.UiNodeSnapshot
 import org.junit.Assert.assertEquals
@@ -257,5 +258,133 @@ class LiveSignalFusionTest {
         )
         assertEquals(AutoState.DONE, step3.nextState)
         assertTrue(step3.action is AutoAction.ClickNode)
+    }
+
+    @Test
+    fun shizukuDumpsysDetectsMediaProjectionActiveGrant() {
+        val raw = """
+            === MEDIA_PROJECTION ===
+            mProjectionGrant=MediaProjection{packageName='com.google.android.googlequicksearchbox', uid=10123}
+            === DISPLAY_VIRTUAL ===
+            === CAMERA ===
+            Active Camera Clients: []
+            === FGS ===
+            === APPOPS ===
+        """.trimIndent()
+        val res = ShizukuDumpsysParser.parse(raw, 100L)
+        assertTrue(res.available)
+        assertTrue(res.screenRunning)
+        assertFalse(res.cameraRunning)
+        assertTrue(res.sourceSummary.contains("mp"))
+    }
+
+    @Test
+    fun shizukuDumpsysDetectsVirtualDisplayOwnerPackage() {
+        val raw = """
+            === MEDIA_PROJECTION ===
+            mProjectionGrant=null
+            === DISPLAY_VIRTUAL ===
+            DisplayDeviceInfo{"GeminiProjection": uniqueId="virtual:com.google.android.apps.bard,10123"}
+            ownerPackageName=com.google.android.apps.bard
+            mDisplayState=ON
+            === CAMERA ===
+            === FGS ===
+            === APPOPS ===
+        """.trimIndent()
+        val res = ShizukuDumpsysParser.parse(raw, 200L)
+        assertTrue(res.available)
+        assertTrue(res.screenRunning)
+        assertTrue(res.sourceSummary.contains("vdisp"))
+    }
+
+    @Test
+    fun shizukuDumpsysDetectsActiveCameraClientsAndIgnoresEmpty() {
+        val activeRaw = """
+            === MEDIA_PROJECTION ===
+            === DISPLAY_VIRTUAL ===
+            === CAMERA ===
+            Active Camera Clients:
+            [ (Camera ID: 0, Cost: 100, PID: 12345, Score: 0, State: 2, User Id: 0, Client Package Name: com.google.android.googlequicksearchbox, Conflicting Client Devices: {}) ]
+            === FGS ===
+            === APPOPS ===
+        """.trimIndent()
+        val active = ShizukuDumpsysParser.parse(activeRaw, 300L)
+        assertTrue(active.cameraRunning)
+        assertTrue(active.sourceSummary.contains("cam"))
+
+        val emptyRaw = """
+            === CAMERA ===
+            Active Camera Clients: []
+        """.trimIndent()
+        val empty = ShizukuDumpsysParser.parse(emptyRaw, 301L)
+        assertFalse(empty.cameraRunning)
+    }
+
+    @Test
+    fun shizukuDumpsysDetectsFgsHexBitmaskTypes() {
+        val raw = """
+            === MEDIA_PROJECTION ===
+            === DISPLAY_VIRTUAL ===
+            === CAMERA ===
+            === FGS ===
+            * ServiceRecord{abc u0 com.google.android.googlequicksearchbox/.live.LiveService}
+              isForeground=true foregroundId=12 foregroundServiceType=0xe0
+            === APPOPS ===
+        """.trimIndent()
+        val res = ShizukuDumpsysParser.parse(raw, 400L)
+        assertTrue(res.screenRunning)
+        assertTrue(res.cameraRunning)
+        assertTrue(res.micRunning)
+        assertTrue(res.sourceSummary.contains("fgs"))
+    }
+
+    @Test
+    fun systemCameraPrivacyChipActivatesCameraLiveWithoutShizuku() {
+        assertTrue(
+            SystemWindowSignalMatcher.hasSystemCameraIndicator(
+                texts = listOf("正在使用摄像头"),
+                viewIds = listOf("com.android.systemui:id/privacy_chip"),
+            ),
+        )
+        val snap = LiveSignalsSnapshot(
+            a11yCameraChip = true,
+            micRecording = true,
+            recentGeminiContext = true,
+            kernelAvailable = false,
+        )
+        assertTrue(snap.cameraLiveActive)
+        assertTrue(snap.satisfiedFor(LiveCheckMode.CAMERA_REQUIRED))
+    }
+
+    @Test
+    fun liveStateMachineNeverPopsDropLockInsideGeminiWhileAwaitingVisual() {
+        val out = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = 500_000L,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(checkMode = LiveCheckMode.SCREEN_SHARE_REQUIRED, strictMode = true, autoDropLockEnabled = true),
+                signals = LiveSignalsSnapshot(
+                    inGeminiPkg = true,
+                    uiLiveActive = true,
+                    micRecording = true,
+                    frontPackage = "com.google.android.apps.bard",
+                    a11yBound = true,
+                    perceptionHealthy = true,
+                ),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 0L,
+                lastAutoPullMs = 490_000L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+            ),
+        )
+        assertEquals(KeeperState.DROPPED, out.state)
+        assertEquals(KeeperAction.NONE, out.action)
+        assertFalse(out.allowDropLock)
+        assertEquals("in_gemini_awaiting_visual", out.reason)
     }
 }

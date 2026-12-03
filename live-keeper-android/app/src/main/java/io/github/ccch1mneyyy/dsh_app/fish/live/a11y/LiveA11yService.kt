@@ -140,8 +140,10 @@ class LiveA11yService : AccessibilityService() {
 
         val wins = runCatching { windows }.getOrNull().orEmpty()
         var shareChipFound = false
+        var camChipFound = false
         var geminiOverlayFound = false
         val summaryList = ArrayList<String>(6)
+        val sysUiSampleTokens = ArrayList<String>(12)
 
         try {
             for (w in wins) {
@@ -173,9 +175,23 @@ class LiveA11yService : AccessibilityService() {
                     collectWindowSignals(root, texts, viewIds, depth = 0, maxNodes = 80)
 
                     var matchedTag = ""
-                    if (!isGeminiWin && SystemWindowSignalMatcher.hasSystemScreenShareIndicator(texts, viewIds)) {
-                        shareChipFound = true
-                        matchedTag = "SHARE"
+                    if (!isGeminiWin) {
+                        if (SystemWindowSignalMatcher.hasSystemScreenShareIndicator(texts, viewIds)) {
+                            shareChipFound = true
+                            matchedTag = "SHARE"
+                        }
+                        if (rootPkg == "com.android.systemui" || rootPkg == "android") {
+                            if (SystemWindowSignalMatcher.hasSystemCameraIndicator(texts, viewIds)) {
+                                camChipFound = true
+                                matchedTag = if (matchedTag.isEmpty()) "CAM" else "$matchedTag+CAM"
+                            }
+                            if (sysUiSampleTokens.size < 12) {
+                                texts.take(8).forEach { if (sysUiSampleTokens.size < 12) sysUiSampleTokens.add(it.take(32)) }
+                                viewIds.take(4).forEach {
+                                    if (sysUiSampleTokens.size < 12) sysUiSampleTokens.add(it.substringAfter(":id/").take(32))
+                                }
+                            }
+                        }
                     }
                     if (isGeminiWin) {
                         val isFloatingWin = type == AccessibilityWindowInfo.TYPE_SYSTEM ||
@@ -202,11 +218,14 @@ class LiveA11yService : AccessibilityService() {
         }
 
         val prevShare = latestSystemShareChipActive
+        val prevCam = latestSystemCameraChipActive
         val prevOverlay = latestGeminiOverlayActive
         latestSystemShareChipActive = shareChipFound
+        latestSystemCameraChipActive = camChipFound
         latestGeminiOverlayActive = geminiOverlayFound
         latestWindowDebugSummary = summaryList.take(8).joinToString(" | ")
-        if (prevShare != shareChipFound || prevOverlay != geminiOverlayFound) {
+        latestSystemUiSample = sysUiSampleTokens.distinct().take(12).joinToString(", ")
+        if (prevShare != shareChipFound || prevCam != camChipFound || prevOverlay != geminiOverlayFound) {
             LiveSignalEngine.notifySignalChanged(applicationContext)
         }
     }
@@ -261,11 +280,15 @@ class LiveA11yService : AccessibilityService() {
         @Volatile var latestHarvestedBlock: HarvestedBlock? = null
         @Volatile var latestSystemShareChipActive: Boolean = false
             private set
+        @Volatile var latestSystemCameraChipActive: Boolean = false
+            private set
         @Volatile var latestGeminiOverlayActive: Boolean = false
             private set
         @Volatile var lastGeminiSeenElapsedMs: Long = 0L
             private set
         @Volatile var latestWindowDebugSummary: String = ""
+            private set
+        @Volatile var latestSystemUiSample: String = ""
             private set
         @Volatile private var lastWindowScanElapsedMs: Long = 0L
         @Volatile private var lastKeeperReviveWallMs: Long = 0L

@@ -26,7 +26,7 @@ import io.github.ccch1mneyyy.dsh_app.fish.live.core.FgsStateReducer
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.GeminiNodeMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.KernelAppOpsResult
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveSignalsSnapshot
-import io.github.ccch1mneyyy.dsh_app.fish.live.core.ShizukuAppOpsParser
+import io.github.ccch1mneyyy.dsh_app.fish.live.core.ShizukuDumpsysParser
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.SystemWindowSignalMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
 import java.util.concurrent.ConcurrentHashMap
@@ -61,6 +61,7 @@ object LiveSignalEngine {
 
     @Volatile private var cachedKernel = KernelAppOpsResult()
     @Volatile private var lastShizukuProbeElapsedMs: Long = 0L
+    @Volatile private var cameraCallbackEvents: Int = 0
     @Volatile private var cachedGeminiFgsActive: Boolean = false
     @Volatile private var lastFgsProbeElapsedMs: Long = 0L
     @Volatile private var lastFgsQueryWallMs: Long = 0L
@@ -125,10 +126,12 @@ object LiveSignalEngine {
             cm?.registerAvailabilityCallback(
                 object : CameraManager.AvailabilityCallback() {
                     override fun onCameraUnavailable(cameraId: String) {
+                        cameraCallbackEvents++
                         if (busyCameras.add(cameraId)) notifySignalChanged(appCtx)
                     }
 
                     override fun onCameraAvailable(cameraId: String) {
+                        cameraCallbackEvents++
                         if (busyCameras.remove(cameraId)) notifySignalChanged(appCtx)
                     }
                 },
@@ -173,7 +176,7 @@ object LiveSignalEngine {
             lastShizukuProbeElapsedMs = nowElapsed
             probeExecutor.execute {
                 try {
-                    val res = runShizukuKernelProbe(SystemClock.elapsedRealtime())
+                    val res = runShizukuKernelProbe(appCtx, SystemClock.elapsedRealtime())
                     val prev = cachedKernel
                     cachedKernel = res
                     if (res.micRunning || res.cameraRunning || res.screenRunning) {
@@ -182,7 +185,8 @@ object LiveSignalEngine {
                     if (res.available != prev.available ||
                         res.micRunning != prev.micRunning ||
                         res.cameraRunning != prev.cameraRunning ||
-                        res.screenRunning != prev.screenRunning
+                        res.screenRunning != prev.screenRunning ||
+                        res.sourceSummary != prev.sourceSummary
                     ) {
                         notifySignalChanged(appCtx)
                     }
@@ -222,32 +226,12 @@ object LiveSignalEngine {
         }
     }
 
-    private fun runShizukuKernelProbe(nowElapsed: Long): KernelAppOpsResult {
-        if (!isShizukuPermissionGranted()) return KernelAppOpsResult(available = false, probedAtElapsedMs = nowElapsed)
-        val script = "for p in com.google.android.apps.bard com.google.android.googlequicksearchbox; do " +
-            "echo \"=== \$p ===\"; " +
-            "cmd appops get \$p RECORD_AUDIO 2>/dev/null; " +
-            "cmd appops get \$p CAMERA 2>/dev/null; " +
-            "cmd appops get \$p PROJECT_MEDIA 2>/dev/null; " +
-            "done"
-        return runCatching {
-            val method = Shizuku::class.java.getDeclaredMethod(
-                "newProcess",
-                Array<String>::class.java,
-                Array<String>::class.java,
-                String::class.java,
-            ).apply { isAccessible = true }
-            val proc = method.invoke(null, arrayOf("sh", "-c", script), null, null) as? java.lang.Process
-                ?: return@runCatching KernelAppOpsResult(available = false, probedAtElapsedMs = nowElapsed)
-            val finished = proc.waitFor(1_500L, TimeUnit.MILLISECONDS)
-            if (!finished) {
-                runCatching { proc.destroyForcibly() }
-                return@runCatching KernelAppOpsResult(available = false, probedAtElapsedMs = nowElapsed)
-            }
-            val text = runCatching { proc.inputStream.bufferedReader().use { it.readText() } }.getOrDefault("")
-            if (text.isBlank()) KernelAppOpsResult(available = false, probedAtElapsedMs = nowElapsed)
-            else ShizukuAppOpsParser.parse(text, nowElapsed)
-        }.getOrDefault(KernelAppOpsResult(available = false, probedAtElapsedMs = nowElapsed))
+    private fun runShizukuKernelProbe(context: Context, nowElapsed: Long): KernelAppOpsResult {
+        val (raw, _) = ShizukuProbeClient.probeRaw(context)
+        if (raw.isNullOrBlank()) {
+            return KernelAppOpsResult(available = false, probedAtElapsedMs = nowElapsed)
+        }
+        return ShizukuDumpsysParser.parse(raw, nowElapsed)
     }
 
     private fun probeGeminiFgsActive(context: Context) {
@@ -350,6 +334,7 @@ object LiveSignalEngine {
         val notifConnected = LiveNotifListenerService.isConnectedNow()
         val a11yBound = LiveA11yService.isBound()
         val a11yShareChip = LiveA11yService.latestSystemShareChipActive
+        val a11yCamChip = LiveA11yService.latestSystemCameraChipActive
         val a11yGeminiOverlay = LiveA11yService.latestGeminiOverlayActive
 
         val kernelRaw = cachedKernel
@@ -422,7 +407,7 @@ object LiveSignalEngine {
 
         val hasRealHardwareActivity = kernelMic || kernelCam || kernelScreen ||
             micRecording || voicePlayback || audioInComm || cameraBusy ||
-            virtualDisplay || shareText || a11yShareChip || cachedGeminiNetActive
+            virtualDisplay || shareText || a11yShareChip || a11yCamChip || cachedGeminiNetActive
 
         if (hasRealHardwareActivity) {
             lastActiveMediaElapsedMs = nowElapsed
@@ -462,6 +447,7 @@ object LiveSignalEngine {
             geminiNetActive = cachedGeminiNetActive,
             geminiNetBytesDelta = cachedGeminiNetBytesDelta,
             a11yScreenShareChip = a11yShareChip,
+            a11yCameraChip = a11yCamChip,
             a11yGeminiOverlayActive = a11yGeminiOverlay,
             recentGeminiContext = recentGeminiContext,
             otherCommForeground = otherComm,
@@ -470,6 +456,7 @@ object LiveSignalEngine {
             a11yBound = a11yBound,
             perceptionHealthy = perceptionHealthy,
             probeTier = probeTier,
+            kernelSourceSummary = if (kernelFresh) kernelRaw.sourceSummary else "",
         )
     }
 
@@ -498,7 +485,9 @@ object LiveSignalEngine {
             appendLine("state=${FishLiveStore.currentState.name} reason=${FishLiveStore.currentReason} checkMode=${cfg.checkMode} probeTier=${snap.probeTier}")
             appendLine("satisfied=${snap.satisfiedFor(cfg.checkMode)} voiceLive=${snap.voiceLiveActive} screenShare=${snap.screenShareActive} camera=${snap.cameraLiveActive}")
             appendLine("perceptionHealthy=${snap.perceptionHealthy} a11yBound=${snap.a11yBound} notifConnected=${snap.notifListenerConnected} usageStats=${snap.usageStatsGranted}")
-            appendLine("shizukuAlive=$shizukuAlive shizukuGranted=$shizukuGranted kernelFresh=${snap.kernelAvailable} kMic=${snap.kernelMicRunning} kCam=${snap.kernelCameraRunning} kScreen=${snap.kernelScreenRunning}")
+            appendLine("shizukuAlive=$shizukuAlive shizukuGranted=$shizukuGranted shizukuStatus=${ShizukuProbeClient.lastStatus} shizukuErr=${ShizukuProbeClient.lastError.ifBlank { "none" }}")
+            appendLine("kernelFresh=${snap.kernelAvailable} kernelSrc=${snap.kernelSourceSummary.ifBlank { "none" }} kMic=${snap.kernelMicRunning} kCam=${snap.kernelCameraRunning} kScreen=${snap.kernelScreenRunning}")
+            appendLine("camCbEvents=$cameraCallbackEvents busyCameras=${busyCameras.joinToString(",").ifBlank { "none" }} a11yCamChip=${snap.a11yCameraChip}")
             appendLine("fgs=${snap.geminiFgsActive} netActive=${snap.geminiNetActive} netDelta=${snap.geminiNetBytesDelta}B recentGemini=${snap.recentGeminiContext}")
             appendLine("front=${snap.frontPackage} inGemini=${snap.inGeminiPkg} otherComm=${snap.otherCommForeground} screenOn=${snap.screenOn} headset=${snap.headsetConnected}")
             appendLine("audioMode=$audioMode audioInComm=${snap.audioInComm} micRec=${snap.micRecording}(cnt=$recCount) play=$playCount voicePlay=${snap.voicePlayback}")
@@ -506,6 +495,9 @@ object LiveSignalEngine {
             appendLine("notif: gemini=${snap.geminiNotifActive} cast=${snap.screenCastNotifActive} cam=${snap.cameraNotifActive}")
             appendLine("displays: ${displayNames.ifBlank { "none" }}")
             appendLine("a11yWindows: ${LiveA11yService.latestWindowDebugSummary.ifBlank { "none" }}")
+            appendLine("sysUiSample: ${LiveA11yService.latestSystemUiSample.ifBlank { "none" }}")
+            appendLine("shizukuRawSnippet:")
+            appendLine(ShizukuProbeClient.lastRawSnippet.take(600).ifBlank { "  (empty)" })
             appendLine("notifRaw(${LiveNotifListenerService.latestNotifDebugLines.size}):")
             if (LiveNotifListenerService.latestNotifDebugLines.isEmpty()) {
                 appendLine("  (empty)")

@@ -279,11 +279,11 @@ class MainActivity : Activity() {
         }
         statusCard.addView(LiveTheme.makeBodyText(this, dark, sigText).apply { setPadding(0, dp(8), 0, 0) })
         val shizukuLabel = when {
-            signals.kernelAvailable -> "✓"
+            signals.kernelAvailable -> "✓(${signals.kernelSourceSummary.ifBlank { "ok" }})"
             LiveSignalEngine.isShizukuBinderAlive() -> "待授权"
             else -> "离线"
         }
-        val winActive = signals.a11yScreenShareChip || signals.a11yGeminiOverlayActive
+        val winActive = signals.a11yScreenShareChip || signals.a11yCameraChip || signals.a11yGeminiOverlayActive
         val tierText = "探测层:${signals.probeTier} · Shizuku:$shizukuLabel · FGS:${if (signals.geminiFgsActive) "✓" else "×"} · 流量:${if (signals.geminiNetActive) "✓" else "×"} · 窗口:${if (winActive) "✓" else "×"}"
         statusCard.addView(LiveTheme.makeBodyText(this, dark, tierText).apply { setPadding(0, dp(4), 0, 0) })
         if (FishLiveStore.currentReason == "perception_channels_offline") {
@@ -421,6 +421,16 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
         )
         actionCard.addView(toggleRow)
+
+        actionCard.addView(
+            LiveTheme.makeSecondaryButton(this, dark, if (cfg.autoDropLockEnabled) "🪟 全屏锁页弹窗: 开（点击关闭仅留后台计时）" else "🪟 全屏锁页弹窗: 关（绝不自动弹出抢屏）").apply {
+                setOnClickListener {
+                    FishLiveStore.updateConfig(this@MainActivity) { it.copy(autoDropLockEnabled = !it.autoDropLockEnabled) }
+                    renderTabContent()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) },
+        )
 
         actionCard.addView(LiveTheme.makeBodyText(this, dark, "检查模式：${LiveCheckMode.label(cfg.checkMode)}").apply { setPadding(0, dp(10), 0, dp(4)) })
         val modeScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
