@@ -18,6 +18,7 @@
 
 import { dayString } from './daily.js'
 import { addDagEdge, cleanDagState, evaluateDagBoard, importGeminiPlaybookIntoDag, upsertDagFolder, upsertDagTask } from './dag_engine.js'
+import { listEbbinghausItems } from './ebbinghaus_engine.js'
 import {
   BIWEEKLY_RADAR_ITEMS,
   addJournalOrMetric,
@@ -28,6 +29,12 @@ import {
   upsertHabit,
   upsertPracticeEntity,
 } from './self_os_engine.js'
+
+export const ENERGY_LEVELS = Object.freeze(['high', 'normal', 'low'])
+export function cleanEnergyLevel(v) {
+  const s = String(v || '').trim().toLowerCase()
+  return ENERGY_LEVELS.includes(s) ? s : 'normal'
+}
 
 const clip = (v, max = 200) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max)
 const clampInt = (v, lo, hi, fallback) => {
@@ -129,6 +136,7 @@ export function defaultToolkitState(now = Date.now()) {
     redflagChecks: [],
     briefings: [],
     proactiveQueue: [], // [{ id, speaker, headline, body, nextStepTitle, nextStepTaskId, mandatory, suggestLive, createdAt, ackAt }]
+    energyLevel: 'normal', // 'high' | 'normal' | 'low'
     updatedAt: now,
   }
 }
@@ -154,6 +162,7 @@ export function cleanToolkitState(raw = {}, now = Date.now()) {
     redflagChecks: Array.isArray(s.redflagChecks) ? s.redflagChecks.slice(-60) : [],
     briefings: Array.isArray(s.briefings) ? s.briefings.slice(-30) : [],
     proactiveQueue: Array.isArray(s.proactiveQueue) ? s.proactiveQueue.slice(-40) : [],
+    energyLevel: cleanEnergyLevel(s.energyLevel),
     updatedAt: Number(s.updatedAt) || now,
   }
 }
@@ -697,4 +706,264 @@ export function runNightlyAutoReview({ dagRaw, selfOsRaw, ledgerEntries = [], no
     dagState: nextDag,
     selfOsState: selfOs,
   }
+}
+
+function buildGeminiPromptWithHeader({ energyLevel, trigger, title, body }) {
+  const energyText = energyLevel === 'high' ? '高能' : (energyLevel === 'low' ? '残血低电量' : '常规')
+  return [
+    `[状态:${energyText}|触发:${trigger}] 唯一视觉靶子：${title}`,
+    clip(body, 150),
+    '请直接给出1个最小物理动作，并在结尾按【脱困落地】/【今日契约】/【伙伴沉淀】输出结构化结论。',
+  ].join('\n').slice(0, 300)
+}
+
+function pickWeightedKind(energyLevel, seed) {
+  const weights = energyLevel === 'low'
+    ? [
+        ['micro_break', 45],
+        ['daily_capture', 20],
+        ['bonus_rest', 15],
+        ['risk_gap', 10],
+        ['ebbinghaus_drill', 10],
+      ]
+    : [
+        ['micro_break', 35],
+        ['ebbinghaus_drill', 25],
+        ['risk_gap', 20],
+        ['daily_capture', 10],
+        ['bonus_rest', 10],
+      ]
+  const total = weights.reduce((s, x) => s + x[1], 0)
+  const rawRand = Number.isFinite(Number(seed)) && seed !== null
+    ? Math.abs(Math.sin(Number(seed) * 9301 + 49297) * 233280) % 1
+    : Math.random()
+  let r = rawRand * total
+  for (const [kind, w] of weights) {
+    r -= w
+    if (r < 0) return kind
+  }
+  return weights[0][0]
+}
+
+function pickHorizonNode(horizons = {}) {
+  const all = [...(horizons?.medium || []), ...(horizons?.long || [])].filter((h) => h && h.status === 'active')
+  for (const h of all) {
+    const node = (h.nodes || []).find((n) => n && n.status !== 'passed')
+    if (node) return { horizonTitle: h.title, node }
+  }
+  return null
+}
+
+/** 受控随机靶子泵：为全屏白纸统一主动对话页生成自带具体视觉靶子的单卡 */
+export function drawProactiveTargetCard({
+  dagBoard = {},
+  selfOs = {},
+  ebbinghaus = {},
+  horizons = {},
+  toolkit = {},
+  trigger = 'unlock',
+  targetPkg = '',
+  liveDurationSec = 0,
+  liveClosingNote = '',
+  energyLevel,
+  seed = null,
+  now = Date.now(),
+  tz = 'Asia/Shanghai',
+} = {}) {
+  const tk = cleanToolkitState(toolkit, now)
+  const level = cleanEnergyLevel(energyLevel ?? tk.energyLevel)
+  const cleanTrigger = clip(trigger || 'unlock', 32) || 'unlock'
+  const cleanPkg = clip(targetPkg, 120)
+  const readyQueue = Array.isArray(dagBoard?.readyQueue)
+    ? dagBoard.readyQueue
+    : (dagBoard?.tasks || []).filter((t) => t.status === 'ready')
+  const topDag = [...readyQueue].sort((a, b) => (Number(b.unlockCount) || 0) - (Number(a.unlockCount) || 0))[0] || null
+  const horizonAnchor = pickHorizonNode(horizons)
+  const idSuffix = `${now.toString(36).slice(-5)}-${Math.floor((seed !== null && Number.isFinite(Number(seed)) ? Math.abs(Math.sin(Number(seed))) : Math.random()) * 90 + 10)}`
+
+  const finalize = (base) => {
+    const quickActions = (base.quickActions || []).slice(0, 3)
+    const headline = clip(base.headline || base.title, 80)
+    const body = clip(base.body, 360)
+    const nextStepLabel = clip(base.nextStepLabel || base.nextStepTitle || quickActions[0]?.label || '立刻推进这 1 步', 60)
+    const liveTopic = clip(base.liveTopic || headline, 80)
+    const liveBrief = clip(base.liveBrief || body, 240)
+    return {
+      id: `pt-${cleanTrigger}-${idSuffix}`,
+      kind: base.kind,
+      trigger: cleanTrigger,
+      speaker: base.speaker || 'companion',
+      title: headline,
+      headline,
+      body,
+      nextStepLabel,
+      nextStepTitle: nextStepLabel,
+      nextStepTaskId: clip(base.nextStepTaskId || topDag?.id || '', 64),
+      targetPkg: cleanPkg,
+      mandatory: base.mandatory === true,
+      allowLiveRelay: base.allowLiveRelay !== false,
+      allowGeminiText: base.allowGeminiText !== false,
+      liveTopic,
+      liveBrief,
+      geminiTextPrompt: buildGeminiPromptWithHeader({ energyLevel: level, trigger: cleanTrigger, title: headline, body }),
+      quickActions,
+      requireReply: false,
+      speakTts: base.speakTts !== false,
+      energyLevel: level,
+    }
+  }
+
+  if (cleanTrigger === 'fun_intercept') {
+    const blockedTitle = topDag?.title || horizonAnchor?.node?.title || '今日唯一主线推进步'
+    const appLabel = cleanPkg || '娱乐应用'
+    return finalize({
+      kind: 'fun_negotiate',
+      speaker: 'strategist',
+      headline: `准备打开 ${appLabel}？先花 1 秒选定谈判方案`,
+      body: `当前阻塞推进步：「${blockedTitle}」。不强行黑屏，用最小交换换安心玩：先破冰 3 分钟即可合法换 15 分钟娱乐，或说明理由申请 10 分钟定向通行证。`,
+      nextStepLabel: '先破冰 3 分钟换 15 分钟',
+      mandatory: false,
+      quickActions: [
+        { id: 'qa-break-3m', label: '⚡ 先破冰 3 分钟换 15m', action: 'start_2m', payload: topDag?.id || '' },
+        { id: 'qa-pass-10m', label: '🎫 申请 10m 定向通行证', action: 'request_pass_10m', payload: cleanPkg },
+        { id: 'qa-gemini-untangle', label: '🧠 我乱了·转 Gemini 脱困', action: 'launch_gemini_text', payload: blockedTitle },
+      ],
+    })
+  }
+
+  if (cleanTrigger === 'post_live') {
+    const durSec = Math.max(0, Math.round(Number(liveDurationSec) || 0))
+    const durLabel = durSec >= 60 ? `${Math.floor(durSec / 60)} 分 ${durSec % 60} 秒` : `${durSec} 秒`
+    const note = clip(liveClosingNote, 180)
+    const fallbackTask = topDag?.title || horizonAnchor?.node?.title || '把刚才聊透的那 1 步落地'
+    return finalize({
+      kind: 'post_live_handoff',
+      speaker: 'companion',
+      headline: `刚结束 ${durLabel} Live：1 键把刚才思路锁进行动`,
+      body: note
+        ? `刚才收口结论：${note}。趁脑子还热，立刻开 15 分钟契约推进，避免挂断回桌面瞬间断线发呆。`
+        : `刚才已对话 ${durLabel}，当下最匹配步：「${fallbackTask}」。选一个动作直接续上节奏。`,
+      nextStepLabel: '按刚聊好的立刻开 15m 契约',
+      mandatory: false,
+      quickActions: [
+        { id: 'qa-contract-15m', label: '▶ 立刻开 15m 执行契约', action: 'start_contract_15m', payload: note || fallbackTask },
+        { id: 'qa-obsidian-note', label: '📝 写入 Obsidian 沉淀', action: 'save_obsidian', payload: note || fallbackTask },
+        { id: 'qa-rejoin-live', label: '🎙️ 再续 10m 语锚 Live', action: 'launch_live', payload: note || fallbackTask },
+      ],
+    })
+  }
+
+  if (cleanTrigger === 'nightly_review') {
+    const today = dayString(now, tz)
+    const doneToday = (dagBoard?.tasks || []).filter((t) => t.doneAt && dayString(Number(t.doneAt), tz) === today).length
+    const topTwo = readyQueue.slice(0, 2).map((t, i) => `${i + 1}. ${t.title}`).join('；')
+    const anchorHint = horizonAnchor ? `长期战役节点「${horizonAnchor.node.title}」` : ''
+    return finalize({
+      kind: 'nightly_summary',
+      speaker: 'strategist',
+      headline: `${today} 晚间战绩核对 × 明日锚点确认`,
+      body: `今日实打实推完 ${doneToday} 步。明日优先锚点：${topTwo || anchorHint || '一键生成明日前 2 步'}。确认后写入 Obsidian 并预装明早第一靶。`,
+      nextStepLabel: '确认明日锚点并落盘',
+      mandatory: false,
+      quickActions: [
+        { id: 'qa-nightly-ok', label: '✅ 确认明日锚点并落盘', action: 'retro_log', payload: topTwo || anchorHint || '明日第一动作已锁定' },
+        { id: 'qa-nightly-gemini', label: '🧠 让 Gemini 复盘 3 分钟', action: 'launch_gemini_text', payload: `${today} 晚间复盘` },
+        { id: 'qa-nightly-live', label: '🎙️ 语锚口述睡前收尾', action: 'launch_live', payload: '睡前 3 分钟复盘收尾' },
+      ],
+    })
+  }
+
+  const chosenKind = pickWeightedKind(level, seed)
+
+  if (chosenKind === 'ebbinghaus_drill') {
+    const ebListed = listEbbinghausItems(ebbinghaus, { now, tz })
+    const dueItem = ebListed.dueQueue?.[0] || null
+    const fmCard = dueItem ? null : pickNextFeynmanDrill(tk, { now })
+    const drillTitle = dueItem ? `复习靶子：${dueItem.title}` : `费曼变式抽问：${fmCard?.topic || '核心规律'}`
+    const drillBody = dueItem
+      ? `${clip(dueItem.content, 160)}（阶段 ${dueItem.stageLabel || '20分'} · 勿复制粘贴，用大白话改一个条件推结果）`
+      : `${fmCard?.question || '用一句话复述当前主线最易踩的坑。'}`
+    return finalize({
+      kind: 'ebbinghaus_drill',
+      speaker: 'companion',
+      headline: drillTitle,
+      body: drillBody,
+      nextStepLabel: '口述复述过关并推进',
+      quickActions: [
+        { id: 'qa-eb-pass', label: '✅ 我想通了·记为已复习', action: 'retro_log', payload: `完成复习：${drillTitle}` },
+        { id: 'qa-eb-live', label: '🎙️ 拉语锚 1 句口头过关', action: 'launch_live', payload: drillBody },
+        { id: 'qa-eb-gemini', label: '🧠 让 Gemini 出变式追问', action: 'launch_gemini_text', payload: drillBody },
+      ],
+    })
+  }
+
+  if (chosenKind === 'risk_gap') {
+    const unresolved = (selfOs?.lifeRiskDesk?.risks || []).filter((r) => !r.linkedFolderId)
+    const risk = unresolved[0] || BIWEEKLY_RADAR_ITEMS[0] || null
+    const rTitle = risk?.title || '高危社会事务前置核查（社保 / 就医）'
+    const rPrompt = risk?.firstCheckQuestion || risk?.nextCheckHint || '先花 2 分钟核清 1 个一手硬参数（截止时间/经办规则/所需材料），不要拖到现场签字爆雷。'
+    return finalize({
+      kind: 'risk_gap',
+      speaker: 'strategist',
+      headline: `高危情报 1 缺口：${clip(rTitle, 48)}`,
+      body: clip(rPrompt, 240),
+      nextStepLabel: '叫 Gemini 列要问的 3 句话',
+      quickActions: [
+        { id: 'qa-risk-gemini', label: '🧠 让 Gemini 列必查 3 问', action: 'launch_gemini_text', payload: `${rTitle}：${rPrompt}` },
+        { id: 'qa-risk-note', label: '🎤 口述记录已查清参数', action: 'save_obsidian', payload: `已核查：${rTitle}` },
+        { id: 'qa-risk-2m', label: '⚡ 立刻查 2 分钟', action: 'start_2m', payload: '' },
+      ],
+    })
+  }
+
+  if (chosenKind === 'daily_capture') {
+    return finalize({
+      kind: 'daily_capture',
+      speaker: 'companion',
+      headline: '3 秒体征打卡 & 线下成果追认补工时',
+      body: `当前精力档「${level}」。刚刚如果线下看书/办完事没开软件，直接下方发 1 句话或点按钮补录，照样给你算有效推进并写入 Obsidian。`,
+      nextStepLabel: '追认 15m 线下有效工时',
+      quickActions: [
+        { id: 'qa-retro-15m', label: '✅ 补录刚才 15m 正事', action: 'retro_log', payload: '刚在线下完成 15 分钟有效推进' },
+        { id: 'qa-cap-live', label: '🎙️ 语锚语音记一句现状', action: 'launch_live', payload: '口述记录刚才进展与当前状态' },
+        { id: 'qa-cap-2m', label: '⚡ 切回当下微步', action: 'start_2m', payload: topDag?.id || '' },
+      ],
+    })
+  }
+
+  if (chosenKind === 'bonus_rest') {
+    return finalize({
+      kind: 'bonus_rest',
+      speaker: 'companion',
+      headline: '🎁 随机合法放风券（10 分钟安心休息）',
+      body: '不用偷偷摸摸划走：如果你此刻确实刚撑完一段或电量见底，点一下合法领走 10 分钟休息，期间绝不弹窗打扰，到点自动收心回位。',
+      nextStepLabel: '领 10 分钟合法放风券',
+      quickActions: [
+        { id: 'qa-bonus-rest', label: '🎁 领 10m 合法安心休息', action: 'bonus_rest_10m', payload: '随机奖励 10 分钟合法休息' },
+        { id: 'qa-bonus-2m', label: '⚡ 我还有电·直接推 2 分钟', action: 'start_2m', payload: topDag?.id || '' },
+        { id: 'qa-bonus-live', label: '🎙️ 边走边聊语锚 Live', action: 'launch_live', payload: '轻松语音陪伴梳理下一步' },
+      ],
+    })
+  }
+
+  // 默认 35%（残血 45%）：2 分钟破冰微步（优先取 DAG + 长期战役节点）
+  const stepTitle = topDag?.title || horizonAnchor?.node?.title || '先打开材料只看第 1 行 / 第 1 题'
+  const stepDesc = topDag?.description
+    ? `${clip(topDag.description, 150)}${topDag.unlockCount ? `（做完立即解锁后续 ${topDag.unlockCount} 项）` : ''}`
+    : (horizonAnchor
+        ? `关联长期战役「${horizonAnchor.horizonTitle}」节点「${horizonAnchor.node.title}」：只干前 2 分钟，不追求一次做完。`
+        : '别把 100 分扛在肩上：只允许自己用 2 分钟打开目标材料并动手第 1 步。')
+  return finalize({
+    kind: 'micro_break',
+    speaker: level === 'low' ? 'companion' : 'strategist',
+    headline: `2 分钟傻瓜破冰：${clip(stepTitle, 48)}`,
+    body: stepDesc,
+    nextStepLabel: '立刻开干 2 分钟破冰',
+    nextStepTaskId: topDag?.id || '',
+    quickActions: [
+      { id: 'qa-start-2m', label: '⚡ 立刻开干 2 分钟破冰', action: 'start_2m', payload: topDag?.id || '' },
+      { id: 'qa-break-live', label: '🎙️ 低电量·拉语锚嘴动破冰', action: 'launch_live', payload: stepTitle },
+      { id: 'qa-break-gemini', label: '🧠 卡住了·让 Gemini 再拆细', action: 'launch_gemini_text', payload: `${stepTitle}\n${stepDesc}` },
+    ],
+  })
 }

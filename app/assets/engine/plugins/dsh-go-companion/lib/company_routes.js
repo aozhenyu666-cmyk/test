@@ -79,10 +79,12 @@ import {
   BUILTIN_CHECKLIST_TEMPLATES,
   TOOLKIT_CAPABILITIES,
   buildMorningBriefAndSchedule,
+  cleanEnergyLevel,
   cleanToolkitState,
   computeDeadlineBackwardsPlan,
   computeEnergyChronotype,
   defaultToolkitState,
+  drawProactiveTargetCard,
   endControlledHoliday,
   evaluateHolidayStatus,
   gradeFeynmanDrill,
@@ -969,6 +971,36 @@ export function createCompanyRoutes({
       tk = cleanToolkitState({ ...tk, proactiveQueue: nextQueue, updatedAt: now }, now)
       saveToolkit(tk)
       return { v: 1, ok: true, proactiveQueue: tk.proactiveQueue.filter((q) => !q.ackAt).slice(-8) }
+    }
+    if (action === 'energy_level') {
+      if (b.level !== undefined || b.energyLevel !== undefined) {
+        const nextLevel = cleanEnergyLevel(b.level ?? b.energyLevel)
+        tk = cleanToolkitState({ ...tk, energyLevel: nextLevel, updatedAt: now }, now)
+        saveToolkit(tk)
+      }
+      return { v: 1, ok: true, energyLevel: tk.energyLevel }
+    }
+    if (action === 'next_target_card') {
+      const dag = evaluateDagBoard(loadDag(now), { now, tz })
+      const selfOs = loadSelfOs(now)
+      const eb = loadEbbinghaus(now)
+      const horizons = loadHorizons?.() || {}
+      const card = drawProactiveTargetCard({
+        dagBoard: dag,
+        selfOs,
+        ebbinghaus: eb,
+        horizons,
+        toolkit: tk,
+        trigger: b.trigger || 'unlock',
+        targetPkg: b.targetPkg || '',
+        liveDurationSec: Number(b.liveDurationSec) || 0,
+        liveClosingNote: b.liveClosingNote || '',
+        energyLevel: b.energyLevel,
+        seed: b.seed !== undefined ? Number(b.seed) : null,
+        now,
+        tz,
+      })
+      return { v: 1, ok: true, card, brief: card, energyLevel: tk.energyLevel }
     }
     return { v: 1, ok: false, error: `unknown toolkit action: ${action}` }
   }
