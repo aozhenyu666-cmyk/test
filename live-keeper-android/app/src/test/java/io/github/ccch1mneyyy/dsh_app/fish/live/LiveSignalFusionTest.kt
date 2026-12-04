@@ -387,4 +387,49 @@ class LiveSignalFusionTest {
         assertFalse(out.allowDropLock)
         assertEquals("in_gemini_awaiting_visual", out.reason)
     }
+
+    @Test
+    fun shizukuDumpsysHandlesLaunchCookieNullAndStoppedFalseInActiveMediaProjection() {
+        val activeRaw = """
+            === MEDIA_PROJECTION ===
+            mProjectionGrant=MediaProjection{packageName='com.google.android.googlequicksearchbox', mLaunchCookie=null, mStopped=false}
+            === DISPLAY_VIRTUAL ===
+            === CAMERA ===
+            === AUDIO ===
+            === FGS ===
+            === APPOPS ===
+        """.trimIndent()
+        val active = ShizukuDumpsysParser.parse(activeRaw, 500L)
+        assertTrue(active.screenRunning)
+        assertTrue(active.sourceSummary.contains("mp"))
+
+        val stoppedRaw = """
+            === MEDIA_PROJECTION ===
+            mProjectionGrant=null
+            MediaProjection{packageName='com.google.android.googlequicksearchbox', mStopped=true}
+        """.trimIndent()
+        val stopped = ShizukuDumpsysParser.parse(stoppedRaw, 501L)
+        assertFalse(stopped.screenRunning)
+    }
+
+    @Test
+    fun shizukuDumpsysDetectsVirtualDisplayUniqueIdAndAudioSection() {
+        val raw = """
+            === MEDIA_PROJECTION ===
+            mProjectionGrant=null
+            === DISPLAY_VIRTUAL ===
+            DisplayDeviceInfo{"GeminiScreen": uniqueId="virtual:com.google.android.googlequicksearchbox,10123", state=ON}
+            === CAMERA ===
+            Active Camera Clients: []
+            === AUDIO ===
+            REC_ACTIVE uid=10123 pkg=com.google.android.googlequicksearchbox source=VOICE_COMMUNICATION
+            === FGS ===
+            === APPOPS ===
+        """.trimIndent()
+        val res = ShizukuDumpsysParser.parse(raw, 600L)
+        assertTrue(res.screenRunning)
+        assertTrue(res.micRunning)
+        assertTrue(res.sourceSummary.contains("vdisp"))
+        assertTrue(res.sourceSummary.contains("audio"))
+    }
 }

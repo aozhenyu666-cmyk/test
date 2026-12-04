@@ -12,6 +12,7 @@ import android.hardware.display.DisplayManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.AudioRecordingConfiguration
 import android.net.ConnectivityManager
 import android.os.Build
@@ -29,9 +30,9 @@ import io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveSignalsSnapshot
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.ShizukuDumpsysParser
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.SystemWindowSignalMatcher
 import io.github.ccch1mneyyy.dsh_app.fish.live.data.FishLiveStore
+import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import rikka.shizuku.Shizuku
 
@@ -62,6 +63,7 @@ object LiveSignalEngine {
     @Volatile private var cachedKernel = KernelAppOpsResult()
     @Volatile private var lastShizukuProbeElapsedMs: Long = 0L
     @Volatile private var cameraCallbackEvents: Int = 0
+    @Volatile private var lastVoicePlaybackCallbackElapsedMs: Long = 0L
     @Volatile private var cachedGeminiFgsActive: Boolean = false
     @Volatile private var lastFgsProbeElapsedMs: Long = 0L
     @Volatile private var lastFgsQueryWallMs: Long = 0L
@@ -69,13 +71,15 @@ object LiveSignalEngine {
     @Volatile private var cachedGeminiNetBytesDelta: Long = 0L
     @Volatile private var lastTrafficProbeElapsedMs: Long = 0L
     @Volatile private var lastTrafficTotalBytes: Long = -1L
+    @Volatile private var lastTrafficDayKey: String = ""
+    @Volatile private var lastTrafficPositiveElapsedMs: Long = 0L
 
     private const val GEMINI_CONTEXT_TTL_MS = 45 * 60_000L
     private const val SHIZUKU_INTERVAL_SCREEN_ON_MS = 8_000L
     private const val SHIZUKU_INTERVAL_SCREEN_OFF_MS = 20_000L
     private const val FGS_INTERVAL_MS = 10_000L
     private const val TRAFFIC_INTERVAL_MS = 20_000L
-    private const val TRAFFIC_ACTIVE_MIN_BYTES = 8_000L
+    private const val TRAFFIC_HOLD_ACTIVE_MS = 65_000L
     private const val SHIZUKU_CACHE_VALID_MS = 35_000L
 
     private val SCREEN_SHARE_TEXT_MARKERS = listOf(
@@ -163,6 +167,45 @@ object LiveSignalEngine {
                 )
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.registerAudioPlaybackCallback(
+                    object : AudioManager.AudioPlaybackCallback() {
+                        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+                            val nowElapsed = SystemClock.elapsedRealtime()
+                            val inGem = GeminiNodeMatcher.isGeminiPackage(LiveA11yService.latestFrontPackage)
+                            val recentGem = inGem || cachedGeminiFgsActive ||
+                                (lastGeminiContextElapsedMs > 0L && (nowElapsed - lastGeminiContextElapsedMs) <= GEMINI_CONTEXT_TTL_MS)
+                            val hit = configs?.any { cfg -> isLivePlaybackUsage(cfg.audioAttributes.usage, recentGem) } == true
+                            if (hit) {
+                                lastVoicePlaybackCallbackElapsedMs = nowElapsed
+                                notifySignalChanged(appCtx)
+                            }
+                        }
+                    },
+                    main,
+                )
+            }
+        }
+    }
+
+    private fun isLivePlaybackUsage(usage: Int, geminiContextActive: Boolean): Boolean =
+        usage == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
+            usage == AudioAttributes.USAGE_ASSISTANT ||
+            usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING ||
+            (usage == AudioAttributes.USAGE_MEDIA && geminiContextActive)
+
+    fun forceRefreshNow(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        ensureWatchers(appCtx)
+        lastShizukuProbeElapsedMs = 0L
+        lastFgsProbeElapsedMs = 0L
+        lastTrafficProbeElapsedMs = 0L
+        LiveA11yService.instance?.refreshWindowSignals(force = true)
+        LiveNotifListenerService.requestRebindIfEnabled(appCtx, force = true)
+        refreshAsyncProbesIfDue(appCtx, screenOn = true, usageGranted = hasUsageStatsAccess(appCtx))
+        notifySignalChanged(appCtx)
     }
 
     private abstract class AudioRecordingConfigurationCallbackAdapter : AudioManager.AudioRecordingCallback()
@@ -277,7 +320,20 @@ object LiveSignalEngine {
             }.distinct()
             if (uids.isEmpty()) return
             val nowWall = System.currentTimeMillis()
-            val startWall = nowWall - 90_000L
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val todayKey = FishLiveStore.todayKey(nowWall)
+            if (todayKey != lastTrafficDayKey) {
+                lastTrafficDayKey = todayKey
+                lastTrafficTotalBytes = -1L
+                lastTrafficPositiveElapsedMs = 0L
+            }
+            val startWall = Calendar.getInstance().apply {
+                timeInMillis = nowWall
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
             var totalBytes = 0L
             val bucket = NetworkStats.Bucket()
             for (uid in uids) {
@@ -298,9 +354,13 @@ object LiveSignalEngine {
             val prev = lastTrafficTotalBytes
             lastTrafficTotalBytes = totalBytes
             val delta = if (prev >= 0L && totalBytes >= prev) totalBytes - prev else 0L
-            val prevActive = cachedGeminiNetActive
             cachedGeminiNetBytesDelta = delta
-            cachedGeminiNetActive = delta >= 4_000L || (prev < 0L && totalBytes >= TRAFFIC_ACTIVE_MIN_BYTES)
+            if (prev >= 0L && delta >= 2_048L) {
+                lastTrafficPositiveElapsedMs = nowElapsed
+            }
+            val prevActive = cachedGeminiNetActive
+            cachedGeminiNetActive = lastTrafficPositiveElapsedMs > 0L &&
+                (nowElapsed - lastTrafficPositiveElapsedMs) <= TRAFFIC_HOLD_ACTIVE_MS
             if (cachedGeminiNetActive != prevActive) {
                 notifySignalChanged(context)
             }
@@ -361,16 +421,14 @@ object LiveSignalEngine {
         val micRecording = runCatching {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && am != null && am.activeRecordingConfigurations.isNotEmpty()
         }.getOrDefault(false)
-        val voicePlayback = runCatching {
+        val voicePlaybackNow = runCatching {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && am != null &&
                 am.activePlaybackConfigurations.any { cfg ->
-                    val u = cfg.audioAttributes.usage
-                    u == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
-                        u == AudioAttributes.USAGE_ASSISTANT ||
-                        u == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING ||
-                        (u == AudioAttributes.USAGE_MEDIA && (inGemini || recentGeminiContext || cachedGeminiFgsActive))
+                    isLivePlaybackUsage(cfg.audioAttributes.usage, inGemini || recentGeminiContext || cachedGeminiFgsActive)
                 }
         }.getOrDefault(false)
+        val voicePlayback = voicePlaybackNow ||
+            (lastVoicePlaybackCallbackElapsedMs > 0L && (nowElapsed - lastVoicePlaybackCallbackElapsedMs) <= 4_000L)
 
         val headset = runCatching {
             if (am == null) false else am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {

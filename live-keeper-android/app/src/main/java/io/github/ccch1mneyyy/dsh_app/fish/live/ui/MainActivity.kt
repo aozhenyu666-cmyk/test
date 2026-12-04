@@ -59,6 +59,7 @@ class MainActivity : Activity() {
     private var showTemplateEditor = false
 
     private lateinit var contentContainer: LinearLayout
+    private var mainScrollView: ScrollView? = null
     private val tabButtons = ArrayList<TextView>(4)
     private var inboxEditText: EditText? = null
     private var extraCmdEdit: EditText? = null
@@ -171,6 +172,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
         }
+        mainScrollView = scroll
         contentContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(4), dp(14), dp(16))
@@ -195,7 +197,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     activeTab = idx
                     updateTabStyles()
-                    renderTabContent()
+                    renderTabContent(resetScroll = true)
                 }
             }
             tabButtons.add(btn)
@@ -215,7 +217,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun renderTabContent() {
+    private fun renderTabContent(resetScroll: Boolean = false) {
+        val savedScrollY = if (resetScroll) 0 else (mainScrollView?.scrollY ?: 0)
         contentContainer.removeAllViews()
         when (activeTab) {
             0 -> renderDashboardTab()
@@ -223,6 +226,7 @@ class MainActivity : Activity() {
             2 -> renderLedgerTab()
             3 -> renderSettingsTab()
         }
+        mainScrollView?.post { mainScrollView?.scrollTo(0, savedScrollY) }
     }
 
     // ==================== TAB 1: 中枢 ====================
@@ -304,20 +308,29 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, 0)
         }
         diagBtnRow.addView(
-            LiveTheme.makeSecondaryButton(this, dark, "🔊 试播防断语音").apply {
+            LiveTheme.makeSecondaryButton(this, dark, "🔄 立即探测").apply {
                 setOnClickListener {
-                    LiveKeeperService.playKeepaliveNoFocus(this@MainActivity, cfg.silenceKeepalivePhrase)
-                    Toast.makeText(this@MainActivity, "已试播防断心跳语（不抢 Gemini 音频焦点）", Toast.LENGTH_SHORT).show()
+                    LiveSignalEngine.forceRefreshNow(this@MainActivity)
+                    Toast.makeText(this@MainActivity, "已触发 Shizuku + 系统栏 + 流量即时探测", Toast.LENGTH_SHORT).show()
                 }
             },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
         )
         diagBtnRow.addView(
-            LiveTheme.makeSecondaryButton(this, dark, "🩺 复制信号 X 光").apply {
+            LiveTheme.makeSecondaryButton(this, dark, "🩺 复制X光").apply {
                 setOnClickListener {
                     val report = LiveSignalEngine.formatXRayReport(this@MainActivity)
                     GeminiLauncher.copyToClipboard(this@MainActivity, report)
                     Toast.makeText(this@MainActivity, "已复制信号 X 光诊断报告", Toast.LENGTH_SHORT).show()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) },
+        )
+        diagBtnRow.addView(
+            LiveTheme.makeSecondaryButton(this, dark, "🔊 试播语音").apply {
+                setOnClickListener {
+                    LiveKeeperService.playKeepaliveNoFocus(this@MainActivity, cfg.silenceKeepalivePhrase)
+                    Toast.makeText(this@MainActivity, "已试播防断心跳语（不抢 Gemini 音频焦点）", Toast.LENGTH_SHORT).show()
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),

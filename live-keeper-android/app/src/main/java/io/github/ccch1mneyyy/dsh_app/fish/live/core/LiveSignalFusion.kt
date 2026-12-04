@@ -75,6 +75,7 @@ object ShizukuDumpsysParser {
 
     private val FGS_HEX_RE = Regex("foregroundservicetype\\s*=\\s*0x([0-9a-f]+)", RegexOption.IGNORE_CASE)
     private val FGS_DEC_RE = Regex("foregroundservicetype\\s*=\\s*(\\d+)\\b", RegexOption.IGNORE_CASE)
+    private val OWNER_PKG_RE = Regex("""ownerpackagename\s*[:=]\s*([^\s,;}]+)""", RegexOption.IGNORE_CASE)
 
     fun parse(output: String, probedAtElapsedMs: Long = 0L): KernelAppOpsResult {
         if (output.isBlank()) {
@@ -107,6 +108,7 @@ object ShizukuDumpsysParser {
                 "=== MEDIA_PROJECTION ===" -> { section = "MP"; continue }
                 "=== DISPLAY_VIRTUAL ===" -> { section = "VDISP"; continue }
                 "=== CAMERA ===" -> { section = "CAM"; inActiveCameraClients = false; continue }
+                "=== AUDIO ===" -> { section = "AUDIO"; continue }
                 "=== FGS ===" -> { section = "FGS"; inGeminiFgsService = false; currentServiceForeground = false; continue }
                 "=== APPOPS ===" -> { section = "APPOPS"; continue }
             }
@@ -116,10 +118,15 @@ object ShizukuDumpsysParser {
 
             when (section) {
                 "MP" -> {
-                    val isInactive = lower.contains("=null") || lower.contains(": null") ||
-                        lower.contains("none") || lower.contains("stopped") ||
-                        lower.contains("ended") || lower.contains("revoked") ||
-                        lower.contains("history") || lower.contains("previous")
+                    val isInactive = lower.contains("mprojectiongrant=null") ||
+                        lower.contains("mprojectiongrant: null") ||
+                        lower.contains("stopped=true") ||
+                        lower.contains("isstopped=true") ||
+                        lower.contains("mstopped=true") ||
+                        lower.contains("ended=true") ||
+                        lower.contains("revoked=true") ||
+                        lower.contains("history") ||
+                        lower.contains("previous")
                     if (geminiPkg != null && !isInactive) {
                         screenRunning = true
                         markMatch(geminiPkg)
@@ -128,13 +135,27 @@ object ShizukuDumpsysParser {
                 }
 
                 "VDISP" -> {
-                    val isOwnerMatch = lower.contains("ownerpackagename=$geminiPkg") ||
-                        lower.contains("ownerpackagename: $geminiPkg") ||
-                        (lower.contains("virtualdisplay") && geminiPkg != null)
+                    val ownerHit = OWNER_PKG_RE.find(lower)?.groupValues?.getOrNull(1)?.let { owner ->
+                        GeminiNodeMatcher.GEMINI_PACKAGES.any { owner.contains(it) }
+                    } == true
+                    val isOwnerMatch = ownerHit ||
+                        (geminiPkg != null && (lower.contains("uniqueid=\"virtual:$geminiPkg") || lower.contains("virtualdisplay")))
                     if (geminiPkg != null && isOwnerMatch && !lower.contains("state_off") && !lower.contains("state=off")) {
                         screenRunning = true
                         markMatch(geminiPkg)
                         tags.add("vdisp")
+                    }
+                }
+
+                "AUDIO" -> {
+                    val isRecLine = lower.contains("rec_active") ||
+                        lower.contains("audiorecording") ||
+                        lower.contains("source=") ||
+                        lower.contains("recording")
+                    if (geminiPkg != null && isRecLine && !lower.contains("stopped")) {
+                        micRunning = true
+                        markMatch(geminiPkg)
+                        tags.add("audio")
                     }
                 }
 

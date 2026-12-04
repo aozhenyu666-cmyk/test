@@ -249,7 +249,8 @@ class LiveKeeperService : Service() {
                     it.consumeTextQuota(day, out.spendTextQuotaSec)
                 }
             }
-            if (ledgerBefore.activeSession.active && out.state != KeeperState.CONNECTING) {
+            val transientGrace = out.reason == "drop_grace_window" || out.reason == "in_gemini_awaiting_visual"
+            if (ledgerBefore.activeSession.active && out.state != KeeperState.CONNECTING && !transientGrace) {
                 var ended: io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveSessionRecord? = null
                 FishLiveStore.updateLedger(this, persist = true) {
                     val pair = it.endSessionIfNeeded(nowWall, dropReason = out.reason)

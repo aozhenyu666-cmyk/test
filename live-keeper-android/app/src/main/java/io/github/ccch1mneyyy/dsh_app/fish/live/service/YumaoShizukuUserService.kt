@@ -41,12 +41,21 @@ class YumaoShizukuUserService : Binder {
             val proc = ProcessBuilder("sh", "-c", PROBE_SCRIPT)
                 .redirectErrorStream(true)
                 .start()
-            val finished = proc.waitFor(2_000L, TimeUnit.MILLISECONDS)
+            var captured = ""
+            val reader = Thread({
+                captured = runCatching {
+                    proc.inputStream.bufferedReader().use { it.readText() }.take(16_000)
+                }.getOrDefault("")
+            }, "YumaoShizukuRead")
+            reader.start()
+            val finished = proc.waitFor(4_500L, TimeUnit.MILLISECONDS)
             if (!finished) {
                 runCatching { proc.destroyForcibly() }
-                return "ERR:probe_timeout"
+                runCatching { reader.join(500L) }
+                return captured.ifBlank { "ERR:probe_timeout" }
             }
-            proc.inputStream.bufferedReader().use { it.readText() }.take(16_000)
+            runCatching { reader.join(500L) }
+            captured
         }.getOrElse { "ERR:${it.javaClass.simpleName}:${it.message}" }
     }
 
@@ -61,7 +70,9 @@ class YumaoShizukuUserService : Binder {
             echo "=== DISPLAY_VIRTUAL ==="
             dumpsys display 2>/dev/null | grep -i -E "VirtualDisplay|ownerPackageName|mDisplayState|DisplayDeviceInfo|MediaProjection|ScreenCapture|gemini|bard|quicksearchbox" | head -n 80
             echo "=== CAMERA ==="
-            dumpsys media.camera 2>/dev/null | grep -i -E "Active Camera Clients|Client Package Name|Camera ID|Device .* is open|STATE_ACTIVE|bard|quicksearchbox" | head -n 60
+            dumpsys media.camera 2>/dev/null | head -n 140 | grep -i -E "Active Camera Clients|Client Package Name|Camera ID|Device .* is open|STATE_ACTIVE|bard|quicksearchbox" | head -n 40
+            echo "=== AUDIO ==="
+            dumpsys audio 2>/dev/null | grep -i -E "REC_ACTIVE|AudioRecording|mode=MODE_IN|googlequicksearchbox|bard" | head -n 40
             echo "=== FGS ==="
             dumpsys activity services com.google.android.googlequicksearchbox 2>/dev/null | grep -i -E "ServiceRecord|isForeground|foregroundServiceType|Live|Voice|Screen|Projection|Camera|Mic" | head -n 60
             dumpsys activity services com.google.android.apps.bard 2>/dev/null | grep -i -E "ServiceRecord|isForeground|foregroundServiceType|Live|Voice|Screen|Projection|Camera|Mic" | head -n 40

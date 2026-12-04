@@ -21,7 +21,8 @@ import rikka.shizuku.Shizuku
 object ShizukuProbeClient {
     private val main = Handler(Looper.getMainLooper())
     private val guard = Any()
-    private val deadListenerRegistered = AtomicBoolean(false)
+    private val listenersRegistered = AtomicBoolean(false)
+    private val bindingInFlight = AtomicBoolean(false)
 
     @Volatile private var remoteBinder: IBinder? = null
     @Volatile private var activeConnection: ServiceConnection? = null
@@ -34,11 +35,16 @@ object ShizukuProbeClient {
     @Volatile var lastRawSnippet: String = ""
         private set
 
-    private fun ensureDeadListener() {
-        if (!deadListenerRegistered.compareAndSet(false, true)) return
+    private fun ensureLifecycleListeners() {
+        if (!listenersRegistered.compareAndSet(false, true)) return
         runCatching {
             Shizuku.addBinderDeadListener {
                 clearBinding("shizuku_binder_dead")
+            }
+            Shizuku.addBinderReceivedListener {
+                if (lastStatus == "shizuku_offline") {
+                    lastStatus = "shizuku_ready"
+                }
             }
         }
     }
@@ -65,7 +71,7 @@ object ShizukuProbeClient {
     }.getOrDefault(1)
 
     private fun ensureBound(context: Context): IBinder? {
-        ensureDeadListener()
+        ensureLifecycleListeners()
         synchronized(guard) {
             val existing = remoteBinder
             if (existing != null && existing.isBinderAlive) return existing
@@ -74,6 +80,10 @@ object ShizukuProbeClient {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             lastError = "ensureBound_called_on_main"
             return null
+        }
+        if (!bindingInFlight.compareAndSet(false, true)) {
+            lastError = "bind_in_flight"
+            return synchronized(guard) { remoteBinder?.takeIf { it.isBinderAlive } }
         }
 
         val appCtx = context.applicationContext ?: context
@@ -93,6 +103,7 @@ object ShizukuProbeClient {
                     activeArgs = args
                 }
                 boundNow = service
+                bindingInFlight.set(false)
                 latch.countDown()
             }
 
@@ -103,27 +114,35 @@ object ShizukuProbeClient {
                         activeConnection = null
                     }
                 }
+                bindingInFlight.set(false)
             }
         }
 
-        val posted = main.post {
-            runCatching {
-                Shizuku.bindUserService(args, conn)
-            }.onFailure { err ->
-                lastError = "bindUserService:${err.javaClass.simpleName}:${err.message}"
-                latch.countDown()
+        return try {
+            val posted = main.post {
+                runCatching {
+                    Shizuku.bindUserService(args, conn)
+                }.onFailure { err ->
+                    lastError = "bindUserService:${err.javaClass.simpleName}:${err.message}"
+                    bindingInFlight.set(false)
+                    latch.countDown()
+                }
             }
+            if (!posted) {
+                lastError = "main_post_failed"
+                bindingInFlight.set(false)
+                return null
+            }
+            val ok = runCatching { latch.await(5_000L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (!ok) {
+                lastError = "user_service_bind_timeout"
+                bindingInFlight.set(false)
+                return synchronized(guard) { remoteBinder?.takeIf { it.isBinderAlive } }
+            }
+            boundNow ?: synchronized(guard) { remoteBinder }
+        } finally {
+            bindingInFlight.set(false)
         }
-        if (!posted) {
-            lastError = "main_post_failed"
-            return null
-        }
-        val ok = runCatching { latch.await(3_000L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-        if (!ok) {
-            lastError = "user_service_bind_timeout"
-            return null
-        }
-        return boundNow ?: synchronized(guard) { remoteBinder }
     }
 
     private fun transactProbe(binder: IBinder): String? {
@@ -162,13 +181,25 @@ object ShizukuProbeClient {
                     lastError = "newProcess_null"
                     return@runCatching null
                 }
-            val finished = proc.waitFor(2_000L, TimeUnit.MILLISECONDS)
+            var captured = ""
+            val reader = Thread({
+                captured = runCatching {
+                    proc.inputStream.bufferedReader().use { it.readText() }.take(16_000)
+                }.getOrDefault("")
+            }, "YumaoLegacyShizukuRead")
+            reader.start()
+            val finished = proc.waitFor(4_500L, TimeUnit.MILLISECONDS)
             if (!finished) {
                 runCatching { proc.destroyForcibly() }
-                lastError = "newProcess_timeout"
-                return@runCatching null
+                runCatching { reader.join(500L) }
+                if (captured.isBlank()) {
+                    lastError = "newProcess_timeout"
+                    return@runCatching null
+                }
+                return@runCatching captured
             }
-            proc.inputStream.bufferedReader().use { it.readText() }.take(16_000)
+            runCatching { reader.join(500L) }
+            captured
         }.onFailure { t ->
             lastError = "newProcess:${t.javaClass.simpleName}:${t.message}"
         }.getOrNull()
