@@ -316,10 +316,39 @@ class InterceptPageActivity : Activity() {
     private var liveCountdownLabel: TextView? = null
     private var liveCountdownToggleBtn: Button? = null
     private var liveAutoReturnTick: Runnable? = null
+    private var blackoutUntilMs: Long = 0L
+    private var blackoutFlipped: Boolean = false
+    private var blackoutTitleView: TextView? = null
+    private var blackoutCountdownLabel: TextView? = null
+    private var blackoutDescView: TextView? = null
+    private var blackoutButtonsBox: LinearLayout? = null
 
     private fun cancelLiveAutoReturn() {
         liveAutoReturnTick?.let { main.removeCallbacks(it) }
         liveAutoReturnTick = null
+    }
+
+    private fun flipBlackoutCardToSingleBall(ctx: Context) {
+        blackoutTitleView?.text = "⚡ 清脑结束 · 单球定向启动"
+        blackoutCountdownLabel?.visibility = View.GONE
+        blackoutDescView?.text = "静默清脑已完成，不退回桌面、不列大清单：立刻选 1 个出口启动。"
+        val box = blackoutButtonsBox ?: return
+        box.removeAllViews()
+        box.addView(
+            pillButton("▶ 直接开干 · 回大肥鱼唯一任务", primary = true) {
+                openDshConsole()
+                if (!isFinishing) finish()
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)),
+        )
+        box.addView(
+            pillButton("🧠 带【DFY_BRIEF】进 Gemini 定块", secondary = true) {
+                launchAllowedApp("com.google.android.apps.bard")
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
+                topMargin = dp(8)
+            },
+        )
     }
 
     private val tick = object : Runnable {
@@ -329,6 +358,19 @@ class InterceptPageActivity : Activity() {
             if (until > 0 && until - System.currentTimeMillis() <= 0) followupUntil = 0L
             if (followupUntil <= 0) followupLabel?.visibility = View.GONE
             else followupLabel?.text = followupCopy(followupUntil)
+            val boUntil = blackoutUntilMs
+            if (boUntil > 0L && !blackoutFlipped) {
+                val leftSec = ((boUntil - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                if (leftSec > 0L) {
+                    val m = leftSec / 60L
+                    val s = leftSec % 60L
+                    blackoutCountdownLabel?.visibility = View.VISIBLE
+                    blackoutCountdownLabel?.text = "⏳ 强制静默倒计时 ${m}:${s.toString().padStart(2, '0')}（完成后原地翻转启动卡）"
+                } else {
+                    blackoutFlipped = true
+                    flipBlackoutCardToSingleBall(this@InterceptPageActivity)
+                }
+            }
             main.postDelayed(this, 1_000L)
         }
     }
@@ -1767,6 +1809,8 @@ class InterceptPageActivity : Activity() {
 
             // V6.6 锁屏直达正向出口：P1.1 强制禁机极简无绕过卡；P2 断线锁一键秒回 Gemini Live；P3 逾期锁一键交 5m 结论 / 连答 3 题 / 4 类申诉
             if (isHardBlackout) {
+                blackoutUntilMs = freshArbiter?.until ?: 0L
+                blackoutFlipped = false
                 addView(LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(14), dp(14), dp(14), dp(14))
@@ -1776,29 +1820,43 @@ class InterceptPageActivity : Activity() {
                         setStroke(dp(1).coerceAtLeast(1), palette.accent)
                     }
                     addView(TextView(ctx).apply {
-                        text = "🔒 强制禁机时段 · 无需判断"
+                        blackoutTitleView = this
+                        text = "🔒 强制禁机静默 · 无需判断"
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                         setTypeface(typeface, Typeface.BOLD)
                         setTextColor(palette.ink)
                         setPadding(0, 0, 0, dp(6))
                     })
                     addView(TextView(ctx).apply {
-                        text = whyLine?.takeIf { it.isNotBlank() } ?: "禁止折腾、禁止绕过。把手机扣在桌上，到点自动解除。"
+                        blackoutCountdownLabel = this
+                        visibility = View.GONE
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(palette.accent)
+                        setPadding(0, 0, 0, dp(6))
+                    })
+                    addView(TextView(ctx).apply {
+                        blackoutDescView = this
+                        text = whyLine?.takeIf { it.isNotBlank() } ?: "禁止折腾、禁止绕过。把手机扣在桌上，到点自动原地翻转启动卡。"
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         setTextColor(palette.muted)
                         setLineSpacing(0f, 1.3f)
                         setPadding(0, 0, 0, dp(12))
                     })
-                    addView(pillButton("放下手机 · 息屏", primary = true) {
-                        goHomeAndFinish()
-                    }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)))
-                    if (allowGeminiOnBlackout) {
-                        addView(pillButton("🎙️ 仅放行 Gemini 脱困", secondary = true) {
-                            launchAllowedApp("com.google.android.apps.bard")
-                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
-                            topMargin = dp(8)
-                        })
-                    }
+                    addView(LinearLayout(ctx).apply {
+                        blackoutButtonsBox = this
+                        orientation = LinearLayout.VERTICAL
+                        addView(pillButton("放下手机 · 息屏", primary = true) {
+                            goHomeAndFinish()
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)))
+                        if (allowGeminiOnBlackout) {
+                            addView(pillButton("🎙️ 仅放行 Gemini 脱困", secondary = true) {
+                                launchAllowedApp("com.google.android.apps.bard")
+                            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
+                                topMargin = dp(8)
+                            })
+                        }
+                    })
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(10)
                 })
@@ -2154,25 +2212,15 @@ class InterceptPageActivity : Activity() {
             })
             } // end !isLiveCellLock
 
-            // 4. 急事 3 分钟 + 真·紧急退出（长按 3 秒暂停严格锁 10 分钟并回 DSH）
-            addView(LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                if (!ProactiveRuntime.inEmergencyPass()) {
-                    addView(pillButton("急事 3 分钟", secondary = true, weight = 1f, onTap = { showEmergencyPassDialog() }),
-                        LinearLayout.LayoutParams(0, dp(46), 1f).apply {
-                            topMargin = dp(8)
-                            marginEnd = dp(6)
-                        })
-                }
-                addView(
-                    holdButton("长按 3 秒 · 紧急退出回 DSH", holdMs = 3_000L, weight = 1.4f) {
-                        performRealEmergencyExit()
-                    },
-                    LinearLayout.LayoutParams(0, dp(46), 1.4f).apply {
-                        topMargin = dp(8)
-                    },
-                )
-            })
+            // 4. 封死免检绕过：只许回大肥鱼交验收，严锁绝不因此暂停
+            addView(
+                pillButton("↩ 回到大肥鱼交验收 / 查看任务（锁不解除）", secondary = true) {
+                    openDshConsole()
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                    topMargin = dp(8)
+                },
+            )
 
             // 5. 人性化急事底栏（电话 / 短信 / 地图 / 支付）
             quickRow(ctx)?.let { addView(it) }

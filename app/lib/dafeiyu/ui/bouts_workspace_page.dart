@@ -122,6 +122,7 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   String _energyLevel = 'normal';
   String _homeDensity = 'standard';
   static const _homeDensityPrefKey = 'dafeiyu_home_density_v1';
+  String _lastConsumedDfyPlanClip = '';
 
   static const _fallbackPromptScripts = <Map<String, String>>[
     {
@@ -233,6 +234,97 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
     }
   }
 
+  Future<void> _autoCheckClipboardDfyPlan() async {
+    if (!mounted) return;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text?.trim() ?? '';
+      if (text.isEmpty || text == _lastConsumedDfyPlanClip) return;
+      if (text.contains('【DFY_PLAN】') && text.contains('【/DFY_PLAN】')) {
+        _lastConsumedDfyPlanClip = text;
+        await _importDfyPlan(text);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _exportDfyBriefAndLaunchGemini() async {
+    if (_busy) return;
+    _mutate(() => _busy = true);
+    try {
+      final res = await _channel.toolkitOp({'action': 'export_dfy_brief'});
+      final briefText = '${res?['briefText'] ?? ''}'.trim();
+      if (briefText.isEmpty) {
+        if (mounted) _mutate(() => _banner = '打包【DFY_BRIEF】失败：请确认大肥鱼引擎在线');
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: briefText));
+      await _channel.triggerGeminiAutoLive(
+        topic: 'V5 调度拆解 · 输出 【DFY_PLAN】',
+        brief: briefText,
+        voiceLine: '态势包已写入剪贴板，贴给 Gemini 后复制【DFY_PLAN】切回自动开轨。',
+        autoClickLive: false,
+      );
+      if (!mounted) return;
+      final hiCount = res?['hardIssueCount'] ?? 0;
+      final frCount = res?['frozenCount'] ?? 0;
+      _mutate(() => _banner = '✓ 已复制【DFY_BRIEF】（棘手 $hiCount · 48h冻结 $frCount），去 Gemini 发送后复制【DFY_PLAN】切回即可');
+    } finally {
+      _mutate(() => _busy = false);
+    }
+  }
+
+  Future<void> _importDfyPlan(String rawText) async {
+    if (_busy) return;
+    _mutate(() => _busy = true);
+    try {
+      final res = await _channel.toolkitOp({'action': 'import_dfy_plan', 'rawText': rawText});
+      if (!mounted) return;
+      if (res?['ok'] == true) {
+        final cnt = res?['importedCount'] ?? 0;
+        final preMin = (res?['preSilenceMin'] as num?)?.toInt() ?? 0;
+        _mutate(() => _banner = '✓ 已解析【DFY_PLAN】入轨 $cnt 块${preMin > 0 ? ' · 含 ${preMin}m 清脑黑屏准备' : ''}');
+        await _refresh(silent: true);
+      } else {
+        _mutate(() => _banner = '${res?['error'] ?? '未识别到合法的【DFY_PLAN】协议'}');
+      }
+    } finally {
+      _mutate(() => _busy = false);
+    }
+  }
+
+  Future<void> _importDfyPlanFromClipboardButton() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text?.trim() ?? '';
+    if (raw.isEmpty) {
+      if (mounted) _mutate(() => _banner = '剪贴板为空：请先在 Gemini 复制含【DFY_PLAN】的回复');
+      return;
+    }
+    _lastConsumedDfyPlanClip = raw;
+    await _importDfyPlan(raw);
+  }
+
+  Future<void> _quickAddHardIssue() async {
+    final text = await MengToPromptDialog.show(
+      context,
+      title: '🧨 投入【现实棘手池】',
+      hintText: '写1句让你卡死/不想动的现实难事，下次去 Gemini 强制先拆成 5 分钟动作...',
+      maxLines: 3,
+      autofocus: true,
+      confirmLabel: '投入棘手池',
+    );
+    if (text == null || text.isEmpty) return;
+    final res = await _channel.toolkitOp({'action': 'hard_issue_add', 'text': text});
+    if (!mounted) return;
+    _mutate(() {
+      _banner = res?['ok'] == true
+          ? '✓ 已入【现实棘手池】，点「打包喂Gemini」即刻拆为 5 分钟物理第一步'
+          : '${res?['error'] ?? '投入失败'}';
+    });
+    unawaited(_refresh(silent: true));
+  }
+
+  Future<void> _startPreSilenceBlackout3m() => _startBlackoutFromToday(3, true);
+
   void _startPoller() {
     _poller?.cancel();
     _poller = Timer.periodic(const Duration(seconds: 25), (_) {
@@ -244,7 +336,10 @@ class _BoutsWorkspacePageState extends State<BoutsWorkspacePage> with WidgetsBin
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _startPoller();
-      if (mounted) unawaited(_refresh(silent: true));
+      if (mounted) {
+        unawaited(_refresh(silent: true));
+        unawaited(Future.delayed(const Duration(milliseconds: 280), _autoCheckClipboardDfyPlan));
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden ||

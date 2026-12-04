@@ -137,6 +137,12 @@ export function defaultToolkitState(now = Date.now()) {
     briefings: [],
     proactiveQueue: [], // [{ id, speaker, headline, body, nextStepTitle, nextStepTaskId, mandatory, suggestLive, createdAt, ackAt }]
     energyLevel: 'normal', // 'high' | 'normal' | 'low'
+    hardIssuePool: [], // [{ id, text, goalId, createdAt, resolvedAt }]
+    consumedPlanIds: [],
+    evidenceHashes: [], // [{ sha256, ahash, at, blockId }]
+    fallbackLedger: { day: dayString(now, 'Asia/Shanghai'), count: 0, lastBlockWasFallback: false },
+    activeDfyPlan: null,
+    rejectCountToday: { day: dayString(now, 'Asia/Shanghai'), count: 0 },
     updatedAt: now,
   }
 }
@@ -148,6 +154,9 @@ export function cleanToolkitState(raw = {}, now = Date.now()) {
   const active = hol.active && typeof hol.active === 'object' && Number(hol.active.untilAt) > now ? hol.active : null
   const tp = s.targetedPasses && typeof s.targetedPasses === 'object' ? s.targetedPasses : {}
   const tpActive = tp.active && typeof tp.active === 'object' && Number(tp.active.untilAt) > now ? tp.active : null
+  const fl = s.fallbackLedger && typeof s.fallbackLedger === 'object' ? s.fallbackLedger : def.fallbackLedger
+  const rc = s.rejectCountToday && typeof s.rejectCountToday === 'object' ? s.rejectCountToday : def.rejectCountToday
+  const cutoff30d = now - 30 * 86_400_000
   return {
     v: 1,
     holidays: {
@@ -163,6 +172,21 @@ export function cleanToolkitState(raw = {}, now = Date.now()) {
     briefings: Array.isArray(s.briefings) ? s.briefings.slice(-30) : [],
     proactiveQueue: Array.isArray(s.proactiveQueue) ? s.proactiveQueue.slice(-40) : [],
     energyLevel: cleanEnergyLevel(s.energyLevel),
+    hardIssuePool: Array.isArray(s.hardIssuePool) ? s.hardIssuePool.filter((x) => x && x.text).slice(-30) : [],
+    consumedPlanIds: Array.isArray(s.consumedPlanIds) ? s.consumedPlanIds.map((x) => clip(x, 64)).filter(Boolean).slice(-40) : [],
+    evidenceHashes: Array.isArray(s.evidenceHashes)
+      ? s.evidenceHashes.filter((h) => h && (h.sha256 || h.ahash) && (!h.at || Number(h.at) >= cutoff30d)).slice(-200)
+      : [],
+    fallbackLedger: {
+      day: clip(fl.day || def.fallbackLedger.day, 16) || def.fallbackLedger.day,
+      count: clampInt(fl.count, 0, 20, 0),
+      lastBlockWasFallback: fl.lastBlockWasFallback === true,
+    },
+    activeDfyPlan: s.activeDfyPlan && typeof s.activeDfyPlan === 'object' ? s.activeDfyPlan : null,
+    rejectCountToday: {
+      day: clip(rc.day || def.rejectCountToday.day, 16) || def.rejectCountToday.day,
+      count: clampInt(rc.count, 0, 200, 0),
+    },
     updatedAt: Number(s.updatedAt) || now,
   }
 }
@@ -1071,4 +1095,343 @@ export function distillL3PersonaBrief({
     out = `${out.slice(0, keepBody)}\n${footer}`.slice(0, cap)
   }
   return out
+}
+
+/** V5 脊椎 ①：投喂【现实棘手池】——允许一句模糊语音扔进待拆队列，禁止长期冻结 */
+export function addToHardIssuePool(toolkitState, { text = '', goalId = '', now = Date.now() } = {}) {
+  const s = cleanToolkitState(toolkitState, now)
+  const cleanText = clip(text, 240)
+  if (!cleanText) return { ok: false, error: '棘手事务描述不能为空', state: s }
+  const entry = {
+    id: `hi-${now.toString(36).slice(-5)}-${s.hardIssuePool.length + 1}`,
+    text: cleanText,
+    goalId: clip(goalId, 64),
+    createdAt: now,
+    resolvedAt: 0,
+  }
+  return {
+    ok: true,
+    entry,
+    state: cleanToolkitState({ ...s, hardIssuePool: [...s.hardIssuePool, entry].slice(-30), updatedAt: now }, now),
+  }
+}
+
+/** V5 脊椎 ②：扫描超过 48h 未推进的复杂任务与战役节点，禁止默默躺平 */
+export function detectFrozenComplexTasks(dagBoard = {}, horizons = {}, { now = Date.now(), freezeHours = 48 } = {}) {
+  const thresholdMs = clampInt(freezeHours, 12, 336, 48) * 3_600_000
+  const out = []
+  for (const t of Array.isArray(dagBoard?.tasks) ? dagBoard.tasks : []) {
+    if (!t || t.doneAt || t.status === 'done') continue
+    const lastTouch = Number(t.updatedAt || t.createdAt || t.at || 0)
+    if (lastTouch > 0 && now - lastTouch >= thresholdMs) {
+      out.push({
+        id: clip(t.id, 64),
+        title: clip(t.title, 72),
+        source: 'dag',
+        hoursStalled: Math.round((now - lastTouch) / 3_600_000),
+        goalId: clip(t.horizonId || t.goalId || '', 64),
+      })
+    }
+  }
+  for (const h of [...(horizons?.long || []), ...(horizons?.medium || [])]) {
+    if (!h || h.status === 'done' || h.status === 'archived') continue
+    for (const n of Array.isArray(h.nodes) ? h.nodes : []) {
+      if (!n || n.status === 'passed') continue
+      const lastTouch = Number(n.updatedAt || n.createdAt || h.updatedAt || 0)
+      if (lastTouch > 0 && now - lastTouch >= thresholdMs) {
+        out.push({
+          id: clip(n.id || h.id, 64),
+          title: `${clip(h.title, 28)} → ${clip(n.title, 40)}`,
+          source: 'horizon',
+          hoursStalled: Math.round((now - lastTouch) / 3_600_000),
+          goalId: clip(h.id, 64),
+        })
+      }
+    }
+  }
+  return out.slice(0, 8)
+}
+
+/** V5 脊椎 ③：导出标准化 【DFY_BRIEF】 给 Gemini（含硬数据/断点/48h冻结/现实棘手池） */
+export function buildDfyBriefText({
+  dagBoard = {},
+  selfOs = {},
+  horizons = {},
+  analyticsSummary = null,
+  recentCaptures = [],
+  toolkitState = {},
+  energyLevel,
+  windowLabel = '当前主力窗',
+  now = Date.now(),
+  tz = 'Asia/Shanghai',
+} = {}) {
+  const tk = cleanToolkitState(toolkitState, now)
+  const today = dayString(now, tz)
+  const level = cleanEnergyLevel(energyLevel ?? tk.energyLevel)
+  const levelZh = level === 'high' ? '高能' : (level === 'low' ? '残血' : '常规')
+  const frozen = detectFrozenComplexTasks(dagBoard, horizons, { now, freezeHours: 48 })
+  const openHardIssues = tk.hardIssuePool.filter((x) => x && !x.resolvedAt).slice(-5)
+  const readyTasks = (Array.isArray(dagBoard?.readyQueue) ? dagBoard.readyQueue : (dagBoard?.tasks || []).filter((t) => t?.status === 'ready')).slice(0, 4)
+  const focusMin = Math.round(Number(analyticsSummary?.focusMin ?? analyticsSummary?.mainlineMin ?? 0) || 0)
+  const gemMin = Math.round(Number(analyticsSummary?.geminiMin ?? 0) || 0)
+  const videoMin = Math.round(Number(analyticsSummary?.videoMin ?? analyticsSummary?.videoStudyMin ?? 0) || 0)
+  const funMin = Math.round(Number(analyticsSummary?.funMin ?? 0) || 0)
+  const rejectCount = tk.rejectCountToday?.day === today ? tk.rejectCountToday.count : 0
+  const fallbackCount = tk.fallbackLedger?.day === today ? tk.fallbackLedger.count : 0
+  const captures = (Array.isArray(recentCaptures) ? recentCaptures : []).slice(-5).map((c) => clip(typeof c === 'string' ? c : (c?.text || c?.summary || c?.title), 80)).filter(Boolean)
+
+  const lines = [
+    '【DFY_BRIEF】',
+    `时间: ${today} ｜ 时段: ${clip(windowLabel, 40)} ｜ 精力档: ${levelZh}`,
+    `近24h硬数据: 主线${focusMin}m | Gemini${gemMin}m | 视频${videoMin}m | 娱乐${funMin}m | 验收驳回${rejectCount}次 | 残血降级${fallbackCount}次`,
+    '昨日/当前断点:',
+    ...(readyTasks.length
+      ? readyTasks.map((t) => `- [DAG] ${clip(t.title, 60)}${t.lastBreakpoint ? `（断点: ${clip(t.lastBreakpoint, 60)}）` : ''}`)
+      : ['- [暂无就绪任务，请按长期目标生成今日第一块]']),
+  ]
+  if (frozen.length) {
+    lines.push('48h停滞冻结告警（禁再延期，必须拆5分钟第一步）:')
+    for (const f of frozen) lines.push(`- [停滞${f.hoursStalled}h] ${f.title}`)
+  }
+  if (openHardIssues.length) {
+    lines.push('现实棘手池（最高优，必须拆成5分钟物理动作）:')
+    for (const hi of openHardIssues) lines.push(`- [${hi.id}] ${hi.text}`)
+  } else {
+    const unresolvedRisk = (selfOs?.lifeRiskDesk?.risks || []).filter((r) => r && !r.linkedFolderId).slice(0, 2)
+    if (unresolvedRisk.length) {
+      lines.push('现实风控待办:')
+      for (const r of unresolvedRisk) lines.push(`- ${clip(r.title, 64)}`)
+    }
+  }
+  lines.push('碎片语音收件箱（最新5条）:')
+  lines.push(...(captures.length ? captures.map((c) => `- ${c}`) : ['- （暂无新增速记）']))
+  lines.push('请输出严格包裹在 【DFY_PLAN】...【/DFY_PLAN】 内的 JSON（含 plan_id, pre_silence_min, blocks[{id,title,duration_min,whitelist_apps,artifact_type,pass_criteria,low_energy_fallback,reward_pass_min}], commute_prompt）。')
+  lines.push('【/DFY_BRIEF】')
+  return lines.join('\n')
+}
+
+/** V5 脊椎 ④：解析 Gemini 回传的 【DFY_PLAN】...【/DFY_PLAN】 标准化执行协议 */
+export function parseDfyPlanBlock(rawText = '') {
+  const m = /【\s*DFY_PLAN\s*】([\s\S]*?)【\s*\/DFY_PLAN\s*】/.exec(String(rawText || ''))
+  if (!m) return { ok: false, error: '未检测到【DFY_PLAN】...【/DFY_PLAN】协议定界符' }
+  const inner = m[1]
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim()
+  let parsed = null
+  try {
+    parsed = JSON.parse(inner)
+  } catch (err) {
+    return { ok: false, error: `协议 JSON 解析失败：${err?.message || 'syntax error'}` }
+  }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.blocks) || parsed.blocks.length === 0) {
+    return { ok: false, error: '【DFY_PLAN】缺少有效的 blocks 任务块数组' }
+  }
+  const planId = clip(parsed.plan_id || `dfy-${Date.now().toString(36)}`, 64)
+  const blocks = parsed.blocks
+    .filter((b) => b && (b.title || b.name))
+    .slice(0, 8)
+    .map((b, idx) => {
+      const fb = b.low_energy_fallback && typeof b.low_energy_fallback === 'object' ? b.low_energy_fallback : null
+      return {
+        id: clip(b.id || `b-${idx + 1}`, 40),
+        title: clip(b.title || b.name, 80),
+        duration_min: clampInt(b.duration_min, 5, 180, 30),
+        whitelist_apps: Array.isArray(b.whitelist_apps) ? b.whitelist_apps.map((p) => clip(p, 80)).filter(Boolean).slice(0, 8) : [],
+        artifact_type: ['photo', 'screenshot', 'voice', 'screenshot_or_voice'].includes(String(b.artifact_type || '').trim())
+          ? String(b.artifact_type).trim()
+          : 'screenshot_or_voice',
+        pass_criteria: clip(b.pass_criteria || '提交具体产出照片或说明实际推进及明确断点', 240),
+        low_energy_fallback: fb
+          ? {
+              title: clip(fb.title || `${clip(b.title, 40)}（残血保底）`, 80),
+              duration_min: clampInt(fb.duration_min, 5, 30, 15),
+              pass_criteria: clip(fb.pass_criteria || '拍3题/1段最小物理痕及1处红笔旁批', 200),
+            }
+          : null,
+        reward_pass_min: clampInt(b.reward_pass_min, 5, 30, 15),
+        goal_id: clip(b.goal_id || '', 64),
+      }
+    })
+  if (blocks.length === 0) return { ok: false, error: '【DFY_PLAN】blocks 中无合法标题任务' }
+  return {
+    ok: true,
+    plan: {
+      plan_id: planId,
+      pre_silence_min: clampInt(parsed.pre_silence_min, 0, 15, 3),
+      blocks,
+      commute_prompt: clip(parsed.commute_prompt || '', 240),
+    },
+  }
+}
+
+export function hammingDistanceHex64(a = '', b = '') {
+  const s1 = String(a || '').trim().toLowerCase()
+  const s2 = String(b || '').trim().toLowerCase()
+  if (!/^[0-9a-f]{16}$/.test(s1) || !/^[0-9a-f]{16}$/.test(s2)) return 64
+  let dist = 0
+  for (let i = 0; i < 16; i += 1) {
+    let x = parseInt(s1[i], 16) ^ parseInt(s2[i], 16)
+    while (x > 0) {
+      dist += x & 1
+      x >>= 1
+    }
+  }
+  return dist
+}
+
+/** V5 脊椎 ⑤：实体证据防重 + blurry_retry 分离 + 语音双问防敷衍硬核裁判 */
+export function evaluateEvidenceSubmission({
+  artifactType = 'photo',
+  passCriteria = '',
+  photoSha256 = '',
+  photoAhash = '',
+  seenHashes = [],
+  vlmResult = null,
+  voiceSummary = '',
+  breakpointText = '',
+  foregroundMin = 0,
+  requiredMin = 0,
+  isFallback = false,
+  rewardPassMin = 15,
+  blockId = '',
+  now = Date.now(),
+} = {}) {
+  const sha = clip(photoSha256, 128).toLowerCase()
+  const ahash = clip(photoAhash, 32).toLowerCase()
+  const cutoff30d = now - 30 * 86_400_000
+  const freshHashes = (Array.isArray(seenHashes) ? seenHashes : []).filter((h) => h && (!h.at || Number(h.at) >= cutoff30d))
+
+  if (sha) {
+    const dupSha = freshHashes.find((h) => String(h.sha256 || '').toLowerCase() === sha)
+    if (dupSha) {
+      return {
+        pass: false,
+        blurryRetry: false,
+        countAsRejection: true,
+        reason: 'duplicate_photo: 检测到完全相同的图片哈希，严禁拿相册旧图重复过关',
+      }
+    }
+  }
+  if (/^[0-9a-f]{16}$/.test(ahash)) {
+    const nearDup = freshHashes.find((h) => h.ahash && hammingDistanceHex64(ahash, h.ahash) <= 5)
+    if (nearDup) {
+      return {
+        pass: false,
+        blurryRetry: false,
+        countAsRejection: true,
+        reason: 'duplicate_photo: 检测到同一页近似重复翻拍（aHash 汉明距离 ≤ 5），请拍最新作答区域',
+      }
+    }
+  }
+
+  if (vlmResult && vlmResult.blurry_retry === true) {
+    return {
+      pass: false,
+      blurryRetry: true,
+      countAsRejection: false,
+      reason: '画面模糊或反光，请重新对焦拍摄（不计入驳回次数）',
+    }
+  }
+
+  if (Number(requiredMin) > 0 && Number(foregroundMin) < Number(requiredMin)) {
+    return {
+      pass: false,
+      blurryRetry: false,
+      countAsRejection: true,
+      reason: `目标应用前台投入仅 ${Math.round(Number(foregroundMin))}m，未达 ${Math.round(Number(requiredMin))}m 门槛`,
+    }
+  }
+
+  const cleanVoice = clip(voiceSummary, 400)
+  const cleanBp = clip(breakpointText, 240)
+  const type = String(artifactType || 'photo').trim()
+
+  if (type === 'photo' || type === 'screenshot') {
+    if (!sha && !/^[0-9a-f]{16}$/.test(ahash)) {
+      return {
+        pass: false,
+        blurryRetry: false,
+        countAsRejection: true,
+        reason: '该任务强制要求现场拍照或近期截图凭证，缺失图片指纹',
+      }
+    }
+    if (vlmResult && vlmResult.pass === false) {
+      const missing = Array.isArray(vlmResult.missing_items) && vlmResult.missing_items.length
+        ? vlmResult.missing_items.join('；')
+        : clip(vlmResult.reason || passCriteria || '未达照片验收标准', 140)
+      return {
+        pass: false,
+        blurryRetry: false,
+        countAsRejection: true,
+        reason: `多模态质检驳回：${missing}`,
+      }
+    }
+    if (!vlmResult && cleanBp.length < 8 && cleanVoice.length < 12) {
+      return {
+        pass: false,
+        blurryRetry: false,
+        countAsRejection: true,
+        reason: '请补一句具体断点说明（≥8字），配合拍照凭证一起入账',
+        followUpQuestion: '刚才具体推完第几题/哪一步？现在停在哪个断点？',
+      }
+    }
+  } else {
+    if (!sha && !/^[0-9a-f]{16}$/.test(ahash)) {
+      const fluffRe = /^(?:我?(?:学习|看书|复习|做题|工作|推进|搞定|完成)了?\.?。?!*！*)$/
+      const combined = `${cleanVoice} ${cleanBp}`.trim()
+      if (combined.length < 12 || fluffRe.test(cleanVoice) || cleanBp.length < 4) {
+        return {
+          pass: false,
+          blurryRetry: false,
+          countAsRejection: true,
+          reason: '语音/文字回执过于空泛，缺少“推进步骤 + 具体断点”',
+          followUpQuestion: '禁止只说「我学了」：刚才具体往前拱了哪一步（带数字或对方答复）？现在停在哪个具体断点？',
+        }
+      }
+    }
+  }
+
+  const basePassMin = clampInt(rewardPassMin, 5, 30, 15)
+  const grantedPassMin = isFallback ? Math.min(5, Math.max(0, Math.floor(basePassMin / 3))) : basePassMin
+  return {
+    pass: true,
+    blurryRetry: false,
+    countAsRejection: false,
+    grantedPassMin,
+    newHashRecord: (sha || /^[0-9a-f]{16}$/.test(ahash)) ? { sha256: sha, ahash, at: now, blockId: clip(blockId, 40) } : null,
+  }
+}
+
+/** V5 脊椎 ⑥：残血「降体量不降纯度」防套利状态机（日限 2 次 + 禁连触） */
+export function applyLowEnergyFallbackGate(toolkitState, { blockId = '', now = Date.now(), tz = 'Asia/Shanghai' } = {}) {
+  const s = cleanToolkitState(toolkitState, now)
+  const today = dayString(now, tz)
+  const cur = s.fallbackLedger?.day === today ? s.fallbackLedger : { day: today, count: 0, lastBlockWasFallback: false }
+  if (cur.lastBlockWasFallback) {
+    return {
+      ok: false,
+      reason: 'forbidden_consecutive: 不允许连续两块触发残血保底，本块必须做常规体量',
+      state: s,
+    }
+  }
+  if (cur.count >= 2) {
+    return {
+      ok: false,
+      reason: 'daily_cap_reached: 今日残血降级保底已达上限 2 次，拒绝套利过关',
+      state: s,
+    }
+  }
+  const nextCount = cur.count + 1
+  const nextState = cleanToolkitState({
+    ...s,
+    fallbackLedger: { day: today, count: nextCount, lastBlockWasFallback: true, lastBlockId: clip(blockId, 40) },
+    updatedAt: now,
+  }, now)
+  return {
+    ok: true,
+    remainingToday: 2 - nextCount,
+    state: nextState,
+  }
 }

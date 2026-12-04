@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -1086,6 +1087,38 @@ class _PlanModalityPageState extends State<PlanModalityPage> with WidgetsBinding
       final wasPasted = result.$3;
       final spotAnswer = result.$4;
       final evidencePhoto = result.$5;
+      if (evidencePhoto.isNotEmpty) {
+        String digestHex = '';
+        try {
+          final bytes = await File(evidencePhoto).readAsBytes();
+          var h1 = 0x2bf29ce484222325;
+          var h2 = 0x44222325cbf29ce4;
+          for (final b in bytes) {
+            h1 ^= b;
+            h1 = (h1 * 0x100000001b3) & 0x7fffffffffffffff;
+            h2 ^= (b + 31);
+            h2 = (h2 * 0x100000001b3) & 0x7fffffffffffffff;
+          }
+          digestHex = '${h1.toRadixString(16).padLeft(16, '0')}${h2.toRadixString(16).padLeft(16, '0')}';
+        } catch (_) {
+          digestHex = '${evidencePhoto.hashCode.toRadixString(16)}_${DateTime.now().millisecondsSinceEpoch}';
+        }
+        final vRes = await _channel.toolkitOp({
+          'action': 'verify_hard_evidence',
+          'artifactType': 'photo',
+          'photoSha256': digestHex,
+          'breakpointText': spotAnswer.isNotEmpty ? spotAnswer : submitted,
+          'blockId': id,
+        });
+        if (!mounted) return;
+        if (vRes != null && vRes['ok'] == false) {
+          final vMap = vRes['verdict'] is Map ? vRes['verdict'] as Map : const {};
+          final msg = '${vMap['reason'] ?? '拍照防重/硬验收未通过，请重新拍摄最新现场进度'}';
+          setState(() => _banner = msg);
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+          return;
+        }
+      }
       final submitRes = await _channel.planContractOp({
         'action': 'submit_delivery',
         'blockId': id,

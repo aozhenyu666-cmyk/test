@@ -130,21 +130,6 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
                     selected: false,
                     onSelected: _busy ? () {} : () => unawaited(_pickRunningAllowApps(allow)),
                   ),
-                  CapsuleChoiceChip(
-                    icon: AppIcons.unlock,
-                    label: '紧急暂停 10m',
-                    selected: false,
-                    onSelected: _busy
-                        ? () {}
-                        : () async {
-                            final ok = await _channel.emergencySuspendStrict(minutes: 10);
-                            if (ok) {
-                              unawaited(_channel.tickNow().catchError((_) => false));
-                            }
-                            await _refresh(silent: true);
-                            if (mounted) _mutate(() => _banner = '已紧急挂起严格锁 10 分钟，可安心调整设置或切换应用');
-                          },
-                  ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -162,16 +147,10 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
                   OutlinedButton(
                     key: const ValueKey('today-bout-strict-toggle'),
                     style: OutlinedButton.styleFrom(shape: AppShape.card),
-                    onPressed: _busy
+                    onPressed: (_busy || strict)
                         ? null
-                        : () {
-                            if (strict) {
-                              unawaited(_sendBoutCommand({'action': 'relax'}, toast: '已切为温和守护'));
-                            } else {
-                              unawaited(_upgradeToStrictWithDuration());
-                            }
-                          },
-                    child: Text(strict ? '切温和' : '切严格'),
+                        : () => unawaited(_upgradeToStrictWithDuration()),
+                    child: Text(strict ? '严格锁中（不可降档）' : '切严格'),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -330,6 +309,38 @@ extension _BoutsWorkspaceHero on _BoutsWorkspacePageState {
                 ),
                 icon: const Icon(AppIcons.chat, size: 17),
                 label: Text(compBound && stratBound ? '双鱼对话' : '一键建双鱼对话', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            key: const ValueKey('today-v5-spine-actions'),
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              CapsuleChoiceChip(
+                key: const ValueKey('today-v5-silence-3m'),
+                label: '🔒 3m清脑黑屏',
+                selected: false,
+                onSelected: _busy ? () {} : () => unawaited(_startPreSilenceBlackout3m()),
+              ),
+              CapsuleChoiceChip(
+                key: const ValueKey('today-v5-export-brief'),
+                label: '📦 打包喂Gemini',
+                selected: false,
+                onSelected: _busy ? () {} : () => unawaited(_exportDfyBriefAndLaunchGemini()),
+              ),
+              CapsuleChoiceChip(
+                key: const ValueKey('today-v5-import-plan'),
+                label: '📥 吸入DFY_PLAN',
+                selected: false,
+                onSelected: _busy ? () {} : () => unawaited(_importDfyPlanFromClipboardButton()),
+              ),
+              CapsuleChoiceChip(
+                key: const ValueKey('today-v5-hard-issue'),
+                label: '🧨 投现实棘手池',
+                selected: false,
+                onSelected: _busy ? () {} : () => unawaited(_quickAddHardIssue()),
               ),
             ],
           ),

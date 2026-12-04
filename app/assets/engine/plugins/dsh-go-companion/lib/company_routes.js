@@ -81,18 +81,24 @@ import { PINNED_OBSIDIAN_VAULT, checkPinnedVaultHealth } from './vault_wall.js'
 import {
   BUILTIN_CHECKLIST_TEMPLATES,
   TOOLKIT_CAPABILITIES,
+  addToHardIssuePool,
+  applyLowEnergyFallbackGate,
+  buildDfyBriefText,
   buildMorningBriefAndSchedule,
   cleanEnergyLevel,
   cleanToolkitState,
   computeDeadlineBackwardsPlan,
   computeEnergyChronotype,
   defaultToolkitState,
+  detectFrozenComplexTasks,
   distillL3PersonaBrief,
   drawProactiveTargetCard,
   endControlledHoliday,
+  evaluateEvidenceSubmission,
   evaluateHolidayStatus,
   extractObsidianChecklistGaps,
   gradeFeynmanDrill,
+  parseDfyPlanBlock,
   pickNextFeynmanDrill,
   requestControlledHoliday,
   requestTargetedPass,
@@ -1096,6 +1102,148 @@ export function createCompanyRoutes({
         }
       } catch {}
       return { v: 1, ok: true, profileText, charCount: profileText.length, savedPath }
+    }
+    if (action === 'hard_issue_add') {
+      const res = addToHardIssuePool(tk, { text: b.text || b.title || '', goalId: b.goalId || '', now })
+      if (!res.ok) return { v: 1, ok: false, error: res.error }
+      saveToolkit(res.state)
+      return { v: 1, ok: true, entry: res.entry, hardIssuePool: res.state.hardIssuePool }
+    }
+    if (action === 'hard_issue_list') {
+      return { v: 1, ok: true, hardIssuePool: tk.hardIssuePool || [] }
+    }
+    if (action === 'export_dfy_brief') {
+      const dag = evaluateDagBoard(loadDag(now), { now, tz })
+      const selfOs = loadSelfOs(now)
+      const horizons = loadHorizons?.() || {}
+      const dc = loadDailyCapture(now)
+      const recentCaptures = (dc?.captures || dc?.entries || []).slice(-5)
+      let analyticsSummary = b.analyticsSummary && typeof b.analyticsSummary === 'object' ? b.analyticsSummary : null
+      if (!analyticsSummary) {
+        try {
+          const hist = readState(stateFile('history-365.json'), null)
+          const eps = readState(stateFile('episodes.json'), null)
+          if (hist || eps) {
+            const ov = buildAnalyticsOverview({ day: dayString(now, tz), rangeDays: 7, episodesState: eps, historyStore: hist, now, tz })
+            const bk = ov?.today?.buckets
+            if (bk) {
+              analyticsSummary = {
+                focusMin: Number(bk.mainlineMin) || 0,
+                geminiMin: Number(bk.geminiMin) || 0,
+                videoMin: Number(bk.videoStudyMin) || 0,
+                funMin: Number(bk.funMin) || 0,
+              }
+            }
+          }
+        } catch {}
+      }
+      const frozen = detectFrozenComplexTasks(dag, horizons, { now, freezeHours: 48 })
+      const briefText = buildDfyBriefText({
+        dagBoard: dag,
+        selfOs,
+        horizons,
+        analyticsSummary,
+        recentCaptures,
+        toolkitState: tk,
+        energyLevel: b.energyLevel ?? tk.energyLevel,
+        windowLabel: b.windowLabel || '当前主力窗',
+        now,
+        tz,
+      })
+      const openHardCount = (tk.hardIssuePool || []).filter((x) => x && !x.resolvedAt).length
+      return { v: 1, ok: true, briefText, frozenCount: frozen.length, hardIssueCount: openHardCount }
+    }
+    if (action === 'import_dfy_plan') {
+      const parsed = parseDfyPlanBlock(b.rawText || b.text || '')
+      if (!parsed.ok) return { v: 1, ok: false, error: parsed.error }
+      const plan = parsed.plan
+      if ((tk.consumedPlanIds || []).includes(plan.plan_id)) {
+        return { v: 1, ok: false, error: `协议 ${plan.plan_id} 已导入过，拒绝重复套票` }
+      }
+      let dagSt = loadDag(now)
+      const defaultFolder = dagSt.folders[0]?.id || ''
+      let importedCount = 0
+      for (const blk of plan.blocks) {
+        const up = upsertDagTask(dagSt, {
+          folderId: defaultFolder,
+          title: blk.title,
+          description: `${blk.pass_criteria}（${blk.artifact_type} · 奖励${blk.reward_pass_min}m）`,
+          leaseMinutes: blk.duration_min,
+          allowApps: blk.whitelist_apps,
+          rewardMinutes: blk.reward_pass_min,
+        }, now)
+        if (up.ok) {
+          dagSt = up.state
+          importedCount += 1
+        }
+      }
+      if (importedCount > 0) saveDag(dagSt)
+      const nextTk = cleanToolkitState({
+        ...tk,
+        consumedPlanIds: [...(tk.consumedPlanIds || []), plan.plan_id].slice(-40),
+        activeDfyPlan: { ...plan, importedAt: now },
+        updatedAt: now,
+      }, now)
+      saveToolkit(nextTk)
+      return {
+        v: 1,
+        ok: true,
+        plan,
+        importedCount,
+        preSilenceMin: plan.pre_silence_min,
+        commutePrompt: plan.commute_prompt,
+      }
+    }
+    if (action === 'verify_hard_evidence') {
+      const verdict = evaluateEvidenceSubmission({
+        artifactType: b.artifactType || 'photo',
+        passCriteria: b.passCriteria || '',
+        photoSha256: b.photoSha256 || '',
+        photoAhash: b.photoAhash || '',
+        seenHashes: tk.evidenceHashes || [],
+        vlmResult: b.vlmResult && typeof b.vlmResult === 'object' ? b.vlmResult : null,
+        voiceSummary: b.voiceSummary || '',
+        breakpointText: b.breakpointText || '',
+        foregroundMin: Number(b.foregroundMin) || 0,
+        requiredMin: Number(b.requiredMin) || 0,
+        isFallback: b.isFallback === true,
+        rewardPassMin: Number(b.rewardPassMin) || 15,
+        blockId: b.blockId || '',
+        now,
+      })
+      const today = dayString(now, tz)
+      let nextTk = tk
+      if (verdict.pass) {
+        const curFl = tk.fallbackLedger?.day === today ? tk.fallbackLedger : { day: today, count: 0, lastBlockWasFallback: false }
+        nextTk = cleanToolkitState({
+          ...tk,
+          evidenceHashes: verdict.newHashRecord ? [...(tk.evidenceHashes || []), verdict.newHashRecord].slice(-200) : tk.evidenceHashes,
+          fallbackLedger: b.isFallback === true ? curFl : { ...curFl, lastBlockWasFallback: false },
+          updatedAt: now,
+        }, now)
+        saveToolkit(nextTk)
+        const bpText = clip(b.breakpointText || b.voiceSummary || '', 180)
+        if (bpText) {
+          const capSt = loadDailyCapture(now)
+          const added = addDailyCapture(capSt, { kind: 'thought', text: `[断点] ${bpText}`, source: 'hard_evidence', now, tz })
+          if (added?.ok) saveDailyCapture(added.state)
+        }
+      } else if (verdict.countAsRejection) {
+        const curRej = tk.rejectCountToday?.day === today ? tk.rejectCountToday : { day: today, count: 0 }
+        nextTk = cleanToolkitState({
+          ...tk,
+          rejectCountToday: { day: today, count: curRej.count + 1 },
+          updatedAt: now,
+        }, now)
+        saveToolkit(nextTk)
+      }
+      return { v: 1, ok: verdict.pass, verdict }
+    }
+    if (action === 'trigger_low_energy_fallback') {
+      const res = applyLowEnergyFallbackGate(tk, { blockId: b.blockId || '', now, tz })
+      if (!res.ok) return { v: 1, ok: false, error: res.reason }
+      saveToolkit(res.state)
+      return { v: 1, ok: true, remainingToday: res.remainingToday, fallbackLedger: res.state.fallbackLedger }
     }
     return { v: 1, ok: false, error: `unknown toolkit action: ${action}` }
   }

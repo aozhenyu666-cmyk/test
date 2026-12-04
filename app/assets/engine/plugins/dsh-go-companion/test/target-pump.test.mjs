@@ -4,9 +4,15 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  addToHardIssuePool,
+  applyLowEnergyFallbackGate,
+  buildDfyBriefText,
+  detectFrozenComplexTasks,
   distillL3PersonaBrief,
   drawProactiveTargetCard,
+  evaluateEvidenceSubmission,
   extractObsidianChecklistGaps,
+  parseDfyPlanBlock,
 } from '../lib/daily_os_toolkit.js'
 import { createCompanyRoutes } from '../lib/company_routes.js'
 
@@ -164,4 +170,170 @@ test('Phase D: checklist gap extraction, nightly 5-bucket summary, and <=800 L3 
   })
   assert.ok(l3Long.length <= 800, `expected <=800 chars, got ${l3Long.length}`)
   assert.ok(l3Long.includes('残血'))
+})
+
+test('V5 Spine: DFY_BRIEF/PLAN protocol, 48h freeze, anti-replay photo/fluff verifier, and fallback anti-arbitrage', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dfy-v5-spine-'))
+  try {
+    const store = new Map()
+    const now = 1733232000000
+    const routes = createCompanyRoutes({
+      readState: (f, def) => (store.has(f) ? JSON.parse(store.get(f)) : def),
+      writeJson: (f, v) => store.set(f, JSON.stringify(v)),
+      stateFile: (n) => join(dir, n),
+      record: () => {},
+      home: () => dir,
+      zoneOr: (z) => z || 'Asia/Shanghai',
+      config: { timeZone: 'Asia/Shanghai' },
+      loadHorizons: () => ({
+        long: [{
+          id: 'h-1',
+          title: '考公上岸',
+          status: 'active',
+          nodes: [{ id: 'n-old', title: '申论大作文框架', status: 'active', updatedAt: now - 50 * 3_600_000 }],
+        }],
+        medium: [],
+      }),
+    })
+
+    // 1. Add hard issue & check 48h frozen detection + export_dfy_brief
+    const hi = routes.toolkitRoute({ action: 'hard_issue_add', text: '母亲住院医保异地备案不知道先打哪个电话' })
+    assert.equal(hi.ok, true)
+    const briefRes = routes.toolkitRoute({
+      action: 'export_dfy_brief',
+      analyticsSummary: { focusMin: 90, geminiMin: 20, videoMin: 30, funMin: 25 },
+      now,
+    })
+    assert.equal(briefRes.ok, true)
+    assert.equal(briefRes.frozenCount, 1)
+    assert.equal(briefRes.hardIssueCount, 1)
+    assert.ok(briefRes.briefText.includes('【DFY_BRIEF】'))
+    assert.ok(briefRes.briefText.includes('母亲住院医保异地备案'))
+    assert.ok(briefRes.briefText.includes('停滞50h'))
+
+    // 2. Parse fenced 【DFY_PLAN】 + import_dfy_plan + dedupe replay
+    const planRaw = [
+      '说明废话...',
+      '【DFY_PLAN】',
+      '```json',
+      JSON.stringify({
+        plan_id: '20261204-AM',
+        pre_silence_min: 3,
+        blocks: [
+          {
+            id: 'b1',
+            title: '资料分析纸质15题',
+            duration_min: 40,
+            whitelist_apps: ['com.google.android.apps.bard'],
+            artifact_type: 'photo',
+            pass_criteria: '拍到15题作答及红笔订正',
+            low_energy_fallback: { title: '保底3题', duration_min: 15, pass_criteria: '3题+1红笔' },
+            reward_pass_min: 15,
+          },
+        ],
+        commute_prompt: '骑车复盘混增公式',
+      }),
+      '```',
+      '【/DFY_PLAN】',
+    ].join('\n')
+
+    const parsed = parseDfyPlanBlock(planRaw)
+    assert.equal(parsed.ok, true)
+    assert.equal(parsed.plan.pre_silence_min, 3)
+
+    const imp1 = routes.toolkitRoute({ action: 'import_dfy_plan', rawText: planRaw })
+    assert.equal(imp1.ok, true)
+    assert.equal(imp1.importedCount, 1)
+    const impDup = routes.toolkitRoute({ action: 'import_dfy_plan', rawText: planRaw })
+    assert.equal(impDup.ok, false)
+
+    // 3. Anti-replay photo (SHA-256 & aHash <=5), blurry_retry non-rejection, fluff rejection
+    const v1 = routes.toolkitRoute({
+      action: 'verify_hard_evidence',
+      artifactType: 'photo',
+      photoSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      photoAhash: '000000000000ffff',
+      vlmResult: { pass: true },
+      rewardPassMin: 15,
+    })
+    assert.equal(v1.ok, true)
+    assert.equal(v1.verdict.grantedPassMin, 15)
+
+    const vReplaySha = routes.toolkitRoute({
+      action: 'verify_hard_evidence',
+      artifactType: 'photo',
+      photoSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      vlmResult: { pass: true },
+    })
+    assert.equal(vReplaySha.ok, false)
+    assert.ok(vReplaySha.verdict.reason.includes('duplicate_photo'))
+
+    const vReplayAhash = routes.toolkitRoute({
+      action: 'verify_hard_evidence',
+      artifactType: 'photo',
+      photoSha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      photoAhash: '000000000000fffe', // Hamming distance 1 <= 5
+      vlmResult: { pass: true },
+    })
+    assert.equal(vReplayAhash.ok, false)
+    assert.ok(vReplayAhash.verdict.reason.includes('duplicate_photo'))
+
+    const vBlurry = routes.toolkitRoute({
+      action: 'verify_hard_evidence',
+      artifactType: 'photo',
+      photoSha256: 'cccccccccccccccccccccccccccccccc',
+      photoAhash: 'ffff000000000000',
+      vlmResult: { blurry_retry: true },
+    })
+    assert.equal(vBlurry.ok, false)
+    assert.equal(vBlurry.verdict.blurryRetry, true)
+    assert.equal(vBlurry.verdict.countAsRejection, false)
+
+    const vFluff = evaluateEvidenceSubmission({
+      artifactType: 'voice',
+      voiceSummary: '我学习了',
+      breakpointText: '嗯',
+    })
+    assert.equal(vFluff.pass, false)
+    assert.ok(vFluff.followUpQuestion.length > 5)
+
+    // 4. Low-energy fallback gate: 1st ok (reward <= 5m), consecutive 2nd blocked, pass normal unlocks 2nd, 3rd blocked
+    const fb1 = routes.toolkitRoute({ action: 'trigger_low_energy_fallback', blockId: 'b1' })
+    assert.equal(fb1.ok, true)
+    const fbConsec = routes.toolkitRoute({ action: 'trigger_low_energy_fallback', blockId: 'b2' })
+    assert.equal(fbConsec.ok, false)
+    assert.ok(fbConsec.error.includes('forbidden_consecutive'))
+
+    const fbEv = routes.toolkitRoute({
+      action: 'verify_hard_evidence',
+      artifactType: 'photo',
+      photoSha256: 'dddddddddddddddddddddddddddddddd',
+      photoAhash: '1111222233334444',
+      vlmResult: { pass: true },
+      isFallback: true,
+      rewardPassMin: 15,
+    })
+    assert.equal(fbEv.ok, true)
+    assert.equal(fbEv.verdict.grantedPassMin, 5)
+
+    const normPass = routes.toolkitRoute({
+      action: 'verify_hard_evidence',
+      artifactType: 'voice',
+      voiceSummary: '做完15道资料分析并打通社保局窗口确认备案周期3工作日',
+      breakpointText: '卡在第14题混合增长率速算，下次先复算这题',
+      isFallback: false,
+    })
+    assert.equal(normPass.ok, true)
+
+    const fb2 = routes.toolkitRoute({ action: 'trigger_low_energy_fallback', blockId: 'b3' })
+    assert.equal(fb2.ok, true)
+    const capCheck = applyLowEnergyFallbackGate(
+      { fallbackLedger: { day: '2024-12-03', count: 2, lastBlockWasFallback: false } },
+      { now },
+    )
+    assert.equal(capCheck.ok, false)
+    assert.ok(capCheck.reason.includes('daily_cap_reached'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
