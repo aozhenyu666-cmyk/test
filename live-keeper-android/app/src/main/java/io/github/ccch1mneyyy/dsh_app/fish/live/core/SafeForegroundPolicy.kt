@@ -51,6 +51,12 @@ object SafeForegroundPolicy {
         "com.realme.launcher",
         "com.oneplus.launcher",
         "moe.shizuku.privileged.api",
+        "com.android.documentsui",
+        "com.google.android.documentsui",
+        "com.google.android.providers.media.module",
+        "com.android.providers.media.module",
+        "com.android.intentresolver",
+        "com.google.android.gms",
     )
 
     private val IME_RE = Regex("(inputmethod|\\.input($|_|\\.)|keyboard|gboard|sogou|baidu\\.input|iflytek|wetype)")

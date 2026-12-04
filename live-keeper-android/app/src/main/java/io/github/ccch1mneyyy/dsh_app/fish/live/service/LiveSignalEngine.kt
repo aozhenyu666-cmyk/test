@@ -73,7 +73,10 @@ object LiveSignalEngine {
     @Volatile private var lastTrafficTotalBytes: Long = -1L
     @Volatile private var lastTrafficDayKey: String = ""
     @Volatile private var lastTrafficPositiveElapsedMs: Long = 0L
+    @Volatile private var cachedUsageFrontPackage: String = ""
+    @Volatile private var cachedUsageFrontElapsedMs: Long = 0L
 
+    private const val EVENT_ACTIVITY_RESUMED = 1
     private const val GEMINI_CONTEXT_TTL_MS = 45 * 60_000L
     private const val SHIZUKU_INTERVAL_SCREEN_ON_MS = 8_000L
     private const val SHIZUKU_INTERVAL_SCREEN_OFF_MS = 20_000L
@@ -288,15 +291,25 @@ object LiveSignalEngine {
             }
             val events = usm.queryEvents(startWall, nowWall) ?: return
             val list = ArrayList<Pair<String, Int>>()
+            var lastResumedPkg: String? = null
             val e = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(e)
                 if (e.eventType == FgsStateReducer.EVENT_FGS_START || e.eventType == FgsStateReducer.EVENT_FGS_STOP) {
                     val pkg = e.packageName ?: continue
                     list.add(pkg to e.eventType)
+                } else if (e.eventType == EVENT_ACTIVITY_RESUMED) {
+                    val pkg = e.packageName?.trim().orEmpty()
+                    if (pkg.isNotEmpty() && !io.github.ccch1mneyyy.dsh_app.fish.live.core.SafeForegroundPolicy.isInputMethodPackage(pkg)) {
+                        lastResumedPkg = pkg
+                    }
                 }
             }
             lastFgsQueryWallMs = nowWall
+            if (!lastResumedPkg.isNullOrEmpty()) {
+                cachedUsageFrontPackage = lastResumedPkg
+                cachedUsageFrontElapsedMs = SystemClock.elapsedRealtime()
+            }
             if (list.isNotEmpty()) {
                 val next = FgsStateReducer.reduce(list, cachedGeminiFgsActive)
                 if (next) {
@@ -383,9 +396,13 @@ object LiveSignalEngine {
         refreshAsyncProbesIfDue(appCtx, screenOn, usageGranted)
 
         val nowElapsed = SystemClock.elapsedRealtime()
-        val frontPkg = LiveA11yService.latestFrontPackage.orEmpty()
+        val a11yFront = LiveA11yService.resolveCurrentFrontPackage().orEmpty()
+        val usageFront = if (cachedUsageFrontElapsedMs > 0L && nowElapsed - cachedUsageFrontElapsedMs <= 15_000L) cachedUsageFrontPackage else ""
+        val frontPkg = if (a11yFront.isNotEmpty()) a11yFront else usageFront
         val screenText = LiveA11yService.latestGeminiScreenText
-        val inGemini = GeminiNodeMatcher.isGeminiPackage(frontPkg)
+        val geminiAppWinFresh = LiveA11yService.lastGeminiAppWindowElapsedMs > 0L &&
+            (nowElapsed - LiveA11yService.lastGeminiAppWindowElapsedMs) <= 2_500L
+        val inGemini = GeminiNodeMatcher.isGeminiPackage(frontPkg) || geminiAppWinFresh
         val uiLive = GeminiNodeMatcher.isActiveLiveUiText(frontPkg, screenText)
         val shareText = inGemini && !screenText.isNullOrBlank() &&
             SCREEN_SHARE_TEXT_MARKERS.any { screenText.lowercase().contains(it) }

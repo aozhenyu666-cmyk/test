@@ -28,7 +28,11 @@ class DropLockActivity : Activity() {
             setTurnScreenOn(true)
         }
         FishLiveStore.init(this)
-        if (FishLiveStore.isInConnectingWindow() || FishLiveStore.currentState == KeeperState.LIVE_ONLINE || FishLiveStore.ownUiResumed) {
+        if (FishLiveStore.isInConnectingWindow() ||
+            FishLiveStore.isInTextLaunchGrace() ||
+            FishLiveStore.currentState == KeeperState.LIVE_ONLINE ||
+            FishLiveStore.ownUiResumed
+        ) {
             finishAndRemoveTask()
             return
         }
@@ -89,25 +93,13 @@ class DropLockActivity : Activity() {
         card.addView(
             LiveTheme.makeSecondaryButton(this, dark, "💬 回 Gemini 用普通文字 ${SessionLedger.formatDuration(cfg.geminiTextBufferSec)}").apply {
                 setOnClickListener {
-                    val now = System.currentTimeMillis()
-                    FishLiveStore.geminiTextFreeUntilWallMs = now + cfg.geminiTextBufferSec * 1000L
-                    FishLiveStore.geminiTextEnteredWallMs = now
-                    FishLiveStore.nonSafeEscapeEnteredWallMs = 0L
-                    var launched = false
-                    for (pkg in listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox")) {
-                        val launch = runCatching { packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() ?: continue
-                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        if (runCatching { startActivity(launch); true }.getOrDefault(false)) {
-                            launched = true
-                            break
-                        }
-                    }
+                    GeminiLauncher.openGeminiTextOnly(this@DropLockActivity, cfg.geminiTextBufferSec)
                     Toast.makeText(
                         this@DropLockActivity,
-                        if (launched) "已放行普通 Gemini ${SessionLedger.formatDuration(cfg.geminiTextBufferSec)}，期满自动拉回 Live" else "未检测到 Gemini App，请手动切回",
+                        "已放行普通 Gemini ${SessionLedger.formatDuration(cfg.geminiTextBufferSec)}，期满自动拉回 Live",
                         Toast.LENGTH_SHORT,
                     ).show()
-                    finishAndRemoveTask()
+                    window.decorView.postDelayed({ if (!isFinishing) finishAndRemoveTask() }, 250L)
                 }
             },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },

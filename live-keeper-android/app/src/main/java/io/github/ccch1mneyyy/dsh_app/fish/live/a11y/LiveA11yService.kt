@@ -36,19 +36,30 @@ class LiveA11yService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val evtType = event?.eventType ?: 0
         val pkg = event?.packageName?.toString()?.trim()
         if (!pkg.isNullOrEmpty() && !SafeForegroundPolicy.isInputMethodPackage(pkg)) {
-            val isWindowSwitch = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            val isWindowSwitch = evtType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            val isWindowsChanged = evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
             val isTransientSys = pkg == "com.android.systemui" && !isWindowSwitch
-            if (!isTransientSys && (isWindowSwitch || latestFrontPackage.isNullOrBlank())) {
-                val prev = latestFrontPackage
-                latestFrontPackage = pkg
-                if (prev != pkg) {
-                    if (!GeminiNodeMatcher.isGeminiPackage(pkg)) {
-                        latestGeminiScreenText = null
-                    }
-                    LiveSignalEngine.notifySignalChanged(applicationContext)
+            if (!isTransientSys && (isWindowSwitch || isWindowsChanged || latestFrontPackage.isNullOrBlank())) {
+                updateFrontPackageIfChanged(pkg)
+            }
+        } else if (evtType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            val activeRootPkg = runCatching {
+                val r = rootInActiveWindow ?: return@runCatching null
+                try {
+                    r.packageName?.toString()?.trim()
+                } finally {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT < 33) runCatching { r.recycle() }
                 }
+            }.getOrNull()
+            if (!activeRootPkg.isNullOrEmpty() &&
+                !SafeForegroundPolicy.isInputMethodPackage(activeRootPkg) &&
+                activeRootPkg != "com.android.systemui"
+            ) {
+                updateFrontPackageIfChanged(activeRootPkg)
             }
         }
         if (GeminiNodeMatcher.isGeminiPackage(latestFrontPackage) || GeminiNodeMatcher.isGeminiPackage(pkg)) {
@@ -133,6 +144,22 @@ class LiveA11yService : AccessibilityService() {
         )
     }
 
+    private fun updateFrontPackageIfChanged(pkg: String) {
+        val prev = latestFrontPackage
+        latestFrontPackage = pkg
+        if (GeminiNodeMatcher.isGeminiPackage(pkg)) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            lastGeminiAppWindowElapsedMs = nowElapsed
+            lastGeminiSeenElapsedMs = nowElapsed
+        }
+        if (prev != pkg) {
+            if (!GeminiNodeMatcher.isGeminiPackage(pkg)) {
+                latestGeminiScreenText = null
+            }
+            LiveSignalEngine.notifySignalChanged(applicationContext)
+        }
+    }
+
     fun refreshWindowSignals(force: Boolean = false) {
         val nowElapsed = SystemClock.elapsedRealtime()
         if (!force && nowElapsed - lastWindowScanElapsedMs < 1_500L) return
@@ -142,6 +169,7 @@ class LiveA11yService : AccessibilityService() {
         var shareChipFound = false
         var camChipFound = false
         var geminiOverlayFound = false
+        var activeAppPkg: String? = null
         val summaryList = ArrayList<String>(6)
         val sysUiSampleTokens = ArrayList<String>(12)
 
@@ -151,6 +179,14 @@ class LiveA11yService : AccessibilityService() {
                 try {
                     val rootPkg = root.packageName?.toString()?.trim().orEmpty()
                     val type = w.type
+                    if (type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        (w.isActive || w.isFocused) &&
+                        rootPkg.isNotEmpty() &&
+                        !SafeForegroundPolicy.isInputMethodPackage(rootPkg) &&
+                        rootPkg != "com.android.systemui"
+                    ) {
+                        activeAppPkg = rootPkg
+                    }
                     val isOverlayOrSys = type == AccessibilityWindowInfo.TYPE_SYSTEM ||
                         type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
                     val isGeminiWin = GeminiNodeMatcher.isGeminiPackage(rootPkg)
@@ -217,6 +253,10 @@ class LiveA11yService : AccessibilityService() {
             }
         }
 
+        val resolvedActive = activeAppPkg
+        if (!resolvedActive.isNullOrEmpty()) {
+            updateFrontPackageIfChanged(resolvedActive)
+        }
         val prevShare = latestSystemShareChipActive
         val prevCam = latestSystemCameraChipActive
         val prevOverlay = latestGeminiOverlayActive
@@ -286,6 +326,8 @@ class LiveA11yService : AccessibilityService() {
             private set
         @Volatile var lastGeminiSeenElapsedMs: Long = 0L
             private set
+        @Volatile var lastGeminiAppWindowElapsedMs: Long = 0L
+            private set
         @Volatile var latestWindowDebugSummary: String = ""
             private set
         @Volatile var latestSystemUiSample: String = ""
@@ -294,6 +336,31 @@ class LiveA11yService : AccessibilityService() {
         @Volatile private var lastKeeperReviveWallMs: Long = 0L
 
         fun isBound(): Boolean = instance != null
+
+        fun resolveCurrentFrontPackage(): String? {
+            val svc = instance ?: return latestFrontPackage
+            val activePkg = runCatching {
+                val root = svc.rootInActiveWindow ?: return@runCatching null
+                try {
+                    root.packageName?.toString()?.trim()
+                } finally {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT < 33) runCatching { root.recycle() }
+                }
+            }.getOrNull()
+            if (!activePkg.isNullOrEmpty() &&
+                !SafeForegroundPolicy.isInputMethodPackage(activePkg) &&
+                activePkg != "com.android.systemui"
+            ) {
+                if (GeminiNodeMatcher.isGeminiPackage(activePkg)) {
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    lastGeminiAppWindowElapsedMs = nowElapsed
+                    lastGeminiSeenElapsedMs = nowElapsed
+                }
+                latestFrontPackage = activePkg
+            }
+            return latestFrontPackage
+        }
 
         fun isConnected(context: Context? = null): Boolean {
             if (instance != null) return true

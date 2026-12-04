@@ -579,4 +579,79 @@ class LiveSignalFusionTest {
         assertTrue(repeatLock.allowDropLock)
         assertEquals("repeat_escape_lock", repeatLock.reason)
     }
+
+    @Test
+    fun geminiTextLaunchGracePreventsImmediateDropLockDuringAppSwitch() {
+        val baseNow = 200_000L
+        val launching = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = baseNow,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(),
+                signals = LiveSignalsSnapshot(inGeminiPkg = false, frontPackage = "tv.danmaku.bili"),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 150_000L,
+                lastAutoPullMs = baseNow - 10_000L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+                geminiTextLaunchGraceUntilMs = baseNow + 12_000L,
+            ),
+        )
+        assertEquals(KeeperState.TEXT_QUOTA, launching.state)
+        assertEquals(KeeperAction.NONE, launching.action)
+        assertFalse(launching.allowDropLock)
+        assertEquals("gemini_text_launching", launching.reason)
+
+        val insidePass = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = baseNow + 20_000L,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(),
+                signals = LiveSignalsSnapshot(inGeminiPkg = true, screenOn = true),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 150_000L,
+                lastAutoPullMs = 0L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+                geminiTextEnteredAtMs = baseNow,
+                geminiTextFreeUntilMs = baseNow + 180_000L,
+                geminiTextLaunchGraceUntilMs = baseNow + 12_000L,
+            ),
+        )
+        assertEquals(KeeperState.TEXT_QUOTA, insidePass.state)
+        assertEquals(KeeperAction.NONE, insidePass.action)
+        assertEquals("gemini_text_free_pass", insidePass.reason)
+
+        val expired = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = baseNow + 190_000L,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(),
+                signals = LiveSignalsSnapshot(inGeminiPkg = true, screenOn = true),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 150_000L,
+                lastAutoPullMs = 0L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+                geminiTextEnteredAtMs = baseNow,
+                geminiTextFreeUntilMs = baseNow + 180_000L,
+                geminiTextLaunchGraceUntilMs = baseNow + 12_000L,
+            ),
+        )
+        assertEquals(KeeperState.DROPPED, expired.state)
+        assertEquals(KeeperAction.RECONNECT_LIVE_DIRECT, expired.action)
+        assertEquals("gemini_text_buffer_expired", expired.reason)
+    }
 }

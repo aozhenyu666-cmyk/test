@@ -256,10 +256,12 @@ class MainActivity : Activity() {
             val nowWall = System.currentTimeMillis()
             val remSec = when {
                 FishLiveStore.geminiTextFreeUntilWallMs > nowWall -> ((FishLiveStore.geminiTextFreeUntilWallMs - nowWall) / 1000L).toInt()
+                FishLiveStore.geminiTextLaunchGraceUntilWallMs > nowWall -> cfg.geminiTextBufferSec
                 FishLiveStore.geminiTextEnteredWallMs > 0L -> (cfg.geminiTextBufferSec - ((nowWall - FishLiveStore.geminiTextEnteredWallMs) / 1000L).toInt()).coerceAtLeast(0)
                 else -> cfg.geminiTextBufferSec
             }
-            "● 普通Gemini文字窗 (${SessionLedger.formatDuration(remSec)})"
+            val tag = if (FishLiveStore.geminiTextLaunchGraceUntilWallMs > nowWall) "切入普通Gemini中" else "普通Gemini文字窗"
+            "● $tag (${SessionLedger.formatDuration(remSec)})"
         } else {
             "● ${state.label}"
         }
@@ -392,8 +394,8 @@ class MainActivity : Activity() {
         btnRow2.addView(
             LiveTheme.makeSecondaryButton(this, dark, "💬 普通Gemini +5m").apply {
                 setOnClickListener {
-                    FishLiveStore.geminiTextFreeUntilWallMs = System.currentTimeMillis() + 5 * 60_000L
-                    Toast.makeText(this@MainActivity, "已给普通 Gemini 文字续 5 分钟，期满自动拉回 Live", Toast.LENGTH_SHORT).show()
+                    GeminiLauncher.openGeminiTextOnly(this@MainActivity, 5 * 60)
+                    Toast.makeText(this@MainActivity, "已开启普通 Gemini 5 分钟并切换前往", Toast.LENGTH_SHORT).show()
                     renderTabContent()
                 }
             },

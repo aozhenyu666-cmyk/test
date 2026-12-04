@@ -96,6 +96,71 @@ object GeminiLauncher {
         }
     }
 
+    fun openGeminiTextOnly(
+        context: Context,
+        durationSec: Int,
+        onDone: ((ok: Boolean) -> Unit)? = null,
+    ) {
+        val runNow = Runnable {
+            val app = context.applicationContext ?: context
+            FishLiveStore.init(app)
+            GeminiLiveAutomator.cancel()
+            FishLiveStore.clearConnectingWindow()
+            val safeDur = durationSec.coerceIn(30, 1800)
+            val now = System.currentTimeMillis()
+            FishLiveStore.geminiTextFreeUntilWallMs = now + safeDur * 1000L
+            FishLiveStore.geminiTextEnteredWallMs = now
+            FishLiveStore.geminiTextLaunchGraceUntilWallMs = now + 15_000L
+            FishLiveStore.lastAutoPullWallMs = 0L
+            FishLiveStore.nonSafeEscapeEnteredWallMs = 0L
+
+            if (ProxyGate.isVpnUp(app)) {
+                val opened = startGeminiOnlyFromContext(context, app)
+                if (!opened) {
+                    runCatching { Toast.makeText(app, "未检测到 Gemini App，请手动切回", Toast.LENGTH_SHORT).show() }
+                }
+                onDone?.invoke(opened)
+            } else {
+                ProxyGate.ensureProxyThen(app) {
+                    val readyNow = System.currentTimeMillis()
+                    FishLiveStore.geminiTextFreeUntilWallMs = readyNow + safeDur * 1000L
+                    FishLiveStore.geminiTextEnteredWallMs = readyNow
+                    FishLiveStore.geminiTextLaunchGraceUntilWallMs = readyNow + 15_000L
+                    FishLiveStore.lastAutoPullWallMs = 0L
+                    FishLiveStore.nonSafeEscapeEnteredWallMs = 0L
+                    val opened = startGeminiActivityNoReset(app)
+                    onDone?.invoke(opened)
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) runNow.run() else main.post(runNow)
+    }
+
+    private fun startGeminiOnlyFromContext(context: Context, app: Context): Boolean {
+        val pm = app.packageManager
+        val intents = GeminiNodeMatcher.GEMINI_PACKAGES.mapNotNull { pkg ->
+            runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        if (intents.isEmpty()) return false
+        if (context is android.app.Activity) {
+            for (intent in intents) {
+                if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return true
+            }
+        }
+        val a11y = LiveA11yService.instance
+        if (a11y != null) {
+            for (intent in intents) {
+                if (a11y.launchIntent(intent)) return true
+            }
+        }
+        for (intent in intents) {
+            if (runCatching { app.startActivity(intent); true }.getOrDefault(false)) return true
+        }
+        return postFullScreenFallback(app, intents.first())
+    }
+
     /** 严禁使用 FLAG_ACTIVITY_CLEAR_TOP，防止把正在挂起或运行中的 Gemini Live 栈重置回文字首页。 */
     private fun startGeminiActivityNoReset(app: Context): Boolean {
         val pm = app.packageManager

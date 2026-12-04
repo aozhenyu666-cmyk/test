@@ -208,6 +208,7 @@ class LiveKeeperService : Service() {
                 scheduleModeReason = FishLiveStore.dafeiyuScheduleReason,
                 geminiTextEnteredAtMs = FishLiveStore.geminiTextEnteredWallMs,
                 geminiTextFreeUntilMs = FishLiveStore.geminiTextFreeUntilWallMs,
+                geminiTextLaunchGraceUntilMs = FishLiveStore.geminiTextLaunchGraceUntilWallMs,
                 nonSafeEscapeEnteredAtMs = FishLiveStore.nonSafeEscapeEnteredWallMs,
             ),
         )
@@ -220,6 +221,8 @@ class LiveKeeperService : Service() {
         FishLiveStore.currentReason = out.reason
 
         if (out.state == KeeperState.LIVE_ONLINE) {
+            FishLiveStore.geminiTextLaunchGraceUntilWallMs = 0L
+            FishLiveStore.geminiTextFreeUntilWallMs = 0L
             if (prevState != KeeperState.LIVE_ONLINE || signals.voicePlayback) {
                 FishLiveStore.lastVoiceActivityWallMs = nowWall
             }
@@ -316,7 +319,8 @@ class LiveKeeperService : Service() {
                 if (!FishLiveStore.ownUiResumed &&
                     !signals.inGeminiPkg &&
                     nowWall - lastDropLockShownWallMs >= 2_500L &&
-                    !FishLiveStore.isInConnectingWindow()
+                    !FishLiveStore.isInConnectingWindow() &&
+                    !FishLiveStore.isInTextLaunchGrace(nowWall)
                 ) {
                     lastDropLockShownWallMs = nowWall
                     FishLiveStore.updateLedger(this, persist = false) { it.recordPullOrLock(day) }

@@ -125,6 +125,7 @@ data class LiveTickInput(
     val scheduleModeReason: String = "",
     val geminiTextEnteredAtMs: Long = 0L,
     val geminiTextFreeUntilMs: Long = 0L,
+    val geminiTextLaunchGraceUntilMs: Long = 0L,
     val nonSafeEscapeEnteredAtMs: Long = 0L,
 )
 
@@ -250,6 +251,19 @@ object LiveStateMachine {
                     !cfg.strictMode -> "strict_mode_off"
                     else -> "outside_strict_schedule"
                 },
+            )
+        }
+
+        // 4a. 刚点击「回 Gemini 用普通文字」/「普通Gemini +5m」的切窗保护期（15s）：无条件放行，绝不在切屏过渡帧重弹锁页
+        if (input.geminiTextLaunchGraceUntilMs > input.nowMs) {
+            return LiveTickOutput(
+                state = KeeperState.TEXT_QUOTA,
+                action = KeeperAction.NONE,
+                allowDropLock = false,
+                accrueEffectiveSec = 0,
+                accrueMutedPausedSec = 0,
+                spendTextQuotaSec = 0,
+                reason = "gemini_text_launching",
             )
         }
 
