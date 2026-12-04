@@ -37,13 +37,14 @@ class DropLockActivity : Activity() {
         val dp = { v: Int -> LiveTheme.dp(this, v) }
 
         val day = FishLiveStore.todayKey()
+        val cfg = FishLiveStore.config(this)
         val summary = FishLiveStore.ledger(this).summaryFor(day)
-        val remText = summary.remainingTextSec
         val reason = intent?.getStringExtra("reason").orEmpty()
         val reasonDesc = when (reason) {
             "missing_visual_share_or_camera" -> "当前检查模式要求开启共享屏幕或摄像头，仅语音未达标。"
-            "dropped_to_gemini_text" -> "你当前停留在 Gemini 普通文字页，不算 Live 在线。"
-            else -> "常驻严控时段内 Gemini Live 已断线。"
+            "dropped_to_gemini_text", "gemini_text_buffer_expired" -> "Gemini 普通文字缓冲期已满，请切回 Live 语音。"
+            "repeat_escape_lock" -> "冷却期内二次切出白名单，已触发直接全屏锁。"
+            else -> "常驻严控时段内已脱离 Gemini Live。"
         }
 
         val root = LinearLayout(this).apply {
@@ -61,7 +62,7 @@ class DropLockActivity : Activity() {
             setTextColor(LiveTheme.errColor())
             setPadding(0, 0, 0, dp(8))
         })
-        card.addView(LiveTheme.makeBodyText(this, dark, "$reasonDesc\n今日已保持：${SessionLedger.formatDuration(summary.totalEffectiveSec)} ｜ 3:1 文字余额：${SessionLedger.formatDuration(remText)}").apply {
+        card.addView(LiveTheme.makeBodyText(this, dark, "$reasonDesc\n今日真 Live：${SessionLedger.formatDuration(summary.totalEffectiveSec)} ｜ 今日违规被拽：${summary.pullCount} 次").apply {
             setPadding(0, 0, 0, dp(14))
         })
 
@@ -85,18 +86,32 @@ class DropLockActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
         )
 
-        if (remText >= 30) {
-            card.addView(
-                LiveTheme.makeSecondaryButton(this, dark, "💬 使用文字余额进入普通对话（余 ${SessionLedger.formatDuration(remText)}）").apply {
-                    setOnClickListener {
-                        FishLiveStore.textWindowUntilWallMs = System.currentTimeMillis() + minOf(15 * 60_000L, remText * 1000L)
-                        Toast.makeText(this@DropLockActivity, "已开启限时文字窗", Toast.LENGTH_SHORT).show()
-                        finishAndRemoveTask()
+        card.addView(
+            LiveTheme.makeSecondaryButton(this, dark, "💬 回 Gemini 用普通文字 ${SessionLedger.formatDuration(cfg.geminiTextBufferSec)}").apply {
+                setOnClickListener {
+                    val now = System.currentTimeMillis()
+                    FishLiveStore.geminiTextFreeUntilWallMs = now + cfg.geminiTextBufferSec * 1000L
+                    FishLiveStore.geminiTextEnteredWallMs = now
+                    FishLiveStore.nonSafeEscapeEnteredWallMs = 0L
+                    var launched = false
+                    for (pkg in listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox")) {
+                        val launch = runCatching { packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() ?: continue
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (runCatching { startActivity(launch); true }.getOrDefault(false)) {
+                            launched = true
+                            break
+                        }
                     }
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
-            )
-        }
+                    Toast.makeText(
+                        this@DropLockActivity,
+                        if (launched) "已放行普通 Gemini ${SessionLedger.formatDuration(cfg.geminiTextBufferSec)}，期满自动拉回 Live" else "未检测到 Gemini App，请手动切回",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    finishAndRemoveTask()
+                }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) },
+        )
 
         card.addView(
             LiveTheme.makeSecondaryButton(this, dark, "🆘 急事休战 10 分钟（每日限 2 次）").apply {

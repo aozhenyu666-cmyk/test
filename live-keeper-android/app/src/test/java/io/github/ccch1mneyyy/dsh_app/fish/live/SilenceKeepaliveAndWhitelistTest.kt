@@ -136,6 +136,7 @@ class SilenceKeepaliveAndWhitelistTest {
                 lastHeadsetRecallMs = 0L,
                 automatorRunning = false,
                 isSafeForeground = false,
+                geminiTextEnteredAtMs = 10_000L, // >180s text buffer expired
             ),
         )
         assertEquals(KeeperState.DROPPED, backToGeminiText.state)

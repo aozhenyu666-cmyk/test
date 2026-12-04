@@ -432,4 +432,151 @@ class LiveSignalFusionTest {
         assertTrue(res.sourceSummary.contains("vdisp"))
         assertTrue(res.sourceSummary.contains("audio"))
     }
+
+    @Test
+    fun systemAttentionCameraPulseIgnoredWhenShizukuConfirmsNoCamera() {
+        val snap = LiveSignalsSnapshot(
+            cameraInUse = true,
+            kernelAvailable = true,
+            kernelCameraRunning = false,
+            recentGeminiContext = true,
+            inGeminiPkg = false,
+        )
+        assertFalse(snap.cameraLiveActive)
+        assertFalse(snap.voiceLiveActive)
+    }
+
+    @Test
+    fun attentionCameraPulseWithoutShizukuAndWithoutMicIgnoredInGeminiText() {
+        val fakeOut = LiveSignalsSnapshot(
+            cameraInUse = true,
+            kernelAvailable = false,
+            micRecording = false,
+            geminiNotifActive = false,
+            uiLiveActive = false,
+            inGeminiPkg = true,
+            recentGeminiContext = true,
+        )
+        assertFalse(fakeOut.cameraLiveActive)
+        assertFalse(fakeOut.voiceLiveActive)
+
+        val realOut = fakeOut.copy(micRecording = true)
+        assertTrue(realOut.cameraLiveActive)
+        assertTrue(realOut.voiceLiveActive)
+    }
+
+    @Test
+    fun geminiTextPageGetsThreeMinFreeBufferThenReconnectsDirectly() {
+        val withinBuffer = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = 200_000L,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(),
+                signals = LiveSignalsSnapshot(inGeminiPkg = true, screenOn = true),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 0L,
+                lastAutoPullMs = 0L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+                geminiTextEnteredAtMs = 50_000L,
+            ),
+        )
+        assertEquals(KeeperState.TEXT_QUOTA, withinBuffer.state)
+        assertEquals(KeeperAction.NONE, withinBuffer.action)
+        assertEquals("gemini_text_auto_buffer", withinBuffer.reason)
+
+        val expired = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = 240_000L,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(),
+                signals = LiveSignalsSnapshot(inGeminiPkg = true, screenOn = true),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 0L,
+                lastAutoPullMs = 0L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+                geminiTextEnteredAtMs = 50_000L,
+            ),
+        )
+        assertEquals(KeeperState.DROPPED, expired.state)
+        assertEquals(KeeperAction.RECONNECT_LIVE_DIRECT, expired.action)
+        assertEquals("gemini_text_buffer_expired", expired.reason)
+        assertFalse(expired.allowDropLock)
+    }
+
+    @Test
+    fun schemeOneEscapeGivesEightSecGraceThenPullThenZeroGraceLock() {
+        val graceOut = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = 105_000L,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(),
+                signals = LiveSignalsSnapshot(inGeminiPkg = false, frontPackage = "tv.danmaku.bili"),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 99_000L,
+                lastAutoPullMs = 0L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+                nonSafeEscapeEnteredAtMs = 100_000L,
+            ),
+        )
+        assertEquals(KeeperState.DROPPED, graceOut.state)
+        assertEquals(KeeperAction.NONE, graceOut.action)
+        assertEquals("drop_grace_window", graceOut.reason)
+
+        val firstPull = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = 109_000L,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(),
+                signals = LiveSignalsSnapshot(inGeminiPkg = false, frontPackage = "tv.danmaku.bili"),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 99_000L,
+                lastAutoPullMs = 0L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+                nonSafeEscapeEnteredAtMs = 100_000L,
+            ),
+        )
+        assertEquals(KeeperAction.PULL_LIVE, firstPull.action)
+
+        val repeatLock = LiveStateMachine.evaluate(
+            LiveTickInput(
+                nowMs = 120_000L,
+                dtSec = 2,
+                minuteOfDay = 10 * 60,
+                config = LiveConfig(),
+                signals = LiveSignalsSnapshot(inGeminiPkg = false, frontPackage = "tv.danmaku.bili"),
+                connectingUntilMs = 0L,
+                textWindowUntilMs = 0L,
+                textQuotaRemainingSec = 0,
+                lastLiveOnlineMs = 99_000L,
+                lastAutoPullMs = 109_000L,
+                lastHeadsetRecallMs = 0L,
+                automatorRunning = false,
+                isSafeForeground = false,
+                nonSafeEscapeEnteredAtMs = 119_500L,
+            ),
+        )
+        assertEquals(KeeperAction.SHOW_DROP_LOCK, repeatLock.action)
+        assertTrue(repeatLock.allowDropLock)
+        assertEquals("repeat_escape_lock", repeatLock.reason)
+    }
 }

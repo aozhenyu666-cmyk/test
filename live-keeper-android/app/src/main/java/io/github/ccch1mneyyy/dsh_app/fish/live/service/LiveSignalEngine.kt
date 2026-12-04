@@ -454,6 +454,7 @@ object LiveSignalEngine {
         }.getOrDefault(false)
 
         val cameraBusy = busyCameras.isNotEmpty()
+        val effectiveCameraBusy = if (kernelFresh) kernelCam else cameraBusy
         val otherComm = SystemWindowSignalMatcher.isOtherCommForeground(frontPkg)
         val perceptionHealthy = kernelFresh || notifConnected || usageGranted || a11yBound
         val probeTier = when {
@@ -464,7 +465,7 @@ object LiveSignalEngine {
         }
 
         val hasRealHardwareActivity = kernelMic || kernelCam || kernelScreen ||
-            micRecording || voicePlayback || audioInComm || cameraBusy ||
+            micRecording || voicePlayback || audioInComm || effectiveCameraBusy ||
             virtualDisplay || shareText || a11yShareChip || a11yCamChip || cachedGeminiNetActive
 
         if (hasRealHardwareActivity) {
@@ -485,7 +486,7 @@ object LiveSignalEngine {
             micRecording = micRecording || kernelMic,
             voicePlayback = voicePlayback,
             audioInComm = audioInComm,
-            cameraInUse = cameraBusy || kernelCam,
+            cameraInUse = effectiveCameraBusy,
             virtualDisplayActive = virtualDisplay,
             geminiNotifActive = notif.geminiLiveNotif,
             screenCastNotifActive = notif.screenCastNotif,

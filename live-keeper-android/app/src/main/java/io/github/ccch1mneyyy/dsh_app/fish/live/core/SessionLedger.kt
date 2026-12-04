@@ -63,6 +63,7 @@ data class DailyLiveSummary(
     val earlyBailoutCount: Int = 0,
     val earnedTextSec: Int = 0,
     val spentTextSec: Int = 0,
+    val pullCount: Int = 0,
 ) {
     val remainingTextSec: Int
         get() = (earnedTextSec - spentTextSec).coerceAtLeast(0)
@@ -77,6 +78,7 @@ data class DailyLiveSummary(
         "earlyBailoutCount" to earlyBailoutCount,
         "earnedTextSec" to earnedTextSec,
         "spentTextSec" to spentTextSec,
+        "pullCount" to pullCount,
     )
 
     companion object {
@@ -93,6 +95,7 @@ data class DailyLiveSummary(
                 earlyBailoutCount = (m["earlyBailoutCount"] as? Number)?.toInt() ?: 0,
                 earnedTextSec = (m["earnedTextSec"] as? Number)?.toInt() ?: 0,
                 spentTextSec = (m["spentTextSec"] as? Number)?.toInt() ?: 0,
+                pullCount = (m["pullCount"] as? Number)?.toInt() ?: 0,
             )
         }
     }
@@ -219,16 +222,39 @@ data class SessionLedger(
         return copy(dailySummaries = nextSummaries)
     }
 
+    fun recordPullOrLock(day: String): SessionLedger {
+        val prev = summaryFor(day)
+        val nextDay = prev.copy(pullCount = prev.pullCount + 1)
+        val nextSummaries = dailySummaries.toMutableMap().apply { put(day, nextDay) }
+        return copy(dailySummaries = nextSummaries)
+    }
+
     fun endSessionIfNeeded(
         nowWall: Long,
         dropReason: String = "ended",
         earlyBailoutThresholdSec: Int = 45,
         maxHistoryCount: Int = 300,
+        minValidSessionSec: Int = 0,
     ): Pair<SessionLedger, LiveSessionRecord?> {
         val cur = activeSession
         if (!cur.active) return this to null
         val day = cur.day
         val prevDay = summaryFor(day)
+        if (minValidSessionSec > 0 && cur.effectiveSec < minValidSessionSec) {
+            val rolledBackEffective = (prevDay.totalEffectiveSec - cur.effectiveSec).coerceAtLeast(0)
+            val rolledBackMuted = (prevDay.totalMutedPausedSec - cur.mutedPausedSec).coerceAtLeast(0)
+            val dayMaxHistory = sessions.asSequence().filter { it.day == day }.maxOfOrNull { it.effectiveSec } ?: 0
+            val nextDay = prevDay.copy(
+                totalEffectiveSec = rolledBackEffective,
+                totalMutedPausedSec = rolledBackMuted,
+                longestStreakSec = dayMaxHistory,
+            )
+            val nextSummaries = dailySummaries.toMutableMap().apply { put(day, nextDay) }
+            return copy(
+                activeSession = ActiveSessionState(),
+                dailySummaries = nextSummaries,
+            ) to null
+        }
         val isEarly = cur.effectiveSec in 1 until earlyBailoutThresholdSec
         val endedRecord = if (cur.effectiveSec > 0 || cur.mutedPausedSec > 0) {
             LiveSessionRecord(

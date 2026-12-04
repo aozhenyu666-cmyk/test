@@ -3,6 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.fish.live
 import io.github.ccch1mneyyy.dsh_app.fish.live.core.SessionLedger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,5 +70,22 @@ class SessionLedgerTest {
         assertTrue(md.contains("3m 0s"))
         assertTrue(md.contains("练判断推理"))
         assertTrue(md.contains("已搞定2道削弱题"))
+    }
+
+    @Test
+    fun sub15SecondFlickerSessionIsRolledBackAndPullCountPersists() {
+        var ledger = SessionLedger()
+        ledger = ledger.onTickOnline("2026-12-04", 1_000L, 4, 0, "camera", 3)
+        val (rolledBack, rec1) = ledger.endSessionIfNeeded(5_000L, dropReason = "false_camera", minValidSessionSec = 15)
+        assertNull(rec1)
+        val sum1 = rolledBack.summaryFor("2026-12-04")
+        assertEquals(0, sum1.totalEffectiveSec)
+        assertEquals(0, sum1.longestStreakSec)
+        assertEquals(0, sum1.sessionCount)
+        assertEquals(0, sum1.dropCount)
+
+        val withPull = rolledBack.recordPullOrLock("2026-12-04").recordPullOrLock("2026-12-04")
+        val decoded = SessionLedger.fromJson(withPull.toJson())
+        assertEquals(2, decoded.summaryFor("2026-12-04").pullCount)
     }
 }

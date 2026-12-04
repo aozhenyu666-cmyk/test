@@ -133,7 +133,7 @@ class LiveStateMachineTest {
                 nowMs = 100_000L,
                 lastLiveOnlineMs = 50_000L,
                 lastAutoPullMs = 90_000L,
-                signals = LiveSignalsSnapshot(inGeminiPkg = true),
+                signals = LiveSignalsSnapshot(inGeminiPkg = false),
             ),
         )
         assertEquals(KeeperState.DROPPED, out.state)

@@ -167,6 +167,26 @@ class LiveKeeperService : Service() {
             calibratorShowing = CoordinateCalibratorOverlay.isShowing(),
             extraWhitelist = cfg.safeWhitelistPackages,
         )
+        val liveSatisfied = signals.satisfiedFor(cfg.checkMode)
+        if (signals.inGeminiPkg && !liveSatisfied && !signals.voiceLiveActive && signals.screenOn) {
+            if (FishLiveStore.geminiTextEnteredWallMs <= 0L) {
+                FishLiveStore.geminiTextEnteredWallMs = nowWall
+            }
+        } else {
+            FishLiveStore.geminiTextEnteredWallMs = 0L
+        }
+        val escapingNonSafe = signals.screenOn &&
+            !liveSatisfied &&
+            !signals.inGeminiPkg &&
+            !safeFront &&
+            !FishLiveStore.isInConnectingWindow()
+        if (escapingNonSafe) {
+            if (FishLiveStore.nonSafeEscapeEnteredWallMs <= 0L) {
+                FishLiveStore.nonSafeEscapeEnteredWallMs = nowWall
+            }
+        } else {
+            FishLiveStore.nonSafeEscapeEnteredWallMs = 0L
+        }
 
         val out = LiveStateMachine.evaluate(
             LiveTickInput(
@@ -186,6 +206,9 @@ class LiveKeeperService : Service() {
                 scheduleMode = FishLiveStore.dafeiyuScheduleMode,
                 scheduleModeUntilMs = FishLiveStore.dafeiyuScheduleUntilMs,
                 scheduleModeReason = FishLiveStore.dafeiyuScheduleReason,
+                geminiTextEnteredAtMs = FishLiveStore.geminiTextEnteredWallMs,
+                geminiTextFreeUntilMs = FishLiveStore.geminiTextFreeUntilWallMs,
+                nonSafeEscapeEnteredAtMs = FishLiveStore.nonSafeEscapeEnteredWallMs,
             ),
         )
 
@@ -253,7 +276,7 @@ class LiveKeeperService : Service() {
             if (ledgerBefore.activeSession.active && out.state != KeeperState.CONNECTING && !transientGrace) {
                 var ended: io.github.ccch1mneyyy.dsh_app.fish.live.core.LiveSessionRecord? = null
                 FishLiveStore.updateLedger(this, persist = true) {
-                    val pair = it.endSessionIfNeeded(nowWall, dropReason = out.reason)
+                    val pair = it.endSessionIfNeeded(nowWall, dropReason = out.reason, minValidSessionSec = 15)
                     ended = pair.second
                     pair.first
                 }
@@ -272,9 +295,13 @@ class LiveKeeperService : Service() {
 
         when (out.action) {
             KeeperAction.PULL_LIVE -> {
+                FishLiveStore.updateLedger(this, persist = false) { it.recordPullOrLock(day) }
+                pulseHaptic(120L)
                 GeminiLauncher.launch(this)
             }
             KeeperAction.RECONNECT_LIVE_DIRECT -> {
+                FishLiveStore.updateLedger(this, persist = false) { it.recordPullOrLock(day) }
+                pulseHaptic(120L)
                 GeminiLauncher.launch(this, directLive = true, skipClipboardAndBrief = true)
             }
             KeeperAction.HEADSET_ACOUSTIC_RECALL -> {
@@ -288,10 +315,12 @@ class LiveKeeperService : Service() {
             KeeperAction.SHOW_DROP_LOCK -> {
                 if (!FishLiveStore.ownUiResumed &&
                     !signals.inGeminiPkg &&
-                    nowWall - lastDropLockShownWallMs >= 30_000L &&
+                    nowWall - lastDropLockShownWallMs >= 2_500L &&
                     !FishLiveStore.isInConnectingWindow()
                 ) {
                     lastDropLockShownWallMs = nowWall
+                    FishLiveStore.updateLedger(this, persist = false) { it.recordPullOrLock(day) }
+                    pulseHaptic(160L)
                     val i = Intent(this, DropLockActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                         putExtra("reason", out.reason)
@@ -359,6 +388,20 @@ class LiveKeeperService : Service() {
     }
 
     @Suppress("DEPRECATION")
+    private fun pulseHaptic(durationMs: Long) {
+        runCatching {
+            val vib = if (Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vib != null && vib.hasVibrator()) {
+                vib.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
     private fun handleScreenOffSilenceDrop(reason: String) {
         runCatching {
             val vib = if (Build.VERSION.SDK_INT >= 31) {
@@ -419,7 +462,6 @@ class LiveKeeperService : Service() {
         val summary = ledger.summaryFor(day)
         val curStreak = if (ledger.activeSession.active) SessionLedger.formatDuration(ledger.activeSession.effectiveSec) else "0s"
         val todayTotal = SessionLedger.formatDuration(summary.totalEffectiveSec)
-        val remText = SessionLedger.formatDuration(summary.remainingTextSec)
         val stLabel = FishLiveStore.currentState.label
 
         val openMain = PendingIntent.getActivity(
@@ -445,7 +487,7 @@ class LiveKeeperService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_live)
             .setContentTitle("$stLabel · 本次 $curStreak")
-            .setContentText("今日保持 $todayTotal ｜ 3:1文字余额 $remText")
+            .setContentText("今日真Live $todayTotal ｜ 被拽 ${summary.pullCount}次")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openMain)

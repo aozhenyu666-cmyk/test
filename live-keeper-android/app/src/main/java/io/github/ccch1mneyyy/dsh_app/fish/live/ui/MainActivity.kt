@@ -252,9 +252,20 @@ class MainActivity : Activity() {
             KeeperState.DROPPED -> LiveTheme.errColor()
             KeeperState.STANDBY -> LiveTheme.textSecondary(dark)
         }
+        val stateHeadline = if (state == KeeperState.TEXT_QUOTA) {
+            val nowWall = System.currentTimeMillis()
+            val remSec = when {
+                FishLiveStore.geminiTextFreeUntilWallMs > nowWall -> ((FishLiveStore.geminiTextFreeUntilWallMs - nowWall) / 1000L).toInt()
+                FishLiveStore.geminiTextEnteredWallMs > 0L -> (cfg.geminiTextBufferSec - ((nowWall - FishLiveStore.geminiTextEnteredWallMs) / 1000L).toInt()).coerceAtLeast(0)
+                else -> cfg.geminiTextBufferSec
+            }
+            "● 普通Gemini文字窗 (${SessionLedger.formatDuration(remSec)})"
+        } else {
+            "● ${state.label}"
+        }
         topRow.addView(
             TextView(this).apply {
-                text = "● ${state.label}"
+                text = stateHeadline
                 textSize = 15f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(stColor)
@@ -351,9 +362,9 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, 0)
         }
         gridRow2.addView(metricBox("今日最长", SessionLedger.formatDuration(summary.longestStreakSec), LiveTheme.textPrimary(dark)), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        gridRow2.addView(metricBox("3:1 文字余额", SessionLedger.formatDuration(summary.remainingTextSec), LiveTheme.infoColor()), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        gridRow2.addView(metricBox("今日违规被拽", "${summary.pullCount} 次", LiveTheme.warnColor()), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         metricCard.addView(gridRow2)
-        metricCard.addView(LiveTheme.makeBodyText(this, dark, "今日会话 ${summary.sessionCount} 次 · 掉线 ${summary.dropCount} 次 · 秒退 ${summary.earlyBailoutCount} 次").apply { setPadding(0, dp(8), 0, 0) })
+        metricCard.addView(LiveTheme.makeBodyText(this, dark, "今日真会话 ${summary.sessionCount} 次 · 掉线 ${summary.dropCount} 次 · 违规被拽 ${summary.pullCount} 次").apply { setPadding(0, dp(8), 0, 0) })
         contentContainer.addView(metricCard)
 
         // 3. 核心双模式一键启动 + 开关控制
@@ -379,16 +390,11 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, 0)
         }
         btnRow2.addView(
-            LiveTheme.makeSecondaryButton(this, dark, "💬 5m文字窗").apply {
+            LiveTheme.makeSecondaryButton(this, dark, "💬 普通Gemini +5m").apply {
                 setOnClickListener {
-                    val rem = FishLiveStore.ledger(this@MainActivity).summaryFor(day).remainingTextSec
-                    if (rem < 30) {
-                        Toast.makeText(this@MainActivity, "文字余额不足（剩余 ${rem}s，先聊 Live 挣余额）", Toast.LENGTH_SHORT).show()
-                    } else {
-                        FishLiveStore.textWindowUntilWallMs = System.currentTimeMillis() + minOf(5 * 60_000L, rem * 1000L)
-                        Toast.makeText(this@MainActivity, "已开启限时文字窗", Toast.LENGTH_SHORT).show()
-                        renderTabContent()
-                    }
+                    FishLiveStore.geminiTextFreeUntilWallMs = System.currentTimeMillis() + 5 * 60_000L
+                    Toast.makeText(this@MainActivity, "已给普通 Gemini 文字续 5 分钟，期满自动拉回 Live", Toast.LENGTH_SHORT).show()
+                    renderTabContent()
                 }
             },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
@@ -957,6 +963,7 @@ class MainActivity : Activity() {
         val quietStartEd = numRow(cfgCard, "午休开始（HHMM）", hhmm(cfg.quietStartMin))
         val quietEndEd = numRow(cfgCard, "午休结束（HHMM）", hhmm(cfg.quietEndMin))
         val dropGraceEd = numRow(cfgCard, "掉线宽限秒数 (5–300)", cfg.dropGraceSec.toString())
+        val geminiTextBufEd = numRow(cfgCard, "普通Gemini免费文字缓冲秒 (30–1800)", cfg.geminiTextBufferSec.toString())
         val connWinEd = numRow(cfgCard, "连接保护秒数 (10–45)", cfg.connectingWindowSec.toString())
         val ratioEd = numRow(cfgCard, "3:1 兑换比例 (1–10)", cfg.textQuotaRatio.toString())
         val mutedEd = numRow(cfgCard, "静音假在线暂停阈值秒 (15–300)", cfg.mutedPauseSec.toString())
@@ -1062,6 +1069,7 @@ class MainActivity : Activity() {
                         quietStartMin = parseHhmm(quietStartEd.text.toString(), prev.quietStartMin),
                         quietEndMin = parseHhmm(quietEndEd.text.toString(), prev.quietEndMin),
                         dropGraceSec = dropGraceEd.text.toString().toIntOrNull() ?: prev.dropGraceSec,
+                        geminiTextBufferSec = geminiTextBufEd.text.toString().toIntOrNull() ?: prev.geminiTextBufferSec,
                         connectingWindowSec = connWinEd.text.toString().toIntOrNull() ?: prev.connectingWindowSec,
                         textQuotaRatio = ratioEd.text.toString().toIntOrNull() ?: prev.textQuotaRatio,
                         mutedPauseSec = mutedEd.text.toString().toIntOrNull() ?: prev.mutedPauseSec,

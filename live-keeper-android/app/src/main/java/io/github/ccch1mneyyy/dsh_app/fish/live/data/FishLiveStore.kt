@@ -42,6 +42,9 @@ object FishLiveStore {
     @Volatile var connectingUntilElapsedMs: Long = 0L
     @Volatile var connectingUntilWallMs: Long = 0L
     @Volatile var textWindowUntilWallMs: Long = 0L
+    @Volatile var geminiTextEnteredWallMs: Long = 0L
+    @Volatile var geminiTextFreeUntilWallMs: Long = 0L
+    @Volatile var nonSafeEscapeEnteredWallMs: Long = 0L
     @Volatile var lastLiveOnlineWallMs: Long = 0L
     @Volatile var lastVoiceActivityWallMs: Long = 0L
     @Volatile var lastSilenceHeartbeatWallMs: Long = 0L

@@ -57,8 +57,7 @@ data class LiveSignalsSnapshot(
 
     val cameraLiveActive: Boolean
         get() = kernelCameraRunning ||
-            (cameraInUse && (micRecording || voicePlayback || uiLiveActive || geminiNotifActive || geminiFgsActive || recentGeminiContext || inGeminiPkg)) ||
-            (a11yCameraChip && (micRecording || voicePlayback || geminiNotifActive || geminiFgsActive || recentGeminiContext || inGeminiPkg)) ||
+            (!kernelAvailable && (cameraInUse || a11yCameraChip) && (micRecording || geminiNotifActive || uiLiveActive)) ||
             cameraNotifActive
 
     private val kernelDeniedActive: Boolean
@@ -124,6 +123,9 @@ data class LiveTickInput(
     val scheduleMode: String = FishLiveProtocol.MODE_LIVE_ACTIVE,
     val scheduleModeUntilMs: Long = 0L,
     val scheduleModeReason: String = "",
+    val geminiTextEnteredAtMs: Long = 0L,
+    val geminiTextFreeUntilMs: Long = 0L,
+    val nonSafeEscapeEnteredAtMs: Long = 0L,
 )
 
 data class LiveTickOutput(
@@ -251,6 +253,33 @@ object LiveStateMachine {
             )
         }
 
+        // 4b. 黄态放行：停留在 Gemini 普通文字页时，默认享 3 分钟免费文字缓冲（或手点延长窗），不消耗 3:1 额度；超 3 分钟再自动回 Live
+        if (input.signals.screenOn && input.signals.inGeminiPkg && !input.signals.voiceLiveActive) {
+            if (input.geminiTextFreeUntilMs > input.nowMs) {
+                return LiveTickOutput(
+                    state = KeeperState.TEXT_QUOTA,
+                    action = KeeperAction.NONE,
+                    allowDropLock = false,
+                    accrueEffectiveSec = 0,
+                    accrueMutedPausedSec = 0,
+                    spendTextQuotaSec = 0,
+                    reason = "gemini_text_free_pass",
+                )
+            }
+            val textDwellMs = if (input.geminiTextEnteredAtMs > 0L) (input.nowMs - input.geminiTextEnteredAtMs).coerceAtLeast(0L) else 0L
+            if (textDwellMs < cfg.geminiTextBufferSec * 1000L) {
+                return LiveTickOutput(
+                    state = KeeperState.TEXT_QUOTA,
+                    action = KeeperAction.NONE,
+                    allowDropLock = false,
+                    accrueEffectiveSec = 0,
+                    accrueMutedPausedSec = 0,
+                    spendTextQuotaSec = 0,
+                    reason = "gemini_text_auto_buffer",
+                )
+            }
+        }
+
         // 5. 息屏场景：耳机掉麦做轻声学召回；未戴耳机放桌面却从 Live 意外断线时，亮屏/播报提醒或自动续连
         if (!input.signals.screenOn) {
             val dropMs = if (input.lastLiveOnlineMs > 0L) (input.nowMs - input.lastLiveOnlineMs) else Long.MAX_VALUE
@@ -313,13 +342,38 @@ object LiveStateMachine {
             )
         }
 
-        // 7. 宽限期判断：Gemini 界面停留在文字页说明被静默/超时踢出，8 秒即可尝试无痛直连回 Live
+        // 7. 停留在 Gemini 内部（缺视觉或普通文字满 3 分钟超时）：绝不弹全屏锁页，按 20s 冷却无痛直连回 Live
+        if (input.signals.inGeminiPkg) {
+            if (input.signals.voiceLiveActive) {
+                return LiveTickOutput(
+                    state = KeeperState.DROPPED,
+                    action = KeeperAction.NONE,
+                    allowDropLock = false,
+                    accrueEffectiveSec = 0,
+                    accrueMutedPausedSec = 0,
+                    spendTextQuotaSec = 0,
+                    reason = "in_gemini_awaiting_visual",
+                )
+            }
+            val directReconnectReady = input.lastAutoPullMs <= 0L || (input.nowMs - input.lastAutoPullMs) >= 20_000L
+            return LiveTickOutput(
+                state = KeeperState.DROPPED,
+                action = if (directReconnectReady) KeeperAction.RECONNECT_LIVE_DIRECT else KeeperAction.NONE,
+                allowDropLock = false,
+                accrueEffectiveSec = 0,
+                accrueMutedPausedSec = 0,
+                spendTextQuotaSec = 0,
+                reason = "gemini_text_buffer_expired",
+            )
+        }
+
+        // 8. 方案一严控逃逸：切出白名单到普通 App，首次给 8 秒宽限后强拽回 Live；冷却期内再逃 0 秒宽限直接全屏锁
+        val cooldownReady = input.lastAutoPullMs <= 0L || (input.nowMs - input.lastAutoPullMs) >= cfg.autoPullCooldownSec * 1000L
+        val escapeElapsedMs = if (input.nonSafeEscapeEnteredAtMs > 0L) (input.nowMs - input.nonSafeEscapeEnteredAtMs).coerceAtLeast(0L) else Long.MAX_VALUE
         val dropElapsedMs = if (input.lastLiveOnlineMs > 0L) (input.nowMs - input.lastLiveOnlineMs).coerceAtLeast(0L) else Long.MAX_VALUE
-        val inGeminiTextAutoDrop = cfg.autoReconnectOnSilenceDrop &&
-            input.signals.inGeminiPkg &&
-            dropElapsedMs in 8_000L..300_000L
-        val effectiveGraceMs = if (inGeminiTextAutoDrop) minOf(8_000L, cfg.dropGraceSec * 1000L) else cfg.dropGraceSec * 1000L
-        if (dropElapsedMs < effectiveGraceMs) {
+        val effectiveElapsedMs = minOf(escapeElapsedMs, dropElapsedMs)
+        val effectiveGraceMs = if (cooldownReady) cfg.dropGraceSec * 1000L else 0L
+        if (effectiveElapsedMs < effectiveGraceMs) {
             return LiveTickOutput(
                 state = KeeperState.DROPPED,
                 action = KeeperAction.NONE,
@@ -331,30 +385,14 @@ object LiveStateMachine {
             )
         }
 
-        // 8. 严控期真实掉线且不在冷却期 -> 静默退回 Gemini 文字页优先直冲 Live（不改剪贴板/不重贴大段文字）；否则走标准拉回或柔和锁屏
-        if (input.signals.inGeminiPkg && input.signals.voiceLiveActive) {
-            return LiveTickOutput(
-                state = KeeperState.DROPPED,
-                action = KeeperAction.NONE,
-                allowDropLock = false,
-                accrueEffectiveSec = 0,
-                accrueMutedPausedSec = 0,
-                spendTextQuotaSec = 0,
-                reason = "in_gemini_awaiting_visual",
-            )
-        }
-        val directReconnectReady = inGeminiTextAutoDrop &&
-            (input.lastAutoPullMs <= 0L || (input.nowMs - input.lastAutoPullMs) >= 20_000L)
-        val cooldownReady = input.lastAutoPullMs <= 0L || (input.nowMs - input.lastAutoPullMs) >= cfg.autoPullCooldownSec * 1000L
         val action = when {
-            directReconnectReady -> KeeperAction.RECONNECT_LIVE_DIRECT
             cooldownReady -> KeeperAction.PULL_LIVE
             cfg.autoDropLockEnabled -> KeeperAction.SHOW_DROP_LOCK
             else -> KeeperAction.NONE
         }
         val reason = when {
             input.signals.voiceOnlyMissingVisual(cfg.checkMode) -> "missing_visual_share_or_camera"
-            input.signals.inGeminiPkg -> "dropped_to_gemini_text"
+            !cooldownReady -> "repeat_escape_lock"
             else -> "live_offline_strict"
         }
         return LiveTickOutput(
