@@ -100,6 +100,11 @@ void main() {
   });
 
   testWidgets('Default standard density shows all 8 standalone pages and opens StrategyHorizonsPage', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     await tester.pumpWidget(
       MaterialApp(
         theme: buildLightTheme(),
@@ -109,6 +114,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    final scroller = find.byType(Scrollable).first;
     for (final k in const [
       'today-entry-company-war-room',
       'today-entry-horizons',
@@ -119,18 +125,25 @@ void main() {
       'today-entry-locks-bank',
       'today-entry-bridge-health',
     ]) {
-      await tester.ensureVisible(find.byKey(ValueKey(k)));
+      await tester.scrollUntilVisible(find.byKey(ValueKey(k)), 220, scrollable: scroller);
+      await tester.pump();
       expect(find.byKey(ValueKey(k)), findsOneWidget, reason: 'Missing standalone entry $k');
     }
 
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('today-entry-horizons')), -220, scrollable: scroller);
     await tester.ensureVisible(find.byKey(const ValueKey('today-entry-horizons')));
-    await tester.tap(find.byKey(const ValueKey('today-entry-horizons')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.byKey(const ValueKey('today-entry-horizons')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
     expect(find.byType(StrategyHorizonsPage), findsOneWidget);
   });
 
   testWidgets('Density selector toggles minimal (4 core) and full (extra direct chips)', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     await tester.pumpWidget(
       MaterialApp(
         theme: buildLightTheme(),
@@ -140,8 +153,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    await tester.ensureVisible(find.byKey(const ValueKey('today-density-selector')));
-    await tester.tap(find.text('极简'));
+    final densityPill = find.byKey(const ValueKey('today-density-selector'));
+    await tester.ensureVisible(densityPill);
+    await tester.pump();
+    await tester.tap(find.descendant(of: densityPill, matching: find.text('极简')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
@@ -152,12 +167,14 @@ void main() {
     expect(find.byKey(const ValueKey('today-entry-locks-bank')), findsNothing);
     expect(find.byKey(const ValueKey('today-entry-bridge-health')), findsNothing);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('today-density-selector')));
-    await tester.tap(find.text('全能'));
+    await tester.ensureVisible(densityPill);
+    await tester.pump();
+    await tester.tap(find.descendant(of: densityPill, matching: find.text('全能')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    await tester.ensureVisible(find.byKey(const ValueKey('today-entry-bank-direct')));
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('today-entry-bank-direct')), 220, scrollable: find.byType(Scrollable).first);
+    await tester.pump();
     expect(find.byKey(const ValueKey('today-entry-bank-direct')), findsOneWidget);
     expect(find.byKey(const ValueKey('today-entry-health-direct')), findsOneWidget);
   });
